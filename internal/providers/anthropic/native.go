@@ -11,6 +11,9 @@ import (
 )
 
 func (p *Provider) sendMessages(ctx context.Context, req *domain.ChatRequest) (io.ReadCloser, error) {
+	if p.subscription {
+		return p.sendSubscriptionMessages(ctx, req)
+	}
 	var body []byte
 	var err error
 	if req.IsNative() {
@@ -23,7 +26,7 @@ func (p *Provider) sendMessages(ctx context.Context, req *domain.ChatRequest) (i
 	if err != nil {
 		return nil, err
 	}
-	return native.Post(ctx, p.client, p.baseURL+"/v1/messages", req, body, p.setHeaders, p.logger)
+	return native.Post(ctx, p.client, p.baseURL+"/v1/messages", req, body, p.setRequestHeaders, p.logger)
 }
 
 // 每个请求独享用量快照。message_start 通常携带输入及缓存，message_delta 报告累计输出。

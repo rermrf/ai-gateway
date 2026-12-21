@@ -14,28 +14,15 @@ import (
 	"ai-gateway/internal/pkg/logger"
 )
 
-// Post 由渠道设置认证信息，仅在同协议时透传版本和实验特性。
-func Post(ctx context.Context, client *http.Client, endpoint string, req *domain.ChatRequest, body []byte, headers func(*http.Request), l logger.Logger) (io.ReadCloser, error) {
+// Post 由渠道设置认证信息，并按实际出口应用请求头策略。
+func Post(ctx context.Context, client *http.Client, endpoint string, req *domain.ChatRequest, body []byte, headers func(*http.Request, *domain.ChatRequest), l logger.Logger) (io.ReadCloser, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, errs.ErrProviderError
 	}
-	headers(r)
+	headers(r, req)
 	if req.Stream {
 		r.Header.Set("Accept", "text/event-stream")
-	}
-	if req.IsNative() {
-		raw := req.Inbound
-		if raw.Protocol == domain.ProtocolAnthropic {
-			if raw.AnthropicVersion != "" {
-				r.Header.Set("anthropic-version", raw.AnthropicVersion)
-			}
-			if raw.Beta != "" {
-				r.Header.Set("anthropic-beta", raw.Beta)
-			}
-		} else if raw.Beta != "" {
-			r.Header.Set("OpenAI-Beta", raw.Beta)
-		}
 	}
 	return Do(client, r, l)
 }
@@ -58,20 +45,7 @@ func Do(client *http.Client, r *http.Request, l logger.Logger) (io.ReadCloser, e
 	if resp.StatusCode == http.StatusOK {
 		return resp.Body, nil
 	}
-	_ = resp.Body.Close()
-	l.Warn("upstream returned error", logger.Int("status", resp.StatusCode))
-	switch resp.StatusCode {
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return nil, errs.New(errs.CodeInvalidRequest, "Upstream rejected the request")
-	case http.StatusNotFound:
-		return nil, errs.ErrNotFound
-	case http.StatusTooManyRequests:
-		return nil, errs.ErrRateLimited
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return nil, errs.ErrProviderTimeout
-	default:
-		return nil, errs.ErrProviderError
-	}
+	return nil, Rejection(resp, l)
 }
 
 // Response 保留成功响应原文。只解码计费字段，不展开消息、候选项或工具参数。

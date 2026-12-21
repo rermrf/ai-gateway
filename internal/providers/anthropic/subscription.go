@@ -1,0 +1,390 @@
+package anthropic
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"ai-gateway/internal/converter"
+	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/native"
+)
+
+const (
+	defaultAnthropicOAuthBeta  = "oauth-2025-04-20,claude-code-20250219"
+	defaultAnthropicUserAgent  = "claude-cli/2.1.0 (external, cli)"
+	claudeCodeSystemIdentifier = "You are Claude Code, Anthropic's official CLI for Claude."
+)
+
+// AuthCredential 是 Claude 订阅渠道动态获取的 OAuth 凭据。
+type AuthCredential struct {
+	AccessToken string
+}
+
+// TokenSource 为 Anthropic 订阅渠道提供动态 Access Token 获取与 401 刷新能力。
+type TokenSource interface {
+	Token(ctx context.Context) (*AuthCredential, error)
+	Refresh(ctx context.Context, failedAccessToken string) (*AuthCredential, error)
+}
+
+// SubscriptionOptions 控制 Claude 订阅渠道的请求头与 system 兼容行为。
+type SubscriptionOptions struct {
+	OAuthBeta              string
+	UserAgent              string
+	InjectClaudeCodeSystem bool
+}
+
+// NewSubscriptionProvider 创建一个使用 Claude 订阅 OAuth 认证的 Anthropic 提供商。
+func NewSubscriptionProvider(
+	baseURL string,
+	source TokenSource,
+	client *http.Client,
+	l logger.Logger,
+	opts SubscriptionOptions,
+) *Provider {
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = domain.DefaultAnthropicOAuthBaseURL
+	}
+	if strings.TrimSpace(opts.OAuthBeta) == "" {
+		opts.OAuthBeta = defaultAnthropicOAuthBeta
+	}
+	if strings.TrimSpace(opts.UserAgent) == "" {
+		opts.UserAgent = defaultAnthropicUserAgent
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	return &Provider{
+		baseURL:                strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1"),
+		client:                 client,
+		logger:                 l.With(logger.String("provider", "anthropic"), logger.String("auth_type", domain.AuthTypeAnthropicOAuth)),
+		subscription:           true,
+		tokenSource:            source,
+		oauthBeta:              strings.TrimSpace(opts.OAuthBeta),
+		userAgent:              strings.TrimSpace(opts.UserAgent),
+		injectClaudeCodeSystem: opts.InjectClaudeCodeSystem,
+	}
+}
+
+// IsSubscription 返回该实例是否为 Claude 订阅 OAuth 渠道。
+func (p *Provider) IsSubscription() bool {
+	return p.subscription
+}
+
+func (p *Provider) sendSubscriptionMessages(ctx context.Context, req *domain.ChatRequest) (io.ReadCloser, error) {
+	var (
+		body []byte
+		err  error
+	)
+	if req.IsNative() {
+		body, err = converter.NativeMessageBody(req)
+	} else {
+		converted := p.toClaudeRequest(req)
+		converted.Stream = req.Stream
+		body, err = json.Marshal(converted)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.injectClaudeCodeSystem {
+		body, err = ensureClaudeCodeSystem(body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return p.doSubscriptionRequest(ctx, http.MethodPost, p.baseURL+"/v1/messages", body, req, req.Stream)
+}
+
+// ensureClaudeCodeSystem 确保请求体中的 system 为 block 数组，且首块包含 Claude Code 标识。
+func ensureClaudeCodeSystem(raw []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, errs.ErrInvalidRequest
+	}
+
+	identBlock, err := json.Marshal(map[string]string{
+		"type": "text",
+		"text": claudeCodeSystemIdentifier,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	rawSys, hasSys := fields["system"]
+	trimmed := bytes.TrimSpace(rawSys)
+	if !hasSys || len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		encoded, err := json.Marshal([]json.RawMessage{identBlock})
+		if err != nil {
+			return nil, err
+		}
+		fields["system"] = encoded
+		return json.Marshal(fields)
+	}
+
+	if trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return nil, errs.ErrInvalidRequest
+		}
+		text = strings.TrimSpace(text)
+		var blocks []json.RawMessage
+		if text == "" {
+			blocks = []json.RawMessage{identBlock}
+		} else if strings.HasPrefix(text, "You are Claude Code") {
+			b, _ := json.Marshal(map[string]string{"type": "text", "text": text})
+			blocks = []json.RawMessage{b}
+		} else {
+			b, _ := json.Marshal(map[string]string{"type": "text", "text": text})
+			blocks = []json.RawMessage{identBlock, b}
+		}
+		encoded, err := json.Marshal(blocks)
+		if err != nil {
+			return nil, err
+		}
+		fields["system"] = encoded
+		return json.Marshal(fields)
+	}
+
+	if trimmed[0] == '[' {
+		var blocks []json.RawMessage
+		if err := json.Unmarshal(trimmed, &blocks); err != nil {
+			return nil, errs.ErrInvalidRequest
+		}
+		if len(blocks) > 0 {
+			var first struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(blocks[0], &first) == nil &&
+				strings.HasPrefix(strings.TrimSpace(first.Text), "You are Claude Code") {
+				return raw, nil
+			}
+		}
+		updated := make([]json.RawMessage, 0, len(blocks)+1)
+		updated = append(updated, identBlock)
+		updated = append(updated, blocks...)
+		encoded, err := json.Marshal(updated)
+		if err != nil {
+			return nil, err
+		}
+		fields["system"] = encoded
+		return json.Marshal(fields)
+	}
+
+	return raw, nil
+}
+
+// mergeBetaHeaders 按逗号拆分并合并去重 anthropic-beta，避免同协议透传覆盖 OAuth beta 标识。
+func mergeBetaHeaders(required, inbound string) string {
+	seen := make(map[string]bool)
+	var out []string
+	appendList := func(s string) {
+		for _, part := range strings.Split(s, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" || seen[token] {
+				continue
+			}
+			seen[token] = true
+			out = append(out, token)
+		}
+	}
+	appendList(required)
+	appendList(inbound)
+	return strings.Join(out, ",")
+}
+
+func (p *Provider) doSubscriptionRequest(
+	ctx context.Context,
+	method, endpoint string,
+	body []byte,
+	req *domain.ChatRequest,
+	streamAccept bool,
+) (io.ReadCloser, error) {
+	if p.tokenSource == nil {
+		return nil, errs.ErrProviderUnavailable
+	}
+	cred, err := p.tokenSource.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	c := *p.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	for attempt := range 2 {
+		var bodyReader io.Reader
+		if body != nil {
+			bodyReader = bytes.NewReader(body)
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
+		if err != nil {
+			return nil, errs.ErrProviderError
+		}
+		p.setSubscriptionHeaders(httpReq, cred, req, body != nil, streamAccept)
+
+		resp, err := c.Do(httpReq)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil, context.Canceled
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, errs.ErrProviderTimeout
+			}
+			p.logger.Warn("anthropic subscription upstream request failed", logger.Error(err))
+			return nil, errs.ErrProviderError
+		}
+		if resp.StatusCode == http.StatusOK {
+			return resp.Body, nil
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			_ = resp.Body.Close()
+			p.logger.Info("anthropic subscription upstream returned 401, refreshing oauth token and retrying")
+			refreshed, refreshErr := p.tokenSource.Refresh(ctx, cred.AccessToken)
+			if refreshErr == nil && refreshed != nil && refreshed.AccessToken != "" {
+				cred = refreshed
+				continue
+			}
+			return nil, errs.ErrProviderError
+		}
+
+		return nil, native.Rejection(resp, p.logger)
+	}
+	return nil, errs.ErrProviderError
+}
+
+func (p *Provider) setSubscriptionHeaders(
+	r *http.Request,
+	cred *AuthCredential,
+	req *domain.ChatRequest,
+	hasBody bool,
+	streamAccept bool,
+) {
+	if hasBody {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if streamAccept {
+		r.Header.Set("Accept", "text/event-stream")
+	} else {
+		r.Header.Set("Accept", "application/json")
+	}
+	// OAuth 订阅模式使用 Bearer 令牌，禁止同时发送 x-api-key。
+	r.Header.Del("x-api-key")
+	r.Header.Set("User-Agent", p.userAgent)
+	r.Header.Set("x-app", "cli")
+	r.Header.Set("anthropic-version", "2023-06-01")
+	p.headerPolicy.Apply(r.Header, req)
+	if beta := mergeBetaHeaders(p.oauthBeta, r.Header.Get("anthropic-beta")); beta != "" {
+		r.Header.Set("anthropic-beta", beta)
+	}
+	r.Header.Del("x-api-key")
+	r.Header.Set("Authorization", "Bearer "+cred.AccessToken)
+}
+
+func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if p.tokenSource == nil {
+		return nil, errs.ErrProviderUnavailable
+	}
+	cred, err := p.tokenSource.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	c := *p.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	models := make([]string, 0)
+	seen := make(map[string]bool)
+	cursor := ""
+	refreshedOnce := false
+
+	for range 50 {
+		endpoint := p.baseURL + "/v1/models"
+		if cursor != "" {
+			endpoint += "?after_id=" + url.QueryEscape(cursor)
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, errs.New(errs.CodeInvalidParameter, "供应商地址无效")
+		}
+		p.setSubscriptionHeaders(httpReq, cred, nil, false, false)
+
+		resp, err := c.Do(httpReq)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, errs.New(errs.CodeProviderTimeout, "获取模型超时，请重试")
+			}
+			return nil, errs.New(errs.CodeProviderUnavailable, "无法连接 Anthropic，请检查网络或代理配置")
+		}
+
+		if resp.StatusCode == http.StatusUnauthorized && !refreshedOnce {
+			_ = resp.Body.Close()
+			refreshed, refreshErr := p.tokenSource.Refresh(ctx, cred.AccessToken)
+			if refreshErr != nil {
+				return nil, errs.New(errs.CodeProviderError, "Claude 订阅令牌无效或已过期，请重新授权")
+			}
+			cred = refreshed
+			refreshedOnce = true
+			continue
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			status := resp.StatusCode
+			_ = resp.Body.Close()
+			switch status {
+			case http.StatusForbidden:
+				return nil, errs.New(errs.CodeProviderError, "当前 Claude 订阅令牌无权拉取模型列表，请手动添加模型或勾选动态获取")
+			case http.StatusUnauthorized:
+				return nil, errs.New(errs.CodeProviderError, "Claude 订阅令牌被拒绝，请重新授权")
+			case http.StatusTooManyRequests:
+				return nil, errs.New(errs.CodeRateLimited, "Anthropic 请求过于频繁，请稍后重试")
+			default:
+				return nil, errs.New(errs.CodeProviderError, "获取模型失败，供应商返回 "+http.StatusText(status))
+			}
+		}
+
+		const maxBytes = 4 << 20
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		_ = resp.Body.Close()
+
+		var page struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+			HasMore bool   `json:"has_more"`
+			LastID  string `json:"last_id"`
+		}
+		if readErr != nil || len(raw) > maxBytes || json.Unmarshal(raw, &page) != nil || page.Data == nil {
+			return nil, errs.New(errs.CodeProviderError, "Anthropic 返回的模型列表格式无效")
+		}
+
+		before := len(models)
+		for _, m := range page.Data {
+			id := strings.TrimSpace(m.ID)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				models = append(models, id)
+			}
+		}
+		if !page.HasMore {
+			sort.Strings(models)
+			return models, nil
+		}
+		if page.LastID == "" || page.LastID == cursor || before == len(models) {
+			return nil, errs.New(errs.CodeProviderError, "Anthropic 返回的模型分页信息无效")
+		}
+		cursor = page.LastID
+	}
+	return nil, errs.New(errs.CodeProviderError, "供应商模型列表页数超出限制")
+}

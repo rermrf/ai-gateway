@@ -1,11 +1,10 @@
 package handler
 
 import (
-	"strings"
-
 	"github.com/gin-gonic/gin"
 
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/service/chat"
 )
 
@@ -42,13 +41,6 @@ func ctxGetInt64Ptr(c *gin.Context, key string) *int64 {
 	return nil
 }
 
-// 仅传递协议版本及实验特性，认证头由所选渠道重新设置。
 func setProtocolHeaders(c *gin.Context, req *domain.ChatRequest) {
-	raw := req.Inbound
-	if raw.Protocol == domain.ProtocolAnthropic {
-		raw.AnthropicVersion = c.GetHeader("anthropic-version")
-		raw.Beta = strings.Join(c.Request.Header.Values("anthropic-beta"), ",")
-	} else {
-		raw.Beta = strings.Join(c.Request.Header.Values("openai-beta"), ",")
-	}
+	headers.Capture(c.Request.Header, req.Inbound)
 }

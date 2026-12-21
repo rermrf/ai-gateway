@@ -14,6 +14,9 @@ import (
 )
 
 func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (io.ReadCloser, error) {
+	if p.subscription {
+		return p.sendSubscriptionResponses(ctx, req)
+	}
 	body, err := converter.EncodeResponsesRequest(req)
 	if err != nil {
 		return nil, err
@@ -26,7 +29,7 @@ func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (
 	default:
 		return nil, errs.ErrInvalidRequest
 	}
-	return native.Post(ctx, p.client, endpoint, req, body, p.setHeaders, p.logger)
+	return native.Post(ctx, p.client, endpoint, req, body, p.setRequestHeaders, p.logger)
 }
 
 type responsesUsage struct {
@@ -73,6 +76,9 @@ func (p *Provider) responses(ctx context.Context, req *domain.ChatRequest) (*dom
 	if err != nil {
 		return nil, err
 	}
+	if p.subscription {
+		return collectSubscriptionResponse(body, req.Responses != nil)
+	}
 	if req.ResponseOperation != domain.CreateResponse {
 		return parseResponseOperation(body, req.ResponseOperation)
 	}
@@ -80,6 +86,9 @@ func (p *Provider) responses(ctx context.Context, req *domain.ChatRequest) (*dom
 }
 
 func (p *Provider) ResponseAction(ctx context.Context, id string, action domain.ResponseAction) (*domain.ChatResponse, error) {
+	if p.subscription {
+		return nil, errs.New(errs.CodeInvalidRequest, "ChatGPT subscription channels do not support stored responses")
+	}
 	if !domain.ValidResponseID(id) {
 		return nil, errs.ErrNotFound
 	}

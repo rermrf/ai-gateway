@@ -12,16 +12,23 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/providers/modellist"
 	"ai-gateway/internal/providers/native"
 )
 
 // Provider implements the Provider interface for Anthropic API.
 type Provider struct {
-	apiKey  string
-	baseURL string
-	client  *http.Client
-	logger  logger.Logger
+	headerPolicy           headers.Policy
+	apiKey                 string
+	baseURL                string
+	client                 *http.Client
+	logger                 logger.Logger
+	subscription           bool
+	tokenSource            TokenSource
+	oauthBeta              string
+	userAgent              string
+	injectClaudeCodeSystem bool
 }
 
 // NewProvider creates a new Anthropic provider.
@@ -284,10 +291,23 @@ func mapStopReason(reason string) domain.FinishReason {
 	}
 }
 
-func (p *Provider) setHeaders(req *http.Request) {
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
+// WithHeaderPolicy 返回独立的渠道实例，避免热加载时修改正在服务的配置。
+func (p Provider) WithHeaderPolicy(policy headers.Policy) *Provider {
+	p.headerPolicy = policy
+	return &p
+}
+
+func (p *Provider) setHeaders(r *http.Request) {
+	p.setRequestHeaders(r, nil)
+}
+
+func (p *Provider) setRequestHeaders(r *http.Request, req *domain.ChatRequest) {
+	if r.Body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	r.Header.Set("anthropic-version", "2023-06-01")
+	p.headerPolicy.Apply(r.Header, req)
+	r.Header.Set("x-api-key", p.apiKey)
 }
 
 func (p *Provider) toClaudeRequest(req *domain.ChatRequest) *messagesRequest {
@@ -508,7 +528,10 @@ func (p *Provider) fromClaudeResponse(resp *messagesResponse) *domain.ChatRespon
 	return result
 }
 
-// ListModels 获取当前 API Key 对应的模型列表。
+// ListModels 获取当前 API Key 或订阅账号对应的模型列表。
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	if p.subscription {
+		return p.listSubscriptionModels(ctx)
+	}
 	return modellist.Fetch(ctx, p.client, p.baseURL+"/v1/models", p.setHeaders)
 }

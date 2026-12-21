@@ -104,6 +104,10 @@ func (s *service) recordFailure(log *domain.UsageLog, err error) {
 	}
 	log.StatusCode = status
 	log.ErrorMessage = http.StatusText(status)
+	var upstream *errs.UpstreamError
+	if errors.As(err, &upstream) {
+		log.ErrorMessage = upstream.Error()
+	}
 	if status == httpStatusClientClosed {
 		log.ErrorMessage = "客户端断开连接"
 	}

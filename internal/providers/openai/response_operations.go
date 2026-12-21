@@ -48,6 +48,9 @@ func parseResponseOperation(body io.ReadCloser, op domain.ResponseOperation) (*d
 }
 
 func (p *Provider) ListResponseInputs(ctx context.Context, id string, q domain.InputItemQuery) ([]byte, error) {
+	if p.subscription {
+		return nil, errs.New(errs.CodeInvalidRequest, "ChatGPT subscription channels do not support stored responses")
+	}
 	if !domain.ValidResponseID(id) {
 		return nil, errs.ErrNotFound
 	}

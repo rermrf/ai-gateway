@@ -13,16 +13,21 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/providers/modellist"
 	"ai-gateway/internal/providers/native"
 )
 
 // Provider 为 OpenAI API 实现 Provider 接口。
 type Provider struct {
-	apiKey  string
-	baseURL string
-	client  *http.Client
-	logger  logger.Logger
+	headerPolicy  headers.Policy
+	apiKey        string
+	baseURL       string
+	client        *http.Client
+	logger        logger.Logger
+	subscription  bool
+	tokenSource   TokenSource
+	clientVersion string
 }
 
 // NewProvider 创建一个新的 OpenAI 提供商。
@@ -164,7 +169,7 @@ func (u *usage) tokens() *domain.TokenUsage {
 
 // Chat 对同协议成功响应只提取用量，跨协议时才构造统一消息。
 func (p *Provider) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error) {
-	if req.ChannelType == domain.ProtocolResponses {
+	if p.subscription || req.ChannelType == domain.ProtocolResponses {
 		return p.responses(ctx, req)
 	}
 	body, err := p.sendChat(ctx, req)
@@ -184,7 +189,7 @@ func (p *Provider) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.C
 
 // ChatStream 在转发原生事件和解码跨协议增量之间选择一条路径。
 func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, error) {
-	if req.ChannelType == domain.ProtocolResponses {
+	if p.subscription || req.ChannelType == domain.ProtocolResponses {
 		return p.responsesStream(ctx, req)
 	}
 	body, err := p.sendChat(ctx, req)
@@ -291,9 +296,22 @@ func streamDeltas(m *message) []domain.StreamDelta {
 	return deltas
 }
 
-func (p *Provider) setHeaders(req *http.Request) {
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
+// WithHeaderPolicy 返回独立的渠道实例，避免热加载时修改正在服务的配置。
+func (p Provider) WithHeaderPolicy(policy headers.Policy) *Provider {
+	p.headerPolicy = policy
+	return &p
+}
+
+func (p *Provider) setHeaders(r *http.Request) {
+	p.setRequestHeaders(r, nil)
+}
+
+func (p *Provider) setRequestHeaders(r *http.Request, req *domain.ChatRequest) {
+	if r.Body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	p.headerPolicy.Apply(r.Header, req)
+	r.Header.Set("Authorization", "Bearer "+p.apiKey)
 }
 
 func (p *Provider) toOpenAIRequest(req *domain.ChatRequest) *chatRequest {
@@ -516,7 +534,10 @@ func (p *Provider) fromOpenAIResponse(resp *chatResponse) *domain.ChatResponse {
 	return result
 }
 
-// ListModels 获取当前 API Key 对应的模型列表。
+// ListModels 获取当前 API Key 或订阅账号对应的模型列表。
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	if p.subscription {
+		return p.listSubscriptionModels(ctx)
+	}
 	return modellist.Fetch(ctx, p.client, p.baseURL+"/models", p.setHeaders)
 }

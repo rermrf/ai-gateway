@@ -28,7 +28,7 @@ func (p *Provider) sendChat(ctx context.Context, req *domain.ChatRequest) (io.Re
 	if err != nil {
 		return nil, err
 	}
-	return native.Post(ctx, p.client, p.baseURL+"/chat/completions", req, body, p.setHeaders, p.logger)
+	return native.Post(ctx, p.client, p.baseURL+"/chat/completions", req, body, p.setRequestHeaders, p.logger)
 }
 
 // Chat 的 finish_reason 之后仍可能出现其他候选项和独立 usage 帧。只在 [DONE] 结束。

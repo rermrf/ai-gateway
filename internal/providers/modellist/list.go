@@ -76,8 +76,10 @@ func readPage(client *http.Client, req *http.Request) (*page, error) {
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, errs.New(errs.CodeProviderError, "供应商拒绝访问，请检查 API Key 和模型列表权限")
+	case http.StatusUnauthorized:
+		return nil, errs.New(errs.CodeProviderError, "上游认证失败（HTTP 401），请检查 API Key")
+	case http.StatusForbidden:
+		return nil, errs.New(errs.CodeProviderError, "上游拒绝访问（HTTP 403），请检查模型列表权限和固定请求头")
 	case http.StatusNotFound:
 		return nil, errs.New(errs.CodeProviderError, "找不到模型列表接口，请检查 Base URL 或手动添加模型")
 	case http.StatusTooManyRequests:
