@@ -21,7 +21,15 @@ func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (
 	if err != nil {
 		return nil, err
 	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/responses", bytes.NewReader(body))
+	endpoint := p.baseURL + "/responses"
+	switch req.ResponseOperation {
+	case domain.CreateResponse:
+	case domain.CompactResponse, domain.CountResponseTokens:
+		endpoint += "/" + string(req.ResponseOperation)
+	default:
+		return nil, errs.ErrInvalidRequest
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, errs.ErrProviderError
 	}
@@ -106,6 +114,9 @@ func (p *Provider) responses(ctx context.Context, req *domain.ChatRequest) (*dom
 	body, err := p.sendResponses(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+	if req.ResponseOperation != domain.CreateResponse {
+		return parseResponseOperation(body, req.ResponseOperation)
 	}
 	return parseResponse(body, req.Responses != nil, req.Background)
 }

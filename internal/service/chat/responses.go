@@ -47,10 +47,17 @@ func (s *service) prepare(ctx context.Context, req *domain.ChatRequest, meta Req
 		if err != nil {
 			return err
 		}
+		if req.Model == "" && req.ResponseOperation == domain.CountResponseTokens {
+			req.Model = ref.Model
+		}
 		if ref.Pending || req.Model != ref.Model {
 			return errs.New(errs.CodeInvalidRequest, "The previous response must be finished and use the same model")
 		}
 		req.Previous = ref
+	}
+	// 输入计数不执行推理，也不扣除余额。
+	if req.ResponseOperation == domain.CountResponseTokens {
+		return nil
 	}
 	return s.preflight(ctx, meta.UserID)
 }
@@ -218,4 +225,13 @@ func (s *service) poll(ctx context.Context, now time.Time) {
 		}()
 	}
 	wg.Wait()
+}
+
+// ListResponseInputs 只读历史输入，不能触发后台任务结算或改变响应状态。
+func (s *service) ListResponseInputs(ctx context.Context, id string, query domain.InputItemQuery, meta RequestMeta) ([]byte, error) {
+	ref, err := s.ownedResponse(ctx, id, meta)
+	if err != nil {
+		return nil, err
+	}
+	return s.gw.ListResponseInputs(ctx, *ref, query)
 }

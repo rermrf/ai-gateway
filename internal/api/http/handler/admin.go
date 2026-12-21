@@ -188,7 +188,7 @@ type CreateProviderRequest struct {
 	APIKey         string   `json:"apiKey" binding:"required"`
 	BaseURL        string   `json:"baseURL" binding:"required"`
 	Models         []string `json:"models"` // Optional list of supported models
-	TimeoutMs      int      `json:"timeoutMs"`
+	TimeoutMs      int      `json:"timeoutMs" binding:"min=0,max=9223372036854"`
 	IsDefault      bool     `json:"isDefault"`
 	Enabled        bool     `json:"enabled"`
 }

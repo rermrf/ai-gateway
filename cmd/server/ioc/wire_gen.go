@@ -54,7 +54,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	routingRuleRepository := repository.NewRoutingRuleRepository(routingRuleDAO, routingRuleCache)
 	loadBalanceDAO := dao.NewGormLoadBalanceDAO(db)
 	loadBalanceRepository := repository.NewLoadBalanceRepository(loadBalanceDAO)
-	gatewayService := gateway.NewGatewayService(providerRepository, routingRuleRepository, loadBalanceRepository, logger)
+	gatewayService := gateway.NewConfiguredGateway(providerRepository, routingRuleRepository, loadBalanceRepository, logger, cfg)
 	walletDAO := dao.NewGormWalletDAO(db)
 	walletRepository := repository.NewWalletRepository(walletDAO)
 	service := wallet.NewService(walletRepository, logger)
@@ -88,7 +88,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	linuxdoService := provideLinuxDoService(cfg, logger)
 	oAuthHandler := provideOAuthHandler(linuxdoService, userService, authService, cfg, logger)
 	limiter := provideLimiter(cfg, cmdable)
-	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, limiter, logger)
+	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, limiter, logger, cfg)
 	app := &App{
 		Chat:       chatService,
 		Logger:     logger,

@@ -34,6 +34,7 @@ type RequestMeta struct {
 //
 //go:generate mockgen -source=./chat.go -destination=./mocks/chat.mock.go -package=chatmocks Service
 type Service interface {
+	ListResponseInputs(ctx context.Context, id string, query domain.InputItemQuery, meta RequestMeta) ([]byte, error)
 	ManageResponse(ctx context.Context, id string, action domain.ResponseAction, meta RequestMeta) ([]byte, error)
 	RunBackground(ctx context.Context)
 	Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error)
@@ -210,6 +211,10 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if delta.Type == "error" {
 					log.StatusCode = http.StatusBadGateway
 					log.ErrorMessage = "上游流式请求失败"
+					if delta.TimedOut {
+						log.StatusCode = http.StatusGatewayTimeout
+						log.ErrorMessage = "上游等待输出超时"
+					}
 					return
 				}
 				if delta.Type == "done" {

@@ -26,6 +26,22 @@ var responseIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,191}$`)
 
 func ValidResponseID(id string) bool { return responseIDPattern.MatchString(id) }
 
+// ResponseOperation 由路由指定，不能由请求体选择任意上游路径。
+type ResponseOperation string
+
+const (
+	CreateResponse      ResponseOperation = ""
+	CompactResponse     ResponseOperation = "compact"
+	CountResponseTokens ResponseOperation = "input_tokens"
+)
+
+type InputItemQuery struct {
+	After   string
+	Order   string
+	Limit   int
+	Include []string
+}
+
 type ResponseAction string
 
 const (

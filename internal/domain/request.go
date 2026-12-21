@@ -81,11 +81,12 @@ type ThinkingConfig struct {
 // ChatRequest 表示统一的聊天补全请求。
 // 这是所有协议与之相互转换的内部表示。
 type ChatRequest struct {
-	ChannelFingerprint string       `json:"-"`
-	StoreResponse      bool         `json:"-"`
-	Background         bool         `json:"-"`
-	PreviousResponseID string       `json:"-"`
-	Previous           *ResponseRef `json:"-"`
+	ResponseOperation  ResponseOperation `json:"-"`
+	ChannelFingerprint string            `json:"-"`
+	StoreResponse      bool              `json:"-"`
+	Background         bool              `json:"-"`
+	PreviousResponseID string            `json:"-"`
+	Previous           *ResponseRef      `json:"-"`
 	// Responses 入口的原始字段。路由后按上游协议转换，或原生转发。
 	Responses map[string]json.RawMessage `json:"-"`
 
@@ -188,6 +189,7 @@ type ToolCallDelta struct {
 
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
+	TimedOut   bool   `json:"-"`
 	ResponseID string `json:"-"`
 	// 原生事件独立于计费所需的统一增量，保留工具、推理及新事件字段。
 	EventType string          `json:"-"`

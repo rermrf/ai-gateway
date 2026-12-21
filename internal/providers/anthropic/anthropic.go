@@ -218,98 +218,82 @@ func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-c
 	}
 
 	ch := make(chan domain.StreamDelta, 100)
-	go p.readStream(resp.Body, ch)
+	go p.readStream(ctx, resp.Body, ch)
 
 	return ch, nil
 }
 
-func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) {
+func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<- domain.StreamDelta) {
 	defer close(ch)
-	defer body.Close()
-
+	defer func() { _ = body.Close() }()
+	send := func(d domain.StreamDelta) bool {
+		select {
+		case ch <- d:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
 	scanner := bufio.NewScanner(body)
-	var currentToolID, currentToolName string
+	scanner.Buffer(make([]byte, 4096), 4<<20)
 	toolIndex := 0
+	var inTool, hasArgs bool
 	var initialUsage *claudeUsage
-	var toolInputJSON strings.Builder
-
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		data, ok := strings.CutPrefix(scanner.Text(), "data:")
+		if !ok {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
-
 		var event streamEvent
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			p.logger.Warn("failed to parse SSE event", logger.Error(err))
 			continue
 		}
-
 		switch event.Type {
 		case "message_start":
 			if event.Message != nil {
 				initialUsage = event.Message.Usage
 			}
 		case "content_block_start":
-			if event.ContentBlock != nil {
-				switch event.ContentBlock.Type {
-				case "tool_use":
-					currentToolID = event.ContentBlock.ID
-					currentToolName = event.ContentBlock.Name
-					toolInputJSON.Reset()
-				case "thinking":
-					// Thinking block started
+			if block := event.ContentBlock; block != nil && block.Type == "tool_use" {
+				inTool, hasArgs = true, false
+				if !send(domain.StreamDelta{Type: "tool_use", ToolCalls: []domain.ToolCallDelta{{Index: toolIndex, ID: block.ID, Name: block.Name}}}) {
+					return
 				}
 			}
-
 		case "content_block_delta":
-			if event.Delta != nil {
-				switch event.Delta.Type {
-				case "text_delta":
-					if event.Delta.Text != "" {
-						ch <- domain.StreamDelta{
-							Type: "content",
-							Content: &domain.ContentPart{
-								Type: domain.ContentTypeText,
-								Text: event.Delta.Text,
-							},
-						}
+			d := event.Delta
+			if d == nil {
+				continue
+			}
+			switch d.Type {
+			case "text_delta":
+				if d.Text != "" && !send(domain.StreamDelta{Type: "content", Content: &domain.ContentPart{Type: domain.ContentTypeText, Text: d.Text}}) {
+					return
+				}
+			case "thinking_delta":
+				if d.Thinking != "" && !send(domain.StreamDelta{Type: "thinking", Content: &domain.ContentPart{Type: domain.ContentTypeThinking, Thinking: d.Thinking}}) {
+					return
+				}
+			case "input_json_delta":
+				if inTool && d.PartialJSON != "" {
+					hasArgs = true
+					if !send(domain.StreamDelta{Type: "tool_use", ToolCalls: []domain.ToolCallDelta{{Index: toolIndex, Arguments: d.PartialJSON}}}) {
+						return
 					}
-				case "thinking_delta":
-					if event.Delta.Thinking != "" {
-						ch <- domain.StreamDelta{
-							Type: "thinking",
-							Content: &domain.ContentPart{
-								Type:     domain.ContentTypeThinking,
-								Thinking: event.Delta.Thinking,
-							},
-						}
-					}
-				case "input_json_delta":
-					toolInputJSON.WriteString(event.Delta.PartialJSON)
 				}
 			}
-
 		case "content_block_stop":
-			// If we were accumulating tool input, emit the tool use
-			if currentToolID != "" {
-				args := toolInputJSON.String()
-				if args == "" {
-					args = "{}"
-				}
-				ch <- domain.StreamDelta{
-					Type: "tool_use",
-					ToolCalls: []domain.ToolCallDelta{{
-						Index: toolIndex, ID: currentToolID, Name: currentToolName, Arguments: args,
-					}},
+			if inTool {
+				if !hasArgs && !send(domain.StreamDelta{Type: "tool_use", ToolCalls: []domain.ToolCallDelta{{Index: toolIndex, Arguments: "{}"}}}) {
+					return
 				}
 				toolIndex++
-				currentToolID = ""
-				currentToolName = ""
-				toolInputJSON.Reset()
+				inTool = false
 			}
-
+		case "error":
+			send(domain.StreamDelta{Type: "error", FinishReason: domain.FinishReasonError})
+			return
 		case "message_delta":
 			if event.Delta != nil && event.Delta.StopReason != "" {
 				delta := domain.StreamDelta{
@@ -334,11 +318,12 @@ func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) 
 					}
 					delta.Usage = u.tokens()
 				}
-				ch <- delta
+				send(delta)
+				return
 			}
 
 		case "message_stop":
-			// Stream ended
+			return
 		}
 	}
 }

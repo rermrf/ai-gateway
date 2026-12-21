@@ -75,7 +75,9 @@ func (h *AnthropicHandler) Messages(c *gin.Context) {
 func (h *AnthropicHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest) {
 	meta := chatRequestMeta(c, h.converter.FormatName())
 
+	resumeWrites := waitForUpstream(c)
 	resp, err := h.chatSvc.Chat(c.Request.Context(), req, meta)
+	resumeWrites()
 	if err != nil {
 		h.logger.Error("chat request failed", logger.Error(err))
 		writeAnthropicError(c, err)
@@ -96,34 +98,23 @@ func (h *AnthropicHandler) handleNonStream(c *gin.Context, req *domain.ChatReque
 func (h *AnthropicHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 	meta := chatRequestMeta(c, h.converter.FormatName())
 
+	resumeWrites := waitForUpstream(c)
 	deltaCh, _, err := h.chatSvc.ChatStream(c.Request.Context(), req, meta)
+	resumeWrites()
 	if err != nil {
 		h.logger.Error("stream request failed", logger.Error(err))
 		writeAnthropicError(c, err)
 		return
 	}
 
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("Transfer-Encoding", "chunked")
-
-	stream := h.converter.NewStream(req.Model, c.SSEvent)
-	c.Writer.Flush()
-	c.Stream(func(_ io.Writer) bool {
-		select {
-		case delta, ok := <-deltaCh:
-			if !ok {
-				return false
-			}
+	serveSSE(c, deltaCh, func(w *sseWriter) func(domain.StreamDelta) {
+		stream := h.converter.NewStream(req.Model, w.event)
+		return func(delta domain.StreamDelta) {
 			if delta.Type == "error" {
-				c.SSEvent("error", gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": "Upstream stream failed"}})
-				return false
+				w.event("error", gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": streamError(delta)}})
+				return
 			}
 			stream.WriteDelta(delta)
-			return delta.Type != "done"
-		case <-c.Request.Context().Done():
-			return false
 		}
 	})
 }

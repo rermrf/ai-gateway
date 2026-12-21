@@ -38,9 +38,12 @@ type LogConfig struct {
 
 // HTTPConfig 包含 HTTP 服务器设置。
 type HTTPConfig struct {
-	Addr         string        `yaml:"addr"`
-	ReadTimeout  time.Duration `yaml:"readTimeout"`
-	WriteTimeout time.Duration `yaml:"writeTimeout"`
+	FirstTokenTimeout time.Duration `yaml:"firstTokenTimeout"`
+	StreamIdleTimeout time.Duration `yaml:"streamIdleTimeout"`
+	SSEHeartbeat      time.Duration `yaml:"sseHeartbeat"`
+	Addr              string        `yaml:"addr"`
+	ReadTimeout       time.Duration `yaml:"readTimeout"`
+	WriteTimeout      time.Duration `yaml:"writeTimeout"`
 }
 
 // MySQLConfig 包含 MySQL 数据库设置。
@@ -166,6 +169,12 @@ func Load(path string) (*Config, error) {
 		cfg.HTTP.WriteTimeout = 120 * time.Second
 	}
 
+	if cfg.HTTP.FirstTokenTimeout < 0 || cfg.HTTP.StreamIdleTimeout < 0 || cfg.HTTP.SSEHeartbeat < 0 || cfg.HTTP.WriteTimeout < 0 || cfg.HTTP.ReadTimeout < 0 {
+		return nil, fmt.Errorf("HTTP timeout and heartbeat durations cannot be negative")
+	}
+	if cfg.HTTP.SSEHeartbeat == 0 {
+		cfg.HTTP.SSEHeartbeat = 15 * time.Second
+	}
 	// 为供应商设置默认超时时间
 	for i := range cfg.Providers {
 		if cfg.Providers[i].Timeout == 0 {
@@ -267,6 +276,7 @@ func DefaultConfig() *Config {
 			Addr:         ":8080",
 			ReadTimeout:  30 * time.Second,
 			WriteTimeout: 120 * time.Second,
+			SSEHeartbeat: 15 * time.Second,
 		},
 		Providers: []ProviderConfig{},
 		Models: ModelsConfig{

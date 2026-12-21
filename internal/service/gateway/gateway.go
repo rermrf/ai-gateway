@@ -28,6 +28,7 @@ import (
 //
 //go:generate mockgen -source=./gateway.go -destination=./mocks/gateway.mock.go -package=gatewaymocks GatewayService
 type GatewayService interface {
+	ListResponseInputs(ctx context.Context, ref domain.ResponseRef, query domain.InputItemQuery) ([]byte, error)
 	ResponseAction(ctx context.Context, ref domain.ResponseRef, action domain.ResponseAction) (*domain.ChatResponse, error)
 	Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error)
 	ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, string, error)
@@ -43,6 +44,7 @@ type providerNode struct {
 	name        string
 	channelID   int64
 	protocol    string
+	timeout     time.Duration
 	fingerprint string
 }
 
@@ -63,6 +65,7 @@ type gatewayService struct {
 	prefixRoutes     []prefixRouteEntry                                  // 按优先级排序
 	loadBalancers    map[string]loadbalancer.LoadBalancer[*providerNode] // 模型模式 -> 负载均衡器
 	httpClient       *http.Client
+	httpConfig       config.HTTPConfig
 	logger           logger.Logger
 }
 
@@ -81,7 +84,19 @@ func NewGatewayService(
 	loadBalanceRepo repository.LoadBalanceRepository,
 	l logger.Logger,
 ) GatewayService {
+	return NewConfiguredGateway(providerRepo, routingRuleRepo, loadBalanceRepo, l, config.DefaultConfig())
+}
+
+// NewConfiguredGateway 使用同一套 HTTP 配置创建渠道和流式超时策略。
+func NewConfiguredGateway(
+	providerRepo repository.ProviderRepository,
+	routingRuleRepo repository.RoutingRuleRepository,
+	loadBalanceRepo repository.LoadBalanceRepository,
+	l logger.Logger,
+	cfg *config.Config,
+) GatewayService {
 	g := &gatewayService{
+		httpConfig:       cfg.HTTP,
 		providerRepo:     providerRepo,
 		routingRuleRepo:  routingRuleRepo,
 		loadBalanceRepo:  loadBalanceRepo,
@@ -90,7 +105,7 @@ func NewGatewayService(
 		typeDefaults:     make(map[string]string),
 		routes:           make(map[string]config.ModelRoute),
 		loadBalancers:    make(map[string]loadbalancer.LoadBalancer[*providerNode]),
-		httpClient:       &http.Client{Timeout: 120 * time.Second},
+		httpClient:       &http.Client{},
 		logger:           l.With(logger.String("service", "gateway")),
 	}
 
@@ -146,6 +161,7 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 		newProviders[p.Name] = &providerNode{
 			Provider: provider, name: p.Name, channelID: p.ID, protocol: p.OpenAIProtocol,
 			fingerprint: fmt.Sprintf("%x", fingerprint),
+			timeout:     providerTimeout(p.TimeoutMs),
 		}
 		// 存储配置的模型列表
 		if len(p.Models) > 0 {
@@ -301,6 +317,8 @@ func (g *gatewayService) route(req *domain.ChatRequest) (*providerNode, error) {
 	if node.Name() == "openai" && (node.protocol == domain.ProtocolResponses ||
 		(node.protocol != domain.ProtocolChat && req.Responses != nil)) {
 		req.ChannelType = domain.ProtocolResponses
+	} else if req.ResponseOperation != domain.CreateResponse {
+		return nil, errs.New(errs.CodeInvalidRequest, "This endpoint requires a native Responses channel")
 	} else if req.StoreResponse || req.Background || req.PreviousResponseID != "" {
 		return nil, errs.New(errs.CodeInvalidRequest, "Stored responses require a native Responses channel")
 	} else if req.Responses != nil {
@@ -398,6 +416,8 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 		logger.Any("stream", req.Stream),
 	)
 
+	ctx, cancel := context.WithTimeout(ctx, provider.timeout)
+	defer cancel()
 	var resp *domain.ChatResponse
 	cfg := retry.DefaultConfig
 	// Responses 请求可能执行有副作用的工具，不能在不确定是否执行时重放。
@@ -412,7 +432,7 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 	})
 
 	if err != nil {
-		return nil, err
+		return nil, upstreamError(ctx, err)
 	}
 	resp.Provider = req.ChannelType
 	return resp, nil
@@ -435,7 +455,7 @@ func (g *gatewayService) ChatStream(ctx context.Context, req *domain.ChatRequest
 	// 1. 之前的 channel 可能已经开始发送数据
 	// 2. 客户端可能收到重复或乱序的数据
 	// 3. 无法保证数据完整性
-	ch, err := provider.ChatStream(ctx, req)
+	ch, err := g.timedStream(ctx, provider, req)
 	if err != nil {
 		return nil, "", err
 	}
@@ -523,5 +543,23 @@ func (g *gatewayService) ResponseAction(ctx context.Context, ref domain.Response
 	if !ok {
 		return nil, errs.ErrProviderUnavailable
 	}
-	return p.ResponseAction(ctx, ref.ResponseID, action)
+	ctx, cancel := context.WithTimeout(ctx, node.timeout)
+	defer cancel()
+	resp, err := p.ResponseAction(ctx, ref.ResponseID, action)
+	return resp, upstreamError(ctx, err)
+}
+
+func (g *gatewayService) ListResponseInputs(ctx context.Context, ref domain.ResponseRef, query domain.InputItemQuery) ([]byte, error) {
+	node, err := g.responseNode(ref)
+	if err != nil {
+		return nil, err
+	}
+	p, ok := node.Provider.(*openai.Provider)
+	if !ok {
+		return nil, errs.ErrProviderUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, node.timeout)
+	defer cancel()
+	body, err := p.ListResponseInputs(ctx, ref.ResponseID, query)
+	return body, upstreamError(ctx, err)
 }

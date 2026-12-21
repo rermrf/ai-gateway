@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/api/http/handler"
 	"ai-gateway/internal/api/http/middleware"
 	"ai-gateway/internal/pkg/logger"
@@ -16,6 +17,7 @@ import (
 
 // Server 是 AI 网关的 HTTP 服务器。
 type Server struct {
+	cfg    config.HTTPConfig
 	engine *gin.Engine
 	server *http.Server
 	logger logger.Logger
@@ -32,6 +34,7 @@ func NewServer(
 	oauthHandler *handler.OAuthHandler,
 	limiter ratelimit.Limiter,
 	l logger.Logger,
+	cfg *config.Config,
 ) *Server {
 	gin.SetMode(gin.ReleaseMode)
 
@@ -47,6 +50,7 @@ func NewServer(
 		middleware.Logger(l),
 		middleware.Cors(),
 		middleware.RequestID(),
+		handler.InferenceHTTP(cfg.HTTP),
 		middleware.RateLimiter(limiter, l),
 	)
 
@@ -60,6 +64,7 @@ func NewServer(
 	handler.RegisterAdminUI(engine)
 
 	return &Server{
+		cfg:    cfg.HTTP,
 		engine: engine,
 		logger: l.With(logger.String("service", "http.server")),
 	}
@@ -70,8 +75,8 @@ func (s *Server) Start(addr string) error {
 	s.server = &http.Server{
 		Addr:         addr,
 		Handler:      s.engine,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 120 * time.Second, // 针对流式传输的长超时时间
+		ReadTimeout:  s.cfg.ReadTimeout,
+		WriteTimeout: s.cfg.WriteTimeout,
 		IdleTimeout:  60 * time.Second,
 	}
 

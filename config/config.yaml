@@ -15,6 +15,10 @@ http:
   addr: ":8081"
   readTimeout: 30s
   writeTimeout: 120s
+  # 首次输出和后续空闲时间默认分别使用所选渠道的 timeoutMs，设置正值可单独覆盖。
+  firstTokenTimeout: 0s
+  streamIdleTimeout: 0s
+  sseHeartbeat: 15s
 
 # MySQL 数据库（必填）
 # 所有供应商、路由规则和负载均衡配置都存储在数据库中

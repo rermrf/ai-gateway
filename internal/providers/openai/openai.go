@@ -261,8 +261,11 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 		}
 		data := strings.TrimSpace(line)
 		if data == "[DONE]" {
-			if hasTools && done.FinishReason == "" {
-				done.FinishReason = domain.FinishReasonToolCalls
+			if done.FinishReason == "" {
+				done.FinishReason = domain.FinishReasonStop
+				if hasTools {
+					done.FinishReason = domain.FinishReasonToolCalls
+				}
 			}
 			break
 		}

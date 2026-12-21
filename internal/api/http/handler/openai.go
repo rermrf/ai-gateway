@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,6 +52,9 @@ func (h *OpenAIHandler) RegisterRoutes(server *gin.Engine) {
 	g := server.Group("/v1", h.apiKeyAuth)
 	g.POST("/chat/completions", h.ChatCompletions)
 	g.POST("/responses", h.Responses)
+	g.POST("/responses/compact", h.responseOperation(domain.CompactResponse))
+	g.POST("/responses/input_tokens", h.responseOperation(domain.CountResponseTokens))
+	g.GET("/responses/:id/input_items", h.listResponseInputs)
 	g.GET("/responses", h.responsesSocket)
 	g.GET("/responses/:id", h.manageResponse(domain.RetrieveResponse))
 	g.DELETE("/responses/:id", h.manageResponse(domain.DeleteResponse))
@@ -89,7 +93,9 @@ func (h *OpenAIHandler) ChatCompletions(c *gin.Context) {
 func (h *OpenAIHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest) {
 	meta := chatRequestMeta(c, h.converter.FormatName())
 
+	resumeWrites := waitForUpstream(c)
 	resp, err := h.chatSvc.Chat(c.Request.Context(), req, meta)
+	resumeWrites()
 	if err != nil {
 		h.logger.Error("chat request failed", logger.Error(err))
 		writeOpenAIError(c, err)
@@ -109,55 +115,31 @@ func (h *OpenAIHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest)
 func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 	meta := chatRequestMeta(c, h.converter.FormatName())
 
+	resumeWrites := waitForUpstream(c)
 	deltaCh, _, err := h.chatSvc.ChatStream(c.Request.Context(), req, meta)
+	resumeWrites()
 	if err != nil {
 		h.logger.Error("stream request failed", logger.Error(err))
 		writeOpenAIError(c, err)
 		return
 	}
 
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("Transfer-Encoding", "chunked")
-
 	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
-	c.Stream(func(w io.Writer) bool {
-		select {
-		case delta, ok := <-deltaCh:
-			if !ok {
-				// 流已结束
-				fmt.Fprintf(w, "data: [DONE]\n\n")
-				return false
-			}
-
+	serveSSE(c, deltaCh, func(w *sseWriter) func(domain.StreamDelta) {
+		return func(delta domain.StreamDelta) {
 			if delta.Type == "error" {
-				_, _ = fmt.Fprint(w, `data: {"error":{"type":"api_error","message":"Upstream stream failed"}}`+"\n\n")
-				return false
+				w.event("", gin.H{"error": gin.H{"type": "api_error", "message": streamError(delta)}})
+				return
 			}
 			chunk, err := h.converter.EncodeStreamChunk(&delta, streamID, req.Model)
 			if err != nil {
-				h.logger.Warn("failed to encode delta", logger.Error(err))
-				return true
+				w.err = err
+				return
 			}
-
-			fmt.Fprintf(w, "data: %s\n\n", chunk)
-
-			// 立即刷新
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
+			w.event("", json.RawMessage(chunk))
+			if delta.Type == "done" && w.err == nil {
+				_, w.err = c.Writer.WriteString("data: [DONE]\n\n")
 			}
-
-			// Check if this was the final delta
-			if delta.Type == "done" {
-				fmt.Fprintf(w, "data: [DONE]\n\n")
-				return false
-			}
-
-			return true
-
-		case <-c.Request.Context().Done():
-			return false
 		}
 	})
 }

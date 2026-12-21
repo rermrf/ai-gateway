@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -18,23 +16,38 @@ import (
 
 // Responses 处理 POST /v1/responses，与 Chat 共用授权、路由、余额检查和用量记录。
 func (h *OpenAIHandler) Responses(c *gin.Context) {
+	h.runResponse(c, domain.CreateResponse)
+}
+
+func (h *OpenAIHandler) responseOperation(op domain.ResponseOperation) gin.HandlerFunc {
+	return func(c *gin.Context) { h.runResponse(c, op) }
+}
+
+func (h *OpenAIHandler) runResponse(c *gin.Context, op domain.ResponseOperation) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		writeOpenAIError(c, errs.ErrInvalidRequest)
 		return
 	}
-	req, err := converter.DecodeResponsesRequest(body)
+	req, err := converter.DecodeResponseOperation(body, op)
 	if err != nil {
 		writeOpenAIError(c, err)
 		return
 	}
-	if !middleware.ModelAllowed(c, req.Model) {
+	// 计数允许省略模型。有历史引用时由服务层按原模型再次检查权限。
+	if req.Model == "" && req.PreviousResponseID == "" && len(c.GetStringSlice("api_key_models")) > 0 {
+		writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, "model is required for restricted API keys"))
+		return
+	}
+	if req.Model != "" && !middleware.ModelAllowed(c, req.Model) {
 		writeOpenAIError(c, errs.New(errs.CodeForbidden, "此密钥不允许调用该模型"))
 		return
 	}
 	meta := chatRequestMeta(c, domain.ProtocolResponses)
 	if req.Stream {
+		resumeWrites := waitForUpstream(c)
 		ch, _, err := h.chatSvc.ChatStream(c.Request.Context(), req, meta)
+		resumeWrites()
 		if err != nil {
 			writeOpenAIError(c, err)
 			return
@@ -42,7 +55,9 @@ func (h *OpenAIHandler) Responses(c *gin.Context) {
 		streamResponses(c, req, ch)
 		return
 	}
+	resumeWrites := waitForUpstream(c)
 	resp, err := h.chatSvc.Chat(c.Request.Context(), req, meta)
+	resumeWrites()
 	if err != nil {
 		writeOpenAIError(c, err)
 		return
@@ -57,51 +72,64 @@ func (h *OpenAIHandler) Responses(c *gin.Context) {
 }
 
 func streamResponses(c *gin.Context, req *domain.ChatRequest, ch <-chan domain.StreamDelta) {
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("X-Accel-Buffering", "no")
-	var stream *converter.ResponsesStream
-	if req.ChannelType != domain.ProtocolResponses {
-		stream = converter.NewResponsesStream(req, c.SSEvent)
-	}
-	c.Writer.Flush()
-	for {
-		select {
-		case <-c.Request.Context().Done():
-			return
-		case d, ok := <-ch:
-			if !ok {
-				d = domain.StreamDelta{Type: "error"}
-			}
-			if stream != nil {
-				stream.WriteDelta(d)
-			} else if d.EventData != nil {
-				// 将多行 data 合并为一个 JSON 行，避免破坏 SSE 边界。
-				var data bytes.Buffer
-				if json.Compact(&data, d.EventData) != nil {
-					return
-				}
-				if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", d.EventType, data.Bytes()); err != nil {
-					return
-				}
-			} else if d.Type == "error" {
-				c.SSEvent("error", gin.H{"type": "error", "code": "server_error", "message": "Upstream stream failed", "param": nil})
-			}
-			c.Writer.Flush()
-			if d.Type == "done" || d.Type == "error" {
+	serveSSE(c, ch, func(w *sseWriter) func(domain.StreamDelta) {
+		if req.ChannelType != domain.ProtocolResponses {
+			return converter.NewResponsesStream(req, w.event).WriteDelta
+		}
+		return func(d domain.StreamDelta) {
+			if d.EventData != nil {
+				w.event(d.EventType, d.EventData)
 				return
 			}
+			if d.Type == "error" {
+				code := "server_error"
+				if d.TimedOut {
+					code = "timeout"
+				}
+				w.event("error", gin.H{"type": "error", "code": code, "message": streamError(d), "param": nil})
+			}
 		}
-	}
+	})
 }
 
 func (h *OpenAIHandler) manageResponse(action domain.ResponseAction) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		resumeWrites := waitForUpstream(c)
 		body, err := h.chatSvc.ManageResponse(c.Request.Context(), c.Param("id"), action, chatRequestMeta(c, domain.ProtocolResponses))
+		resumeWrites()
 		if err != nil {
 			writeOpenAIError(c, err)
 			return
 		}
 		c.Data(http.StatusOK, "application/json", body)
 	}
+}
+
+func (h *OpenAIHandler) listResponseInputs(c *gin.Context) {
+	values := c.Request.URL.Query()
+	q := domain.InputItemQuery{
+		After:   values.Get("after"),
+		Order:   values.Get("order"),
+		Include: append(values["include"], values["include[]"]...),
+	}
+	if values.Has("limit") {
+		n, err := strconv.Atoi(values.Get("limit"))
+		if err != nil || n < 1 || n > 100 {
+			writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, "limit must be between 1 and 100"))
+			return
+		}
+		q.Limit = n
+	}
+	if values.Has("order") && q.Order != "asc" && q.Order != "desc" {
+		writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, "order must be asc or desc"))
+		return
+	}
+	resumeWrites := waitForUpstream(c)
+	body, err := h.chatSvc.ListResponseInputs(c.Request.Context(), c.Param("id"), q, chatRequestMeta(c, domain.ProtocolResponses))
+	resumeWrites()
+	if err != nil {
+		writeOpenAIError(c, err)
+		return
+	}
+	c.Data(http.StatusOK, "application/json", body)
 }

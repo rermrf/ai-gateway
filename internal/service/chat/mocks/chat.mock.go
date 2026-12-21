@@ -67,6 +67,21 @@ func (mr *MockServiceMockRecorder) ChatStream(ctx, req, meta interface{}) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChatStream", reflect.TypeOf((*MockService)(nil).ChatStream), ctx, req, meta)
 }
 
+// ListResponseInputs mocks base method.
+func (m *MockService) ListResponseInputs(ctx context.Context, id string, query domain.InputItemQuery, meta chat.RequestMeta) ([]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListResponseInputs", ctx, id, query, meta)
+	ret0, _ := ret[0].([]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListResponseInputs indicates an expected call of ListResponseInputs.
+func (mr *MockServiceMockRecorder) ListResponseInputs(ctx, id, query, meta interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListResponseInputs", reflect.TypeOf((*MockService)(nil).ListResponseInputs), ctx, id, query, meta)
+}
+
 // ManageResponse mocks base method.
 func (m *MockService) ManageResponse(ctx context.Context, id string, action domain.ResponseAction, meta chat.RequestMeta) ([]byte, error) {
 	m.ctrl.T.Helper()

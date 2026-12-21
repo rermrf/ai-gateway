@@ -238,6 +238,8 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 			}
 			if converted != nil {
 				converted.WriteDelta(d)
+			} else if d.TimedOut {
+				return errs.ErrProviderTimeout
 			} else if d.EventData != nil {
 				emit(d.EventType, d.EventData)
 			} else {

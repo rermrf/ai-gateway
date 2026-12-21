@@ -9,22 +9,35 @@ import (
 	"ai-gateway/internal/errs"
 )
 
-// 只解析路由、授权和记账需要的字段，原生渠道可透传新增参数。
 func DecodeResponsesRequest(body []byte) (*domain.ChatRequest, error) {
+	return DecodeResponseOperation(body, domain.CreateResponse)
+}
+
+// 只解析鉴权、路由及用量关联所需字段，压缩记录和扩展参数保留原始 JSON。
+func DecodeResponseOperation(body []byte, op domain.ResponseOperation) (*domain.ChatRequest, error) {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil {
+	if json.Unmarshal(body, &fields) != nil || fields == nil {
 		return nil, errs.ErrInvalidRequest
 	}
-	req := &domain.ChatRequest{Responses: fields}
-	if json.Unmarshal(fields["model"], &req.Model) != nil || strings.TrimSpace(req.Model) == "" {
+	req := &domain.ChatRequest{Responses: fields, ResponseOperation: op}
+	if model := fields["model"]; model != nil && string(model) != "null" {
+		if json.Unmarshal(model, &req.Model) != nil || strings.TrimSpace(req.Model) == "" {
+			return nil, invalidResponses("invalid model")
+		}
+	}
+	if req.Model == "" && op != domain.CountResponseTokens {
 		return nil, invalidResponses("model is required")
+	}
+	if op != domain.CreateResponse {
+		for _, k := range []string{"stream", "store", "background"} {
+			if v := fields[k]; v != nil && string(v) != "false" && string(v) != "null" {
+				return nil, invalidResponses(k + " is unsupported for this endpoint")
+			}
+			delete(fields, k)
+		}
 	}
 	if stream, ok := fields["stream"]; ok && (string(stream) == "null" || json.Unmarshal(stream, &req.Stream) != nil) {
 		return nil, invalidResponses("stream must be a boolean")
-	}
-	input := fields["input"]
-	if len(input) == 0 || (input[0] != '"' && input[0] != '[') {
-		return nil, invalidResponses("input must be a string or array")
 	}
 	if val := fields["reasoning"]; val != nil {
 		var reasoning struct {
@@ -53,11 +66,21 @@ func DecodeResponsesRequest(body []byte) (*domain.ChatRequest, error) {
 	if req.Background && !req.StoreResponse {
 		return nil, invalidResponses("background requires store=true")
 	}
+	input := fields["input"]
+	if len(input) == 0 || string(input) == "null" {
+		if op == domain.CountResponseTokens || (op == domain.CompactResponse && req.PreviousResponseID != "") {
+			return req, nil
+		}
+		return nil, invalidResponses("input is required")
+	}
+	if input[0] != '"' && input[0] != '[' {
+		return nil, invalidResponses("input must be a string or array")
+	}
 	if input[0] == '[' {
 		var items []struct {
 			Type string `json:"type"`
 		}
-		if json.Unmarshal(input, &items) != nil || len(items) == 0 {
+		if json.Unmarshal(input, &items) != nil || (len(items) == 0 && op == domain.CreateResponse) {
 			return nil, invalidResponses("invalid input items")
 		}
 		for _, item := range items {
@@ -316,8 +339,12 @@ func ResponsesToChat(req *domain.ChatRequest) error {
 // EncodeResponsesRequest 使用实际路由模型，不能从客户端透传网关的认证信息。
 func EncodeResponsesRequest(req *domain.ChatRequest) ([]byte, error) {
 	if req.Responses != nil {
-		req.Responses["model"], _ = json.Marshal(req.Model)
-		req.Responses["store"], _ = json.Marshal(req.StoreResponse)
+		if req.Model != "" {
+			req.Responses["model"], _ = json.Marshal(req.Model)
+		}
+		if req.ResponseOperation == domain.CreateResponse {
+			req.Responses["store"], _ = json.Marshal(req.StoreResponse)
+		}
 		return json.Marshal(req.Responses)
 	}
 	var input []any

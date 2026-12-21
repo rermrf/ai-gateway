@@ -283,6 +283,55 @@ curl -N http://localhost:8081/v1/responses \
 
 Anthropic 渠道始终调用 Messages。自动模式按入口选择协议，不探测上游，也不会在失败后重放到其他接口。审计日志分别显示入口协议和实际调用协议。启动时 GORM 会自动添加字段，不使用自动迁移的旧库可按需依次执行 [016_openai_protocol.sql](scripts/mysql/016_openai_protocol.sql) 和 [017_response_refs.sql](scripts/mysql/017_response_refs.sql)。
 
+#### 压缩上下文、统计输入和查询历史
+
+这三个接口需要上游原生支持对应的 Responses 接口。仅 Chat Completions 和 Anthropic 渠道返回 HTTP 400。模型别名和密钥权限与生成接口一致。
+
+| 接口 | 用法 | 网关计费 |
+| --- | --- | --- |
+| `POST /v1/responses/compact` | 传入 `model` 和 `input`，也可使用已保存的 `previous_response_id`。将完整的 `output` 按原顺序传给下一次请求 | 仅按本次压缩返回的 `usage` 计费，跳过历史工具调用 |
+| `POST /v1/responses/input_tokens` | 返回 `input_tokens`，支持携带工具定义。有限定模型的密钥须提供模型或可访问的历史响应 ID | 只计数，不扣款 |
+| `GET /v1/responses/{id}/input_items` | 查询通过本网关保存的响应输入。支持 `after`、`limit`（1–100）、`order`（asc/desc）和重复的 `include[]` | 不重复计费 |
+
+压缩和计数使用非流式 JSON 请求。引用已有响应时，网关检查用户、密钥和模型权限，并回到原渠道。以下示例使用 OpenAI Python SDK，`AI_GATEWAY_MODEL` 为已配置的模型 ID 或别名。
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8081/v1", api_key=os.environ["AI_GATEWAY_API_KEY"])
+model = os.environ["AI_GATEWAY_MODEL"]
+history = [{"role": "user", "content": "请总结本次项目讨论。"}]
+count = client.responses.input_tokens.count(model=model, input=history)
+print(count.input_tokens)
+
+# 在历史接近上下文上限前执行压缩
+window = client.responses.compact(model=model, input=history)
+response = client.responses.create(
+    model=model,
+    input=[*window.output, {"role": "user", "content": "列出下一步行动。"}],
+    store=True,
+)
+page = client.responses.input_items.list(response.id, limit=10, order="asc")
+print(len(page.data))
+```
+
+#### 推理超时和 SSE 保活
+
+「提供商管理」里的 `timeoutMs` 按毫秒生效。非流式请求的总等待时间包含连接、重试和读取正文。流式请求分别计时，持续有输出时没有固定的总时长限制。未设置有效渠道超时时回退到 120 秒。示例中的三个字段位于 `config/config.yaml` 已有的 `http` 节点下。
+
+```yaml
+http:
+  firstTokenTimeout: 0s
+  streamIdleTimeout: 0s
+  sseHeartbeat: 15s
+```
+
+- `firstTokenTimeout` 从发起上游请求起算，包含连接和等待响应头的时间。`streamIdleTimeout` 在有效文本、推理、工具参数等输出后重新计时。两个值为 `0s` 时各自继承渠道的 `timeoutMs`，正值会覆盖所有渠道对应的等待时间。
+- Chat Completions、Messages 和 Responses 在收到上游响应头后开始 SSE。下行空闲时默认每 15 秒发送一次 `: keep-alive` 注释帧。心跳不刷新上游的输出计时，也不参与首 token 统计或计费。
+- 上游响应头返回前超时会收到 HTTP 504。已开始的流通过协议错误事件结束，审计记录为 504。客户端断开时网关取消本轮转发，已登记的后台任务仍由轮询器接管。
+- `http.writeTimeout` 限制下行写入时间。使用反向代理时，关闭 SSE 缓冲，并将代理读超时设为大于首个响应头的预期等待时间和心跳间隔。
+
 #### Codex CLI
 
 在 Codex 的 `config.toml` 中配置自定义提供商。将 `model` 换成网关允许的模型 ID。通过环境变量传入网关密钥，避免将密钥写进配置文件。

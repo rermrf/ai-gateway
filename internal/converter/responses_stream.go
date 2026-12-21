@@ -183,6 +183,9 @@ func (s *ResponsesStream) WriteDelta(d domain.StreamDelta) {
 	case "done":
 		s.finish(d.FinishReason, d.Usage)
 	case "error":
+		if d.TimedOut {
+			s.response["error"] = map[string]string{"code": "timeout", "message": "Upstream response timed out"}
+		}
 		s.finish(domain.FinishReasonError, d.Usage)
 	}
 }
@@ -216,7 +219,9 @@ func (s *ResponsesStream) finish(reason domain.FinishReason, u *domain.TokenUsag
 		s.response["incomplete_details"] = map[string]string{"reason": "max_output_tokens"}
 	case domain.FinishReasonError:
 		status = "failed"
-		s.response["error"] = map[string]string{"code": "server_error", "message": "Upstream stream failed"}
+		if s.response["error"] == nil {
+			s.response["error"] = map[string]string{"code": "server_error", "message": "Upstream stream failed"}
+		}
 	}
 	output := make([]any, 0, len(s.items))
 	for _, o := range s.items {

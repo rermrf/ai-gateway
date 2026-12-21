@@ -89,7 +89,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 		provider.NewService,
 		routingrule.NewService,
 		loadbalance.NewService,
-		gateway.NewGatewayService,
+		gateway.NewConfiguredGateway,
 		chat.NewPersistentService,
 		provideLinuxDoService,
 

@@ -98,6 +98,21 @@ func (mr *MockGatewayServiceMockRecorder) ListModels(ctx interface{}) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListModels", reflect.TypeOf((*MockGatewayService)(nil).ListModels), ctx)
 }
 
+// ListResponseInputs mocks base method.
+func (m *MockGatewayService) ListResponseInputs(ctx context.Context, ref domain.ResponseRef, query domain.InputItemQuery) ([]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListResponseInputs", ctx, ref, query)
+	ret0, _ := ret[0].([]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListResponseInputs indicates an expected call of ListResponseInputs.
+func (mr *MockGatewayServiceMockRecorder) ListResponseInputs(ctx, ref, query interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListResponseInputs", reflect.TypeOf((*MockGatewayService)(nil).ListResponseInputs), ctx, ref, query)
+}
+
 // Reload mocks base method.
 func (m *MockGatewayService) Reload(ctx context.Context) error {
 	m.ctrl.T.Helper()
