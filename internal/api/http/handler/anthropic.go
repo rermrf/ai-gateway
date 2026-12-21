@@ -116,6 +116,10 @@ func (h *AnthropicHandler) handleStream(c *gin.Context, req *domain.ChatRequest)
 			if !ok {
 				return false
 			}
+			if delta.Type == "error" {
+				c.SSEvent("error", gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": "Upstream stream failed"}})
+				return false
+			}
 			stream.WriteDelta(delta)
 			return delta.Type != "done"
 		case <-c.Request.Context().Done():

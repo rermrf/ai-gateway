@@ -40,17 +40,18 @@ func NewProviderRepository(providerDAO dao.ProviderDAO, cache cache.ProviderCach
 func (r *providerRepository) toDAO(p *domain.Provider) *dao.Provider {
 	modelsJSON, _ := json.Marshal(p.Models)
 	return &dao.Provider{
-		ID:        p.ID,
-		Name:      p.Name,
-		Type:      p.Type,
-		APIKey:    p.APIKey,
-		BaseURL:   p.BaseURL,
-		Models:    string(modelsJSON),
-		TimeoutMs: p.TimeoutMs,
-		IsDefault: p.IsDefault,
-		Enabled:   p.Enabled,
-		CreatedAt: p.CreatedAt,
-		UpdatedAt: p.UpdatedAt,
+		ID:             p.ID,
+		Name:           p.Name,
+		Type:           p.Type,
+		OpenAIProtocol: p.OpenAIProtocol,
+		APIKey:         p.APIKey,
+		BaseURL:        p.BaseURL,
+		Models:         string(modelsJSON),
+		TimeoutMs:      p.TimeoutMs,
+		IsDefault:      p.IsDefault,
+		Enabled:        p.Enabled,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      p.UpdatedAt,
 	}
 }
 
@@ -64,17 +65,18 @@ func (r *providerRepository) toDomain(p *dao.Provider) *domain.Provider {
 		_ = json.Unmarshal([]byte(p.Models), &models)
 	}
 	return &domain.Provider{
-		ID:        p.ID,
-		Name:      p.Name,
-		Type:      p.Type,
-		APIKey:    p.APIKey,
-		BaseURL:   p.BaseURL,
-		Models:    models,
-		TimeoutMs: p.TimeoutMs,
-		IsDefault: p.IsDefault,
-		Enabled:   p.Enabled,
-		CreatedAt: p.CreatedAt,
-		UpdatedAt: p.UpdatedAt,
+		ID:             p.ID,
+		Name:           p.Name,
+		Type:           p.Type,
+		OpenAIProtocol: p.OpenAIProtocol,
+		APIKey:         p.APIKey,
+		BaseURL:        p.BaseURL,
+		Models:         models,
+		TimeoutMs:      p.TimeoutMs,
+		IsDefault:      p.IsDefault,
+		Enabled:        p.Enabled,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      p.UpdatedAt,
 	}
 }
 

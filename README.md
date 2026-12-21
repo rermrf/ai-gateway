@@ -8,7 +8,7 @@
 ## ✨ 核心特性
 
 ### 🔄 协议转换
-- **OpenAI ↔ Anthropic 双向兼容**
+- **OpenAI Chat Completions、Responses 与 Anthropic Messages 双向转换**
   - 使用 OpenAI SDK 访问 Claude 模型
   - 使用 Anthropic SDK 访问 GPT 模型
 - **流式响应支持** (Server-Sent Events)
@@ -252,7 +252,63 @@ curl -X POST http://localhost:8081/api/keys \
 
 ## 📖 API 使用
 
-### OpenAI 兼容接口
+### OpenAI Responses API
+
+`POST /v1/responses` 与原有入口共用网关密钥、IP 和模型白名单、余额检查、模型别名、负载均衡及用量统计。用网关签发的密钥设置环境变量 `AI_GATEWAY_API_KEY`，再将示例中的模型替换为可用模型或路由别名。
+
+```bash
+curl -N http://localhost:8081/v1/responses \
+  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-4o",
+    "instructions": "请用中文简短回答。",
+    "input": "什么是 AI 网关？",
+    "store": false,
+    "stream": true
+  }'
+```
+
+去掉 `stream` 即可获取 JSON 响应。流式调用按 SSE 事件类型读取增量，用 `response.completed` 确认成功，单独处理 `response.incomplete`、`response.failed` 和 `error`。Responses 不发送 Chat 的 `[DONE]`。
+
+#### 配置上游接口
+
+在「提供商管理」中编辑 OpenAI 渠道，Base URL 应包含版本路径（如 `https://api.openai.com/v1`），不要附带接口名。根据上游实际支持的接口选择 `openaiProtocol`。
+
+| 上游接口 | Responses 客户端 | Chat 或 Messages 客户端 |
+| --- | --- | --- |
+| 自动 `auto`（默认） | 原生 Responses | Chat Completions |
+| 仅 Chat Completions `chat_completions` | 转为 Chat Completions | Chat Completions |
+| 仅 Responses `responses` | 原生 Responses | 转为 Responses |
+
+Anthropic 渠道始终调用 Messages。自动模式按入口选择协议，不探测上游，也不会在失败后重放到其他接口。审计日志分别显示入口协议和实际调用协议。启动时 GORM 会自动添加字段，关闭自动迁移的旧库可手动执行 [016_openai_protocol.sql](scripts/mysql/016_openai_protocol.sql)。
+
+#### Codex CLI
+
+在 Codex 的 `config.toml` 中配置自定义提供商。将 `model` 换成网关允许的模型 ID。通过环境变量传入网关密钥，避免将密钥写进配置文件。
+
+```toml
+model_provider = "ai_gateway"
+model = "gpt-4o"
+# 仅 Chat 或 Anthropic 渠道需要禁用 OpenAI 内置搜索
+web_search = "disabled"
+
+[model_providers.ai_gateway]
+name = "AI Gateway"
+base_url = "http://localhost:8081/v1"
+env_key = "AI_GATEWAY_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+```
+
+#### 支持范围
+
+- 当前提供无状态 HTTP 和 SSE。网关向 Responses 上游发送 `store: false`。多轮调用请在 `input` 中携带历史消息、函数调用和对应 `call_id` 的 `function_call_output`。暂不支持 `store: true`、`previous_response_id`、`conversation`、`item_reference`、后台任务、响应查询或 WebSocket。
+- 跨协议转换支持文本、图片 URL 和 Base64 图片、函数及命名空间工具、并行调用、文本工具结果和常用生成参数。Chat 支持 `text.format` 的 JSON 格式转换。推理档位、严格模式和结构化输出受上游能力限制。历史推理项不会转成普通消息。
+- 原生 Responses 保留上游扩展字段。内置搜索等托管工具需要原生渠道，转换渠道遇到不支持的工具会返回 HTTP 400。使用共享上游账号时，应为不同信任范围的用户隔离上游项目及其文件等资源。
+- 费用沿用模型的输入、输出 token 费率。缓存命中单独记录，推理 token 已包含在输出中。工具调用产生的额外服务费用尚未单独计价。流式请求以终态上报的用量为准，未收到用量时不按事件数推算费用。
+
+### OpenAI Chat Completions 接口
 
 ```bash
 # 访问 GPT 模型

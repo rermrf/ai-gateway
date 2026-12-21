@@ -10,17 +10,18 @@ import (
 
 // Provider 是提供商配置的数据库模型。
 type Provider struct {
-	ID        int64     `gorm:"primaryKey;autoIncrement"`
-	Name      string    `gorm:"uniqueIndex;size:64;not null"`
-	Type      string    `gorm:"size:32;not null"` // openai, anthropic
-	APIKey    string    `gorm:"size:512;not null"`
-	BaseURL   string    `gorm:"size:256;not null"`
-	Models    string    `gorm:"type:text;serializer:json"` // JSON encoded list of models
-	TimeoutMs int       `gorm:"default:60000"`
-	IsDefault bool      `gorm:"default:false"`
-	Enabled   bool      `gorm:"default:true;index"`
-	CreatedAt time.Time `gorm:"autoCreateTime"`
-	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+	ID             int64     `gorm:"primaryKey;autoIncrement"`
+	Name           string    `gorm:"uniqueIndex;size:64;not null"`
+	Type           string    `gorm:"size:32;not null"` // openai, anthropic
+	OpenAIProtocol string    `gorm:"column:openai_protocol;size:24;not null;default:auto"`
+	APIKey         string    `gorm:"size:512;not null"`
+	BaseURL        string    `gorm:"size:256;not null"`
+	Models         string    `gorm:"type:text;serializer:json"` // JSON encoded list of models
+	TimeoutMs      int       `gorm:"default:60000"`
+	IsDefault      bool      `gorm:"default:false"`
+	Enabled        bool      `gorm:"default:true;index"`
+	CreatedAt      time.Time `gorm:"autoCreateTime"`
+	UpdatedAt      time.Time `gorm:"autoUpdateTime"`
 }
 
 // TableName 返回 Provider 的表名。

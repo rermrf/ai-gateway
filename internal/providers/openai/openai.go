@@ -110,6 +110,7 @@ type tool struct {
 type function struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
+	Strict      *bool          `json:"strict,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
@@ -141,6 +142,9 @@ type choice struct {
 }
 
 type usage struct {
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 	PromptTokensDetails struct {
 		CachedTokens *int `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
@@ -155,11 +159,14 @@ func (u *usage) tokens() *domain.TokenUsage {
 	if cached == nil {
 		cached = u.PromptCacheHitTokens
 	}
-	return &domain.TokenUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens, CachedTokens: cached}
+	return &domain.TokenUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens, CachedTokens: cached, ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens}
 }
 
 // Chat 发送非流式聊天请求。
 func (p *Provider) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error) {
+	if req.ChannelType == domain.ProtocolResponses {
+		return p.responses(ctx, req)
+	}
 	oaiReq := p.toOpenAIRequest(req)
 	oaiReq.Stream = false
 
@@ -199,6 +206,9 @@ func (p *Provider) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.C
 
 // ChatStream 发送流式聊天请求。
 func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, error) {
+	if req.ChannelType == domain.ProtocolResponses {
+		return p.responsesStream(ctx, req)
+	}
 	oaiReq := p.toOpenAIRequest(req)
 	oaiReq.Stream = true
 	oaiReq.StreamOptions = &streamOptions{IncludeUsage: true}
@@ -378,6 +388,7 @@ func (p *Provider) toOpenAIRequest(req *domain.ChatRequest) *chatRequest {
 				Name:        t.Name,
 				Description: t.Description,
 				Parameters:  t.InputSchema,
+				Strict:      t.Strict,
 			},
 		})
 	}
@@ -517,6 +528,9 @@ func (p *Provider) fromOpenAIResponse(resp *chatResponse) *domain.ChatResponse {
 		result.FinishReason = domain.FinishReason(c.FinishReason)
 
 		// 解析内容
+		if c.Message.ReasoningContent != "" {
+			result.Content = append(result.Content, domain.ContentPart{Type: domain.ContentTypeThinking, Thinking: c.Message.ReasoningContent})
+		}
 		switch content := c.Message.Content.(type) {
 		case string:
 			result.Content = append(result.Content, domain.ContentPart{

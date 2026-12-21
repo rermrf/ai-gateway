@@ -3,6 +3,7 @@ export interface Provider {
     id: number
     name: string
     type: string // openai, anthropic
+    openaiProtocol?: 'auto' | 'chat_completions' | 'responses'
     apiKey: string
     baseURL: string
     models?: string[] // Optional list of models
@@ -16,6 +17,7 @@ export interface Provider {
 export interface CreateProviderRequest {
     name: string
     type: string
+    openaiProtocol?: 'auto' | 'chat_completions' | 'responses'
     apiKey: string
     baseURL: string
     models?: string[]

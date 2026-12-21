@@ -48,6 +48,7 @@ func NewOpenAIHandler(
 func (h *OpenAIHandler) RegisterRoutes(server *gin.Engine) {
 	g := server.Group("/v1", h.apiKeyAuth)
 	g.POST("/chat/completions", h.ChatCompletions)
+	g.POST("/responses", h.Responses)
 	g.GET("/models", h.ListModels)
 }
 
@@ -124,6 +125,10 @@ func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 				return false
 			}
 
+			if delta.Type == "error" {
+				_, _ = fmt.Fprint(w, `data: {"error":{"type":"api_error","message":"Upstream stream failed"}}`+"\n\n")
+				return false
+			}
 			chunk, err := h.converter.EncodeStreamChunk(&delta, streamID, req.Model)
 			if err != nil {
 				h.logger.Warn("failed to encode delta", logger.Error(err))

@@ -1,6 +1,8 @@
 // Package domain 定义 AI 网关的核心领域模型。
 package domain
 
+import "encoding/json"
+
 // ToolChoiceType 表示工具选择的类型。
 type ToolChoiceType string
 
@@ -27,8 +29,11 @@ type ToolChoice struct {
 
 // ToolDefinition 表示可以由模型调用的工具/函数。
 type ToolDefinition struct {
+	// 转换到仅支持平铺工具列表的渠道时，保留原命名空间。
+	Namespace   string         `json:"-"`
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
+	Strict      *bool          `json:"strict,omitempty"`
 	InputSchema map[string]any `json:"input_schema"` // JSON Schema
 }
 
@@ -76,6 +81,9 @@ type ThinkingConfig struct {
 // ChatRequest 表示统一的聊天补全请求。
 // 这是所有协议与之相互转换的内部表示。
 type ChatRequest struct {
+	// Responses 入口的原始字段。路由后按上游协议转换，或原生转发。
+	Responses map[string]json.RawMessage `json:"-"`
+
 	// 模型标识符（例如 "gpt-4"、"claude-3-opus"）
 	Model string `json:"model"`
 
@@ -132,6 +140,7 @@ const (
 
 // TokenUsage 表示令牌消耗统计数据。
 type TokenUsage struct {
+	ReasoningTokens  int  `json:"reasoning_tokens,omitempty"`
 	CachedTokens     *int `json:"cached_tokens,omitempty"`
 	CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
 	PromptTokens     int  `json:"prompt_tokens"`
@@ -141,6 +150,8 @@ type TokenUsage struct {
 
 // ChatResponse 表示统一的聊天补全响应。
 type ChatResponse struct {
+	ResponsesBody json.RawMessage `json:"-"`
+
 	// 此响应的唯一 ID
 	ID string `json:"id"`
 
@@ -170,6 +181,10 @@ type ToolCallDelta struct {
 
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
+	// 原生事件独立于计费所需的统一增量，保留工具、推理及新事件字段。
+	EventType string          `json:"-"`
+	EventData json.RawMessage `json:"-"`
+
 	// 增量类型
 	Type string `json:"type"` // "content", "tool_use", "thinking", "done"
 

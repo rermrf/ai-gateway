@@ -9,6 +9,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 
+const protocolNames = {
+    auto: '自动（支持两种协议）',
+    chat_completions: '仅 Chat Completions',
+    responses: '仅 Responses',
+}
+
 export function Providers() {
     const queryClient = useQueryClient()
     const [connectionVersion, setConnectionVersion] = useState(0)
@@ -81,6 +87,7 @@ export function Providers() {
         setFormData({
             name: provider.name,
             type: provider.type,
+            openaiProtocol: provider.openaiProtocol || 'auto',
             apiKey: provider.apiKey,
             baseURL: provider.baseURL,
             models: provider.models || [],
@@ -95,7 +102,7 @@ export function Providers() {
         setConnectionVersion(v => v + 1)
         setFormData(prev => ({
             ...prev,
-            ...(field === 'type' ? { baseURL: '', apiKey: '', models: [] } : {}),
+            ...(field === 'type' ? { baseURL: '', apiKey: '', models: [], openaiProtocol: 'auto' as const } : {}),
             ...(field === 'baseURL' && prev.baseURL && !editingURL ? { apiKey: '' } : {}),
             [field]: value.trim(),
         }))
@@ -204,6 +211,24 @@ export function Providers() {
                                     </label>
                                 </div>
                             </div>
+                            {formData.type === 'openai' && (
+                                <div className="space-y-1">
+                                    <label htmlFor="upstream-protocol" className="text-sm font-medium">上游接口</label>
+                                    <select
+                                        id="upstream-protocol"
+                                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-sm"
+                                        value={formData.openaiProtocol || 'auto'}
+                                        onChange={e => setFormData({ ...formData, openaiProtocol: e.target.value as Provider['openaiProtocol'] })}
+                                    >
+                                        {Object.entries(protocolNames).map(([value, label]) => (
+                                            <option key={value} value={value}>{label}</option>
+                                        ))}
+                                    </select>
+                                    <p className="text-xs text-muted-foreground">
+                                        自动模式按客户端协议转发，Anthropic 请求转为 Chat。上游只支持一种接口时，请选择对应接口以启用转换。
+                                    </p>
+                                </div>
+                            )}
                             <ModelSelector
                                 key={`${connectionVersion}-${editingURL}`}
                                 provider={editingURL ? { ...formData, baseURL: '' } : formData}
@@ -272,6 +297,11 @@ export function Providers() {
                                                 <span className="rounded-full bg-secondary px-2 py-1 text-xs">
                                                     {provider.type}
                                                 </span>
+                                                {provider.type === 'openai' && (
+                                                    <div className="mt-1 text-xs text-muted-foreground">
+                                                        {protocolNames[provider.openaiProtocol || 'auto']}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td className="py-3 text-sm text-muted-foreground">
                                                 {provider.baseURL}

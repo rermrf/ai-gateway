@@ -140,6 +140,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 		return nil, "", err
 	}
 	log.Provider = provider
+	responses := provider == domain.ProtocolResponses || meta.ClientProtocol == domain.ProtocolResponses
 	out := make(chan domain.StreamDelta, 16)
 	go func() {
 		defer close(out)
@@ -153,6 +154,9 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if !ok {
 					if ctx.Err() != nil {
 						log.StatusCode = httpStatusClientClosed
+					} else if responses {
+						log.StatusCode = http.StatusBadGateway
+						log.ErrorMessage = "上游流提前结束"
 					}
 					return
 				}
@@ -163,7 +167,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				}
 				if delta.Usage != nil {
 					setUsage(log, delta.Usage)
-				} else if text {
+				} else if text && !responses {
 					log.OutputTokens++
 				}
 				select {
@@ -171,6 +175,11 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					log.StatusCode = httpStatusClientClosed
 					return
 				case out <- delta:
+				}
+				if delta.Type == "error" {
+					log.StatusCode = http.StatusBadGateway
+					log.ErrorMessage = "上游流式请求失败"
+					return
 				}
 				if delta.Type == "done" {
 					return

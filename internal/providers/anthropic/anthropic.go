@@ -86,7 +86,7 @@ type contentBlock struct {
 	Source    *imageSource   `json:"source,omitempty"`
 	ID        string         `json:"id,omitempty"`
 	Name      string         `json:"name,omitempty"`
-	Input     map[string]any `json:"input,omitempty"`
+	Input     map[string]any `json:"input,omitzero"`
 	ToolUseID string         `json:"tool_use_id,omitempty"`
 	Content   string         `json:"content,omitempty"` // for tool_result
 	IsError   bool           `json:"is_error,omitempty"`

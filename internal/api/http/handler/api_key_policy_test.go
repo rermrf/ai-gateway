@@ -43,9 +43,10 @@ func TestAPIKeyPolicyRoutes(t *testing.T) {
 		{"GET", "/v1/models", "192.0.2.1:1234", 200},
 		{"GET", "/v1/models", "198.51.100.2:1234", 403},
 		{"POST", "/v1/chat/completions", "192.0.2.2:1234", 403},
+		{"POST", "/v1/responses", "192.0.2.2:1234", 403},
 		{"POST", "/v1/messages", "192.0.2.2:1234", 403},
 	} {
-		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"model":"example-large","stream":true}`))
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"model":"example-large","stream":true,"input":"test"}`))
 		req.RemoteAddr = tc.remote
 		req.Header.Set("x-api-key", "test")
 		rec := httptest.NewRecorder()

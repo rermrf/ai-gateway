@@ -23,7 +23,8 @@ function thinking(log: UsageLog) {
 }
 
 function protocolName(value?: string) {
-    if (value === 'openai') return 'OpenAI'
+    if (value === 'openai') return 'OpenAI Chat'
+    if (value === 'responses') return 'OpenAI Responses'
     if (value === 'anthropic') return 'Anthropic'
     return value || '—'
 }

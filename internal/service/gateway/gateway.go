@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ai-gateway/config"
+	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/loadbalancer"
@@ -39,6 +40,7 @@ type providerNode struct {
 	providers.Provider
 	name      string
 	channelID int64
+	protocol  string
 }
 
 func (n *providerNode) ID() string {
@@ -136,7 +138,7 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 			continue
 		}
 
-		newProviders[p.Name] = &providerNode{Provider: provider, name: p.Name, channelID: p.ID}
+		newProviders[p.Name] = &providerNode{Provider: provider, name: p.Name, channelID: p.ID, protocol: p.OpenAIProtocol}
 		// 存储配置的模型列表
 		if len(p.Models) > 0 {
 			newConfiguredModels[p.Name] = p.Models
@@ -279,6 +281,14 @@ func (g *gatewayService) route(req *domain.ChatRequest) (*providerNode, error) {
 	}
 	req.Model = model
 	req.ChannelID, req.ChannelName, req.ChannelType = node.channelID, node.name, node.Name()
+	if node.Name() == "openai" && (node.protocol == domain.ProtocolResponses ||
+		(node.protocol != domain.ProtocolChat && req.Responses != nil)) {
+		req.ChannelType = domain.ProtocolResponses
+	} else if req.Responses != nil {
+		if err := converter.ResponsesToChat(req); err != nil {
+			return nil, err
+		}
+	}
 	return node, nil
 }
 
@@ -370,7 +380,12 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 	)
 
 	var resp *domain.ChatResponse
-	err = retry.Do(ctx, retry.DefaultConfig, func() error {
+	cfg := retry.DefaultConfig
+	// Responses 请求可能执行有副作用的工具，不能在不确定是否执行时重放。
+	if req.ChannelType == domain.ProtocolResponses {
+		cfg.MaxAttempts = 1
+	}
+	err = retry.Do(ctx, cfg, func() error {
 		var e error
 		resp, e = provider.Chat(ctx, req)
 		// 如果需要，可以在这里决定哪些错误不需要重试
@@ -380,7 +395,7 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 	if err != nil {
 		return nil, err
 	}
-	resp.Provider = provider.Name()
+	resp.Provider = req.ChannelType
 	return resp, nil
 }
 
@@ -405,7 +420,7 @@ func (g *gatewayService) ChatStream(ctx context.Context, req *domain.ChatRequest
 	if err != nil {
 		return nil, "", err
 	}
-	return ch, provider.Name(), nil
+	return ch, req.ChannelType, nil
 }
 
 // ListModels 返回所有供应商提供的所有可用模型。

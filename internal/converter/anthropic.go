@@ -187,7 +187,7 @@ type contentBlock struct {
 	Source    *imageSource               `json:"source,omitempty"`
 	ID        string                     `json:"id,omitempty"`
 	Name      string                     `json:"name,omitempty"`
-	Input     map[string]any             `json:"input,omitempty"`
+	Input     map[string]any             `json:"input,omitzero"`
 	ToolUseID string                     `json:"tool_use_id,omitempty"`
 	Content   *flexibleToolResultContent `json:"content,omitempty"` // 用于 tool_result，支持字符串或数组
 	IsError   bool                       `json:"is_error,omitempty"`

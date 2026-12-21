@@ -182,14 +182,15 @@ func (h *AdminHandler) GetProvider(c *gin.Context) {
 
 // CreateProviderRequest 创建提供商的请求体。
 type CreateProviderRequest struct {
-	Name      string   `json:"name" binding:"required"`
-	Type      string   `json:"type" binding:"required"` // openai, anthropic
-	APIKey    string   `json:"apiKey" binding:"required"`
-	BaseURL   string   `json:"baseURL" binding:"required"`
-	Models    []string `json:"models"` // Optional list of supported models
-	TimeoutMs int      `json:"timeoutMs"`
-	IsDefault bool     `json:"isDefault"`
-	Enabled   bool     `json:"enabled"`
+	OpenAIProtocol string   `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
+	Name           string   `json:"name" binding:"required"`
+	Type           string   `json:"type" binding:"required"` // openai, anthropic
+	APIKey         string   `json:"apiKey" binding:"required"`
+	BaseURL        string   `json:"baseURL" binding:"required"`
+	Models         []string `json:"models"` // Optional list of supported models
+	TimeoutMs      int      `json:"timeoutMs"`
+	IsDefault      bool     `json:"isDefault"`
+	Enabled        bool     `json:"enabled"`
 }
 
 // CreateProvider 创建新的提供商。
@@ -201,14 +202,15 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 	}
 
 	provider := &domain.Provider{
-		Name:      req.Name,
-		Type:      req.Type,
-		APIKey:    req.APIKey,
-		BaseURL:   req.BaseURL,
-		Models:    req.Models,
-		TimeoutMs: req.TimeoutMs,
-		IsDefault: req.IsDefault,
-		Enabled:   req.Enabled,
+		OpenAIProtocol: req.OpenAIProtocol,
+		Name:           req.Name,
+		Type:           req.Type,
+		APIKey:         req.APIKey,
+		BaseURL:        req.BaseURL,
+		Models:         req.Models,
+		TimeoutMs:      req.TimeoutMs,
+		IsDefault:      req.IsDefault,
+		Enabled:        req.Enabled,
 	}
 
 	if err := h.providerSvc.Create(c.Request.Context(), provider); err != nil {
@@ -251,6 +253,9 @@ func (h *AdminHandler) UpdateProvider(c *gin.Context) {
 
 	provider.Name = req.Name
 	provider.Type = req.Type
+	if req.OpenAIProtocol != "" || req.Type != "openai" {
+		provider.OpenAIProtocol = req.OpenAIProtocol
+	}
 	provider.APIKey = req.APIKey
 	provider.BaseURL = req.BaseURL
 	provider.Models = req.Models

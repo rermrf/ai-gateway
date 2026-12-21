@@ -72,20 +72,21 @@ type oaiJSONSchemaSpec struct {
 
 // OpenAI 请求类型
 type openAIRequest struct {
-	ReasoningEffort   string             `json:"reasoning_effort,omitempty"`
-	Model             string             `json:"model"`
-	Messages          []oaiMessage       `json:"messages"`
-	Stream            bool               `json:"stream,omitempty"`
-	MaxTokens         int                `json:"max_tokens,omitempty"`
-	Temperature       *float64           `json:"temperature,omitempty"`
-	TopP              *float64           `json:"top_p,omitempty"`
-	Stop              []string           `json:"stop,omitempty"`
-	Tools             []oaiTool          `json:"tools,omitempty"`
-	ToolChoice        *oaiToolChoice     `json:"tool_choice,omitempty"`
-	ResponseFormat    *oaiResponseFormat `json:"response_format,omitempty"`
-	PresencePenalty   *float64           `json:"presence_penalty,omitempty"`
-	FrequencyPenalty  *float64           `json:"frequency_penalty,omitempty"`
-	ParallelToolCalls *bool              `json:"parallel_tool_calls,omitempty"`
+	MaxCompletionTokens int                `json:"max_completion_tokens,omitempty"`
+	ReasoningEffort     string             `json:"reasoning_effort,omitempty"`
+	Model               string             `json:"model"`
+	Messages            []oaiMessage       `json:"messages"`
+	Stream              bool               `json:"stream,omitempty"`
+	MaxTokens           int                `json:"max_tokens,omitempty"`
+	Temperature         *float64           `json:"temperature,omitempty"`
+	TopP                *float64           `json:"top_p,omitempty"`
+	Stop                []string           `json:"stop,omitempty"`
+	Tools               []oaiTool          `json:"tools,omitempty"`
+	ToolChoice          *oaiToolChoice     `json:"tool_choice,omitempty"`
+	ResponseFormat      *oaiResponseFormat `json:"response_format,omitempty"`
+	PresencePenalty     *float64           `json:"presence_penalty,omitempty"`
+	FrequencyPenalty    *float64           `json:"frequency_penalty,omitempty"`
+	ParallelToolCalls   *bool              `json:"parallel_tool_calls,omitempty"`
 }
 
 type oaiMessage struct {
@@ -116,6 +117,7 @@ type oaiTool struct {
 type oaiFunction struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
+	Strict      *bool          `json:"strict,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
@@ -189,6 +191,9 @@ func (c *OpenAIConverter) DecodeRequest(data []byte) (*domain.ChatRequest, error
 		ParallelToolCalls: req.ParallelToolCalls,
 	}
 
+	if req.MaxCompletionTokens > 0 {
+		unified.MaxTokens = req.MaxCompletionTokens
+	}
 	// 转换消息
 	for _, m := range req.Messages {
 		msg := c.decodeMessage(m)
@@ -205,6 +210,7 @@ func (c *OpenAIConverter) DecodeRequest(data []byte) (*domain.ChatRequest, error
 			Name:        t.Function.Name,
 			Description: t.Function.Description,
 			InputSchema: t.Function.Parameters,
+			Strict:      t.Function.Strict,
 		})
 	}
 
