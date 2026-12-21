@@ -13,16 +13,22 @@ type JobConfig struct {
 	RunOnStart bool          `yaml:"runOnStart"`
 }
 
+// JobsConfig 为轮询和清理分别配置启停、周期和单轮超时。
 type JobsConfig struct {
 	ResponsePoll    JobConfig `yaml:"responsePoll"`
 	ResponseCleanup JobConfig `yaml:"responseCleanup"`
 }
 
+// ResponsesConfig 控制每轮轮询的工作量和响应记录的保留期限。
 type ResponsesConfig struct {
-	BatchSize     int           `yaml:"batchSize"`
+	// BatchSize 同时限制单个实例每轮领取的记录数和并发查询数。
+	BatchSize int `yaml:"batchSize"`
+	// LeaseDuration 从领取时开始计算，租约到期后未结算的记录可再次领取。
 	LeaseDuration time.Duration `yaml:"leaseDuration"`
-	QueryTimeout  time.Duration `yaml:"queryTimeout"`
-	Retention     time.Duration `yaml:"retention"`
+	// QueryTimeout 仅限制单次上游查询，查询和结算还受整轮超时约束。
+	QueryTimeout time.Duration `yaml:"queryTimeout"`
+	// Retention 从记录创建时起算。超期后 API 不再返回记录，未结算记录仍保留供轮询。
+	Retention time.Duration `yaml:"retention"`
 }
 
 func defaultJobs() JobsConfig {

@@ -147,6 +147,8 @@ func (s *service) ManageResponse(ctx context.Context, id string, action domain.R
 	return resp.ResponsesBody, nil
 }
 
+// reconcileResponse 统一处理主动查询、取消和定时轮询的结果。
+// 上游已找不到响应时按失败结算，其他查询错误保留 pending 状态，等待租约到期后重试。
 func (s *service) reconcileResponse(ctx context.Context, ref domain.ResponseRef, resp *domain.ChatResponse, err error) error {
 	if !ref.Pending {
 		return err

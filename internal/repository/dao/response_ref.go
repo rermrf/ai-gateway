@@ -56,6 +56,8 @@ func settlementDB(ctx context.Context, db *gorm.DB) *gorm.DB {
 	return db.WithContext(ctx)
 }
 
+// Finish 只有将 pending 从 true 改为 false 的调用才执行 record。
+// record 必须使用回调收到的上下文参与同一事务，失败时结算标记和扣费一起回滚。
 func (d *ResponseRefDAO) Finish(ctx context.Context, id string, record func(context.Context) error) error {
 	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&ResponseRef{}).Where("response_id = ? AND pending = ?", id, true).Update("pending", false)
@@ -66,7 +68,8 @@ func (d *ResponseRefDAO) Finish(ctx context.Context, id string, record func(cont
 	})
 }
 
-// Lease 的条件更新保证多实例不会同时轮询同一批任务。实例退出后超时自动释放。
+// Lease 按 next_poll 从早到晚选取候选记录。多个实例可能查到相同记录，
+// 只有条件更新成功的实例才能领取。实例中途退出时，其他实例可在租约到期后接手。
 func (d *ResponseRefDAO) Lease(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]ResponseRef, error) {
 	db := d.db.WithContext(ctx)
 	var rows []ResponseRef
@@ -86,6 +89,7 @@ func (d *ResponseRefDAO) Lease(ctx context.Context, now time.Time, limit int, le
 	return leased, nil
 }
 
+// Prune 只删除已结算的过期记录，防止清理任务抢先删除轮询和扣费所需的依据。
 func (d *ResponseRefDAO) Prune(ctx context.Context, before time.Time) error {
 	return d.db.WithContext(ctx).Where("pending = ? AND created_at < ?", false, before).Delete(&ResponseRef{}).Error
 }

@@ -19,6 +19,7 @@ func (s *service) PollPendingResponses(ctx context.Context) error {
 		return fmt.Errorf("lease pending responses: %w", err)
 	}
 	var wg sync.WaitGroup
+	// 每个协程只写自己的位置，等待整批结束后再汇总错误，单条失败不打断其他查询。
 	failures := make([]error, len(refs))
 	for i, ref := range refs {
 		if ctx.Err() != nil {
@@ -50,6 +51,7 @@ func (s *service) pollOne(ctx context.Context, ref domain.ResponseRef) (err erro
 	queryCtx, cancel := context.WithTimeout(ctx, s.responses.QueryTimeout)
 	defer cancel()
 	resp, err := s.gw.ResponseAction(queryCtx, ref, domain.RetrieveResponse)
+	// 查询结束后用整轮任务的上下文结算，避免查询耗尽自己的时限后立即取消数据库事务。
 	return s.reconcileResponse(ctx, ref, resp, err)
 }
 

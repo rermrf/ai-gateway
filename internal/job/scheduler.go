@@ -13,7 +13,8 @@ import (
 	"ai-gateway/internal/pkg/logger"
 )
 
-// Scheduler 每个任务使用一个独立循环，同一任务始终串行执行。
+// Scheduler 为每个启用的任务启动独立循环，同一实例内的同名任务串行执行。
+// 需要跨实例互斥时，由业务层通过租约等机制协调。
 type Scheduler struct {
 	entries []Entry
 	logger  logger.Logger
@@ -23,6 +24,7 @@ type Scheduler struct {
 	done   chan struct{}
 }
 
+// NewScheduler 复制注册列表和调度参数，启动后各轮复用同一个 Job 实例。
 func NewScheduler(entries []Entry, l logger.Logger) *Scheduler {
 	return &Scheduler{
 		entries: slices.Clone(entries),
@@ -51,7 +53,8 @@ func validate(entries []Entry) error {
 	return nil
 }
 
-// Start 校验全部注册项后再启动，避免部分任务已运行时才发现配置错误。
+// Start 校验全部注册项后异步启动调度。每个 Scheduler 只能成功启动一次。
+// 取消 ctx 或调用 Shutdown 都会通知所有任务退出。
 func (s *Scheduler) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -107,6 +110,8 @@ func (s *Scheduler) loop(ctx context.Context, entry Entry) {
 	}
 }
 
+// execute 在当前调度循环中同步调用 Run。即使超时，也会等 Run 返回再开始下一轮。
+// 每轮单独恢复 panic，避免一次异常终止该任务的后续调度。
 func (s *Scheduler) execute(parent context.Context, entry Entry) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, entry.Options.Timeout)
@@ -135,7 +140,7 @@ func (s *Scheduler) execute(parent context.Context, entry Entry) {
 	err = entry.Job.Run(ctx)
 }
 
-// Shutdown 可重复调用。超时只结束等待，不放弃对仍在退出的任务的跟踪。
+// Shutdown 取消所有任务并等待调度循环退出。若 ctx 先到期，可再次调用以继续等待。
 func (s *Scheduler) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	cancel, done := s.cancel, s.done
