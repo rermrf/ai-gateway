@@ -111,3 +111,18 @@ func (mr *MockGatewayServiceMockRecorder) Reload(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reload", reflect.TypeOf((*MockGatewayService)(nil).Reload), ctx)
 }
+
+// ResponseAction mocks base method.
+func (m *MockGatewayService) ResponseAction(ctx context.Context, ref domain.ResponseRef, action domain.ResponseAction) (*domain.ChatResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResponseAction", ctx, ref, action)
+	ret0, _ := ret[0].(*domain.ChatResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ResponseAction indicates an expected call of ResponseAction.
+func (mr *MockGatewayServiceMockRecorder) ResponseAction(ctx, ref, action interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResponseAction", reflect.TypeOf((*MockGatewayService)(nil).ResponseAction), ctx, ref, action)
+}

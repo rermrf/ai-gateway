@@ -19,22 +19,7 @@ import (
 // 此中间件从数据库验证 API keys，并记录使用统计。
 func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var key string
-
-		// 尝试从 Authorization header 提取（OpenAI 格式：Authorization: Bearer xxx）
-		authHeader := c.GetHeader("Authorization")
-		if authHeader != "" {
-			parts := strings.SplitN(authHeader, " ", 2)
-			if len(parts) == 2 && parts[0] == "Bearer" {
-				key = parts[1]
-			}
-		}
-
-		// 尝试从 x-api-key header 提取（Anthropic 格式）
-		if key == "" {
-			key = c.GetHeader("x-api-key")
-		}
-
+		key := RequestAPIKey(c)
 		// 检查是否提供了 API key
 		if key == "" {
 			l.Warn("missing API key",
@@ -112,4 +97,12 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 func ModelAllowed(c *gin.Context, model string) bool {
 	allowed := c.GetStringSlice("api_key_models")
 	return len(allowed) == 0 || slices.Contains(allowed, model)
+}
+
+// RequestAPIKey 供 HTTP 认证和同一 WebSocket 上的后续请求复用。
+func RequestAPIKey(c *gin.Context) string {
+	if key, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer "); ok && key != "" {
+		return key
+	}
+	return c.GetHeader("x-api-key")
 }

@@ -94,3 +94,14 @@ func streamResponses(c *gin.Context, req *domain.ChatRequest, ch <-chan domain.S
 		}
 	}
 }
+
+func (h *OpenAIHandler) manageResponse(action domain.ResponseAction) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		body, err := h.chatSvc.ManageResponse(c.Request.Context(), c.Param("id"), action, chatRequestMeta(c, domain.ProtocolResponses))
+		if err != nil {
+			writeOpenAIError(c, err)
+			return
+		}
+		c.Data(http.StatusOK, "application/json", body)
+	}
+}

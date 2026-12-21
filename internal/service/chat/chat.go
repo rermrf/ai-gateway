@@ -10,6 +10,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/wallet"
@@ -17,6 +18,7 @@ import (
 
 // RequestMeta 表示本次请求的上下文信息（由 API 层采集）。
 type RequestMeta struct {
+	AllowedModels  []string
 	ClientProtocol string
 	StartedAt      time.Time
 	APIKeyName     string
@@ -32,11 +34,14 @@ type RequestMeta struct {
 //
 //go:generate mockgen -source=./chat.go -destination=./mocks/chat.mock.go -package=chatmocks Service
 type Service interface {
+	ManageResponse(ctx context.Context, id string, action domain.ResponseAction, meta RequestMeta) ([]byte, error)
+	RunBackground(ctx context.Context)
 	Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error)
 	ChatStream(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (<-chan domain.StreamDelta, string, error)
 }
 
 type service struct {
+	refs      repository.ResponseRefRepository
 	gw        gateway.GatewayService
 	walletSvc wallet.Service
 	usageSvc  usage.Service
@@ -49,12 +54,7 @@ func NewService(
 	usageSvc usage.Service,
 	l logger.Logger,
 ) Service {
-	return &service{
-		gw:        gw,
-		walletSvc: walletSvc,
-		usageSvc:  usageSvc,
-		logger:    l.With(logger.String("service", "chat")),
-	}
+	return NewPersistentService(gw, walletSvc, usageSvc, l, nil)
 }
 
 func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.UsageLog {
@@ -87,6 +87,7 @@ func setRoute(log *domain.UsageLog, req *domain.ChatRequest) {
 }
 
 func setUsage(log *domain.UsageLog, u *domain.TokenUsage) {
+	log.ToolCalls = u.ToolCalls
 	log.InputTokens, log.OutputTokens = u.PromptTokens, u.CompletionTokens
 	log.CachedTokens, log.CacheWriteTokens = u.CachedTokens, u.CacheWriteTokens
 }
@@ -109,7 +110,8 @@ func (s *service) recordFailure(log *domain.UsageLog, err error) {
 
 func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error) {
 	log := meta.newLog(req, false)
-	if err := s.preflight(ctx, meta.UserID); err != nil {
+	model := req.Model
+	if err := s.prepare(ctx, req, meta); err != nil {
 		s.recordFailure(log, err)
 		return nil, err
 	}
@@ -123,13 +125,30 @@ func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta Reques
 	if resp.Usage != nil {
 		setUsage(log, resp.Usage)
 	}
+	if req.StoreResponse {
+		ref := responseRef(req, meta, model, resp.ID, req.Background)
+		if err := s.saveResponse(ctx, ref); err != nil {
+			s.recordFailure(log, err)
+			return nil, err
+		}
+		if req.Background {
+			if !pending(resp.Status) {
+				if err := s.settle(ctx, *ref, resp); err != nil {
+					return nil, err
+				}
+			}
+			return resp, nil
+		}
+	}
+	markStatus(log, resp.Status)
 	s.recordAsync(log)
 	return resp, nil
 }
 
 func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (<-chan domain.StreamDelta, string, error) {
 	log := meta.newLog(req, true)
-	if err := s.preflight(ctx, meta.UserID); err != nil {
+	model := req.Model
+	if err := s.prepare(ctx, req, meta); err != nil {
 		s.recordFailure(log, err)
 		return nil, "", err
 	}
@@ -144,7 +163,12 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 	out := make(chan domain.StreamDelta, 16)
 	go func() {
 		defer close(out)
-		defer s.recordAsync(log)
+		var tracked *domain.ResponseRef
+		defer func() {
+			if tracked == nil {
+				s.recordAsync(log)
+			}
+		}()
 		for {
 			select {
 			case <-ctx.Done():
@@ -164,6 +188,13 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if log.FirstTokenMs == nil && (text || len(delta.ToolCalls) > 0) {
 					first := int(time.Since(log.CreatedAt).Milliseconds())
 					log.FirstTokenMs = &first
+				}
+				if req.StoreResponse {
+					var err error
+					tracked, err = s.trackStream(ctx, req, meta, model, tracked, delta)
+					if err != nil {
+						delta = domain.StreamDelta{Type: "error", Usage: delta.Usage}
+					}
 				}
 				if delta.Usage != nil {
 					setUsage(log, delta.Usage)

@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -11,15 +12,16 @@ import (
 
 // Config 代表应用程序配置。
 type Config struct {
-	App       AppConfig        `yaml:"app"`
-	Log       LogConfig        `yaml:"log"`
-	HTTP      HTTPConfig       `yaml:"http"`
-	MySQL     MySQLConfig      `yaml:"mysql"`
-	Redis     RedisConfig      `yaml:"redis"`
-	Auth      AuthConfig       `yaml:"auth"`
-	RateLimit RateLimitConfig  `yaml:"rateLimit"`
-	Providers []ProviderConfig `yaml:"providers"`
-	Models    ModelsConfig     `yaml:"models"`
+	ResponsesToolPrices map[string]float64 `yaml:"responsesToolPrices"`
+	App                 AppConfig          `yaml:"app"`
+	Log                 LogConfig          `yaml:"log"`
+	HTTP                HTTPConfig         `yaml:"http"`
+	MySQL               MySQLConfig        `yaml:"mysql"`
+	Redis               RedisConfig        `yaml:"redis"`
+	Auth                AuthConfig         `yaml:"auth"`
+	RateLimit           RateLimitConfig    `yaml:"rateLimit"`
+	Providers           []ProviderConfig   `yaml:"providers"`
+	Models              ModelsConfig       `yaml:"models"`
 }
 
 // AppConfig 包含应用程序级别的设置。
@@ -140,6 +142,16 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	for name, price := range cfg.ResponsesToolPrices {
+		switch name {
+		case "web_search_call", "file_search_call", "image_generation_call", "code_interpreter_call", "mcp_call":
+		default:
+			return nil, fmt.Errorf("unknown Responses tool price %q", name)
+		}
+		if price < 0 || price >= 1e12 || math.IsNaN(price) || math.Round(price*1e8)/1e8 != price {
+			return nil, fmt.Errorf("invalid Responses tool price %q", name)
+		}
+	}
 	// 环境变量覆盖（优先级高于配置文件）
 	overrideFromEnv(&cfg)
 

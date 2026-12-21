@@ -81,6 +81,11 @@ type ThinkingConfig struct {
 // ChatRequest 表示统一的聊天补全请求。
 // 这是所有协议与之相互转换的内部表示。
 type ChatRequest struct {
+	ChannelFingerprint string       `json:"-"`
+	StoreResponse      bool         `json:"-"`
+	Background         bool         `json:"-"`
+	PreviousResponseID string       `json:"-"`
+	Previous           *ResponseRef `json:"-"`
 	// Responses 入口的原始字段。路由后按上游协议转换，或原生转发。
 	Responses map[string]json.RawMessage `json:"-"`
 
@@ -140,16 +145,18 @@ const (
 
 // TokenUsage 表示令牌消耗统计数据。
 type TokenUsage struct {
-	ReasoningTokens  int  `json:"reasoning_tokens,omitempty"`
-	CachedTokens     *int `json:"cached_tokens,omitempty"`
-	CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
-	PromptTokens     int  `json:"prompt_tokens"`
-	CompletionTokens int  `json:"completion_tokens"`
-	TotalTokens      int  `json:"total_tokens"`
+	ToolCalls        map[string]int `json:"tool_calls,omitempty"`
+	ReasoningTokens  int            `json:"reasoning_tokens,omitempty"`
+	CachedTokens     *int           `json:"cached_tokens,omitempty"`
+	CacheWriteTokens *int           `json:"cache_write_tokens,omitempty"`
+	PromptTokens     int            `json:"prompt_tokens"`
+	CompletionTokens int            `json:"completion_tokens"`
+	TotalTokens      int            `json:"total_tokens"`
 }
 
 // ChatResponse 表示统一的聊天补全响应。
 type ChatResponse struct {
+	Status        string          `json:"-"`
 	ResponsesBody json.RawMessage `json:"-"`
 
 	// 此响应的唯一 ID
@@ -181,6 +188,7 @@ type ToolCallDelta struct {
 
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
+	ResponseID string `json:"-"`
 	// 原生事件独立于计费所需的统一增量，保留工具、推理及新事件字段。
 	EventType string          `json:"-"`
 	EventData json.RawMessage `json:"-"`

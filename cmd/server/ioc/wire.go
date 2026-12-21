@@ -19,11 +19,11 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
-	"ai-gateway/internal/service/oauth/linuxdo"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
+	"ai-gateway/internal/service/oauth/linuxdo"
 	"ai-gateway/internal/service/provider"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
@@ -37,6 +37,7 @@ import (
 
 // App 应用依赖集合。
 type App struct {
+	Chat       chat.Service
 	Logger     logger.Logger
 	HTTPServer *httpapi.Server
 }
@@ -59,6 +60,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 		// DAO
 		dao.NewGormProviderDAO,
+		dao.NewResponseRefDAO,
 		dao.NewGormRoutingRuleDAO,
 		dao.NewGormAPIKeyDAO,
 		dao.NewGormLoadBalanceDAO,
@@ -69,6 +71,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 		// Repository
 		repository.NewProviderRepository,
+		repository.NewResponseRefRepository,
 		repository.NewRoutingRuleRepository,
 		repository.NewAPIKeyRepository,
 		repository.NewLoadBalanceRepository,
@@ -82,12 +85,12 @@ func InitApp(cfg *config.Config) (*App, error) {
 		modelrate.NewService,
 		wallet.NewService,
 		user.NewService,
-		usage.NewService,
+		usage.NewPricedService,
 		provider.NewService,
 		routingrule.NewService,
 		loadbalance.NewService,
 		gateway.NewGatewayService,
-		chat.NewService,
+		chat.NewPersistentService,
 		provideLinuxDoService,
 
 		// Handler

@@ -134,7 +134,7 @@ func TestResponsesErrors(t *testing.T) {
 	defer srv.Close()
 	engine, logs := responsesEngine("openai", "auto", srv.URL, nil)
 	const valid = `{"model":"example","input":"hi"}`
-	for _, body := range []string{`{}`, `{"model":"example","input":{}}`, `{"model":"example","input":"x","previous_response_id":"resp_other"}`, `{"model":"example","input":[{"type":"item_reference","id":"other"}]}`, `{"model":"example","input":"x","background":true}`} {
+	for _, body := range []string{`{}`, `{"model":"example","input":{}}`, `{"model":"example","input":"x","previous_response_id":"../invalid"}`, `{"model":"example","input":[{"type":"item_reference","id":"other"}]}`, `{"model":"example","input":"x","background":true,"store":false}`} {
 		serveResponse(t, engine, "responses", body, 400)
 	}
 	rec := httptest.NewRecorder()

@@ -35,12 +35,23 @@ func DecodeResponsesRequest(body []byte) (*domain.ChatRequest, error) {
 		}
 		req.ReasoningEffort = reasoning.Effort
 	}
-	// 不在不同网关用户之间共享上游存储的对话。
-	for _, k := range []string{"previous_response_id", "conversation", "background", "store"} {
-		v := string(fields[k])
-		if v != "" && v != "null" && v != "false" {
-			return nil, invalidResponses(k + " is not supported in stateless mode")
+	if v := fields["conversation"]; v != nil && string(v) != "null" {
+		return nil, invalidResponses("conversation is not supported")
+	}
+	if v := fields["previous_response_id"]; v != nil && string(v) != "null" {
+		if json.Unmarshal(v, &req.PreviousResponseID) != nil || !domain.ValidResponseID(req.PreviousResponseID) {
+			return nil, invalidResponses("invalid previous_response_id")
 		}
+	}
+	if v := fields["background"]; v != nil && json.Unmarshal(v, &req.Background) != nil {
+		return nil, invalidResponses("invalid background")
+	}
+	req.StoreResponse = req.Background
+	if v := fields["store"]; v != nil && json.Unmarshal(v, &req.StoreResponse) != nil {
+		return nil, invalidResponses("invalid store")
+	}
+	if req.Background && !req.StoreResponse {
+		return nil, invalidResponses("background requires store=true")
 	}
 	if input[0] == '[' {
 		var items []struct {
@@ -51,7 +62,7 @@ func DecodeResponsesRequest(body []byte) (*domain.ChatRequest, error) {
 		}
 		for _, item := range items {
 			if item.Type == "item_reference" {
-				return nil, invalidResponses("item_reference requires stored responses")
+				return nil, invalidResponses("item_reference is not supported")
 			}
 		}
 	}
@@ -306,7 +317,7 @@ func ResponsesToChat(req *domain.ChatRequest) error {
 func EncodeResponsesRequest(req *domain.ChatRequest) ([]byte, error) {
 	if req.Responses != nil {
 		req.Responses["model"], _ = json.Marshal(req.Model)
-		req.Responses["store"] = json.RawMessage("false")
+		req.Responses["store"], _ = json.Marshal(req.StoreResponse)
 		return json.Marshal(req.Responses)
 	}
 	var input []any

@@ -74,6 +74,6 @@ func (d *GormModelRateDAO) List(ctx context.Context) ([]ModelRate, error) {
 
 func (d *GormModelRateDAO) GetAllEnabled(ctx context.Context) ([]ModelRate, error) {
 	var rates []ModelRate
-	err := d.db.WithContext(ctx).Where("enabled = ?", true).Find(&rates).Error
+	err := settlementDB(ctx, d.db).Where("enabled = ?", true).Find(&rates).Error
 	return rates, err
 }

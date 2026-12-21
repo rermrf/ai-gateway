@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"ai-gateway/internal/domain"
 )
@@ -88,7 +89,11 @@ func (d *GormWalletDAO) Summary(ctx context.Context, userID *int64) (*WalletSumm
 
 func (d *GormWalletDAO) GetByUserID(ctx context.Context, userID int64) (*Wallet, error) {
 	var wallet Wallet
-	err := d.db.WithContext(ctx).Where("user_id = ?", userID).First(&wallet).Error
+	db := settlementDB(ctx, d.db)
+	if ctx.Value(responseSettlementKey{}) != nil {
+		db = db.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err := db.Where("user_id = ?", userID).First(&wallet).Error
 	if err != nil {
 		return nil, err
 	}
@@ -101,12 +106,12 @@ func (d *GormWalletDAO) Create(ctx context.Context, wallet *Wallet) error {
 
 func (d *GormWalletDAO) UpdateBalance(ctx context.Context, walletID int64, amount float64) error {
 	// 使用 GORM 的 update 语句原子更新
-	return d.db.WithContext(ctx).Model(&Wallet{}).Where("id = ?", walletID).
+	return settlementDB(ctx, d.db).Model(&Wallet{}).Where("id = ?", walletID).
 		UpdateColumn("balance", gorm.Expr("balance + ?", amount)).Error
 }
 
 func (d *GormWalletDAO) CreateTransaction(ctx context.Context, tx *WalletTransaction) error {
-	return d.db.WithContext(ctx).Create(tx).Error
+	return settlementDB(ctx, d.db).Create(tx).Error
 }
 
 func (d *GormWalletDAO) GetTransactions(ctx context.Context, walletID int64, limit, offset int) ([]WalletTransaction, int64, error) {

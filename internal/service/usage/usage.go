@@ -5,6 +5,7 @@ import (
 	"context"
 	"math"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
@@ -32,6 +33,7 @@ type Service interface {
 
 // service 使用统计服务实现。
 type service struct {
+	toolPrices   map[string]float64
 	rates        modelrate.Service
 	keys         apikey.Service
 	usageLogRepo repository.UsageLogRepository
@@ -47,7 +49,12 @@ func NewService(
 	keys apikey.Service,
 	l logger.Logger,
 ) Service {
+	return NewPricedService(usageLogRepo, walletSvc, rates, keys, l, &config.Config{})
+}
+
+func NewPricedService(usageLogRepo repository.UsageLogRepository, walletSvc wallet.Service, rates modelrate.Service, keys apikey.Service, l logger.Logger, cfg *config.Config) Service {
 	return &service{
+		toolPrices:   cfg.ResponsesToolPrices,
 		rates:        rates,
 		keys:         keys,
 		usageLogRepo: usageLogRepo,
@@ -80,8 +87,10 @@ func (s *service) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.D
 
 // LogRequest 记录请求使用情况。
 func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
-	if log.UserID > 0 && (log.InputTokens > 0 || log.OutputTokens > 0) {
-		s.bill(ctx, log)
+	if log.UserID > 0 && (log.InputTokens > 0 || log.OutputTokens > 0 || len(log.ToolCalls) > 0) {
+		if err := s.bill(ctx, log); err != nil && log.Background {
+			return err
+		}
 	}
 	if err := s.usageLogRepo.Create(ctx, log); err != nil {
 		s.logger.Error("failed to log request usage", logger.Error(err))
@@ -91,27 +100,41 @@ func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
 }
 
 // 每次调用只取一次价格，钱包、密钥和日志使用同一金额。
-func (s *service) bill(ctx context.Context, log *domain.UsageLog) {
+func (s *service) bill(ctx context.Context, log *domain.UsageLog) error {
 	rate, err := s.rates.Resolve(ctx, log.Model)
 	if err != nil {
 		s.logger.Error("failed to resolve usage rate", logger.Error(err))
-		return
+		return err
 	}
 	price := rate.PriceFor(contextLength(log))
 	cost := charge(price, log.InputTokens, log.OutputTokens)
+	if len(log.ToolCalls) > 0 {
+		var units float64
+		for kind, count := range log.ToolCalls {
+			units += math.Round(s.toolPrices[kind]*1e8) * float64(count)
+		}
+		toolCost := units / 1e8
+		log.ToolCost = &toolCost
+		cost = (math.Round(cost*1e8) + units) / 1e8
+	}
 	log.Cost = &cost
 	log.TierAboveTokens = &price.AboveTokens
 	if cost <= 0 {
-		return
+		return nil
 	}
 	if err := s.walletSvc.Deduct(ctx, log, cost); err != nil {
 		s.logger.Error("failed to deduct wallet balance", logger.Int64("userID", log.UserID), logger.Error(err))
+		if log.Background {
+			return err
+		}
 	}
 	if log.APIKeyID != nil {
 		if err := s.keys.IncrementUsage(ctx, *log.APIKeyID, cost); err != nil {
 			s.logger.Error("failed to increment api key usage", logger.Int64("keyID", *log.APIKeyID), logger.Error(err))
+			return err
 		}
 	}
+	return nil
 }
 
 // 上游为 Anthropic 时，缓存读写与普通输入分开上报。它们只参与选档，沿用原有输入计费口径。

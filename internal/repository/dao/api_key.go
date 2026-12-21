@@ -102,7 +102,7 @@ func (d *GormAPIKeyDAO) UpdateLastUsed(ctx context.Context, id int64) error {
 }
 
 func (d *GormAPIKeyDAO) IncrementUsage(ctx context.Context, id int64, amount float64) error {
-	return d.db.WithContext(ctx).Model(&APIKey{}).Where("id = ?", id).Update("used_amount", gorm.Expr("used_amount + ?", amount)).Error
+	return settlementDB(ctx, d.db).Model(&APIKey{}).Where("id = ?", id).Update("used_amount", gorm.Expr("used_amount + ?", amount)).Error
 }
 
 var _ APIKeyDAO = (*GormAPIKeyDAO)(nil)

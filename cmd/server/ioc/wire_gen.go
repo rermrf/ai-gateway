@@ -68,8 +68,10 @@ func InitApp(cfg *config.Config) (*App, error) {
 	apiKeyCache := provideAPIKeyCache(cmdable)
 	apiKeyRepository := repository.NewAPIKeyRepository(apiKeyDAO, apiKeyCache)
 	apikeyService := apikey.NewService(apiKeyRepository, logger)
-	usageService := usage.NewService(usageLogRepository, service, modelrateService, apikeyService, logger)
-	chatService := chat.NewService(gatewayService, service, usageService, logger)
+	usageService := usage.NewPricedService(usageLogRepository, service, modelrateService, apikeyService, logger, cfg)
+	responseRefDAO := dao.NewResponseRefDAO(db)
+	responseRefRepository := repository.NewResponseRefRepository(responseRefDAO)
+	chatService := chat.NewPersistentService(gatewayService, service, usageService, logger, responseRefRepository)
 	openAIHandler := handler.NewOpenAIHandler(gatewayService, chatService, apikeyService, logger)
 	anthropicHandler := handler.NewAnthropicHandler(chatService, apikeyService, logger)
 	providerService := provider.NewService(providerRepository, logger)
@@ -88,6 +90,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	limiter := provideLimiter(cfg, cmdable)
 	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, limiter, logger)
 	app := &App{
+		Chat:       chatService,
 		Logger:     logger,
 		HTTPServer: server,
 	}
@@ -98,6 +101,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 // App 应用依赖集合。
 type App struct {
+	Chat       chat.Service
 	Logger     logger.Logger
 	HTTPServer *http.Server
 }

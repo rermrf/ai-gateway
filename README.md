@@ -281,7 +281,7 @@ curl -N http://localhost:8081/v1/responses \
 | 仅 Chat Completions `chat_completions` | 转为 Chat Completions | Chat Completions |
 | 仅 Responses `responses` | 原生 Responses | 转为 Responses |
 
-Anthropic 渠道始终调用 Messages。自动模式按入口选择协议，不探测上游，也不会在失败后重放到其他接口。审计日志分别显示入口协议和实际调用协议。启动时 GORM 会自动添加字段，关闭自动迁移的旧库可手动执行 [016_openai_protocol.sql](scripts/mysql/016_openai_protocol.sql)。
+Anthropic 渠道始终调用 Messages。自动模式按入口选择协议，不探测上游，也不会在失败后重放到其他接口。审计日志分别显示入口协议和实际调用协议。启动时 GORM 会自动添加字段，不使用自动迁移的旧库可按需依次执行 [016_openai_protocol.sql](scripts/mysql/016_openai_protocol.sql) 和 [017_response_refs.sql](scripts/mysql/017_response_refs.sql)。
 
 #### Codex CLI
 
@@ -298,15 +298,63 @@ name = "AI Gateway"
 base_url = "http://localhost:8081/v1"
 env_key = "AI_GATEWAY_API_KEY"
 wire_api = "responses"
-supports_websockets = false
+supports_websockets = true
 ```
 
-#### 支持范围
+#### 保存响应与后台任务
 
-- 当前提供无状态 HTTP 和 SSE。网关向 Responses 上游发送 `store: false`。多轮调用请在 `input` 中携带历史消息、函数调用和对应 `call_id` 的 `function_call_output`。暂不支持 `store: true`、`previous_response_id`、`conversation`、`item_reference`、后台任务、响应查询或 WebSocket。
+普通请求默认 `store: false`。仅在原生 Responses 渠道上，显式传入 `store: true` 后可以通过响应 ID 续接或管理。内容保存在上游，网关仅保存归属、渠道、模型和结算所需的元数据。网关每小时清理超过 30 天的登记记录，上游实际保留时间可能更短。
+
+| 操作 | 请求 |
+| --- | --- |
+| 保存响应 | `POST /v1/responses`，设置 `store: true` |
+| 续接 | 再次创建响应，提供上次的 `previous_response_id` 和本轮 `input`。需继续保存时再次设置 `store: true` |
+| 提交后台任务 | 创建时设置 `background: true`，默认开启存储，支持同时设置 `stream: true` |
+| 查询结果 | `GET /v1/responses/{id}` |
+| 取消后台任务 | `POST /v1/responses/{id}/cancel` |
+| 删除已结束的响应 | `DELETE /v1/responses/{id}` |
+
+所有操作使用创建响应时的网关密钥。续接须使用原模型 ID 或原别名。更换上游地址、密钥、协议或停用渠道可能使旧响应无法访问，请先处理未结算的任务。查询和取消不重复计费。后台轮询每 5 秒最多领取 16 个待办任务，30 秒后可重试。任务终态、钱包扣款、密钥用量和审计日志通过一个数据库事务提交。
+
+```bash
+# 将模型名换成支持后台任务的模型
+curl http://localhost:8081/v1/responses \
+  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"YOUR_MODEL","input":"写一份项目计划","background":true}'
+
+# 将 RESPONSE_ID 设置为上一步返回的 id
+curl "http://localhost:8081/v1/responses/$RESPONSE_ID" \
+  -H "Authorization: Bearer $AI_GATEWAY_API_KEY"
+```
+
+#### WebSocket
+
+客户端连接 `ws://localhost:8081/v1/responses`，在握手中携带同样的 Authorization 请求头。生产环境使用 `wss://` 并在反向代理上开启 WebSocket 转发。发送文本帧即可创建一轮请求。
+
+```json
+{"type":"response.create","model":"gpt-4o","input":"你好","store":false}
+```
+
+网关对每轮重新校验密钥和模型权限，复用上游 HTTP 流，逐个转发 JSON 事件。单连接按顺序处理请求，最长 1 小时。未保存时，可在同一连接上用最近一轮的 `previous_response_id` 续接，网关会在内存中拼接历史，历史和单帧上限均为 16 MiB。断线后请重新发送完整历史。暂不支持并行多路复用、断点重放、`conversation` 和 `item_reference`。后台任务请通过 HTTP 提交。
+
+#### 内置工具费用
+
+以下是 `config/config.yaml` 顶层的示例单价，单位为美元/次，按本地定价策略填写。默认未配置的工具单价为零。用 `make run-config` 启动以加载 YAML。
+
+```yaml
+responsesToolPrices:
+  web_search_call: 0.01
+  file_search_call: 0.0025
+```
+
+可配置 `web_search_call`、`file_search_call`、`image_generation_call`、`code_interpreter_call` 和 `mcp_call`。按上游最终 `output` 中标为 `completed` 的工具项计次，同一 ID 只算一次。普通函数调用不额外收费。用量 API 返回 `toolCalls` 和 `toolCost`，`cost` 已包含工具费用。固定单价不涵盖供应商按存储时长、容器或图片规格计算的差异。
+
+#### 转换与用量限制
+
 - 跨协议转换支持文本、图片 URL 和 Base64 图片、函数及命名空间工具、并行调用、文本工具结果和常用生成参数。Chat 支持 `text.format` 的 JSON 格式转换。推理档位、严格模式和结构化输出受上游能力限制。历史推理项不会转成普通消息。
 - 原生 Responses 保留上游扩展字段。内置搜索等托管工具需要原生渠道，转换渠道遇到不支持的工具会返回 HTTP 400。使用共享上游账号时，应为不同信任范围的用户隔离上游项目及其文件等资源。
-- 费用沿用模型的输入、输出 token 费率。缓存命中单独记录，推理 token 已包含在输出中。工具调用产生的额外服务费用尚未单独计价。流式请求以终态上报的用量为准，未收到用量时不按事件数推算费用。
+- 费用沿用模型的输入、输出 token 费率。缓存命中单独记录，推理 token 已包含在输出中。流式请求以终态上报的用量为准，未收到用量时不按事件数推算费用。
 
 ### OpenAI Chat Completions 接口
 

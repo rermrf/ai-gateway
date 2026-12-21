@@ -1,0 +1,251 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+
+	"ai-gateway/internal/api/http/middleware"
+	"ai-gateway/internal/converter"
+	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
+)
+
+const maxSocketBytes = 16 << 20
+
+// 仅连接内缓存最近一次无状态请求的显式历史，断开即释放。
+type socketHistory struct {
+	id, model string
+	items     []json.RawMessage
+	route     *domain.ResponseRef
+}
+
+func (h *OpenAIHandler) responsesSocket(c *gin.Context) {
+	if !websocket.IsWebSocketUpgrade(c.Request) {
+		writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, "WebSocket upgrade required"))
+		return
+	}
+	upgrader := websocket.Upgrader{HandshakeTimeout: 10 * time.Second}
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	conn.SetReadLimit(maxSocketBytes)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Hour)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	// 一个读协程处理断开与控制帧。写入和每轮上下文严格按请求顺序执行。
+	incoming := make(chan []byte, 1)
+	go func() {
+		defer cancel()
+		for {
+			typ, data, err := conn.ReadMessage()
+			if err != nil || typ != websocket.TextMessage {
+				return
+			}
+			select {
+			case incoming <- data:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var history socketHistory
+	first := true
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case body := <-incoming:
+			if err := h.refreshSocketAuth(c, first); err != nil {
+				_ = writeSocketError(conn, err)
+				return
+			}
+			first = false
+			if err := h.socketTurn(ctx, c, conn, body, &history); err != nil {
+				if writeSocketError(conn, err) != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (h *OpenAIHandler) refreshSocketAuth(c *gin.Context, first bool) error {
+	if !first && middleware.LimitedAgain(c) {
+		return errs.ErrRateLimited
+	}
+	key, err := h.keys.ValidateAPIKey(c.Request.Context(), middleware.RequestAPIKey(c))
+	if err != nil || key == nil || key.ID != c.GetInt64("api_key_id") || key.UserID != c.GetInt64("user_id") || !key.AllowsIP(c.ClientIP()) {
+		return errs.ErrUnauthorized
+	}
+	c.Set("api_key_models", key.AllowedModels)
+	c.Set("api_key_name", key.Name)
+	if first {
+		return nil
+	}
+	return h.keys.RecordUsage(c.Request.Context(), key.ID)
+}
+
+func writeSocketError(conn *websocket.Conn, err error) error {
+	app := toAppError(err, errs.CodeInternalError, "WebSocket request failed")
+	if err := conn.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		return err
+	}
+	return conn.WriteJSON(gin.H{"type": "error", "status": app.HTTPStatus(), "error": gin.H{"type": app.APIErrorType(), "message": app.Message}})
+}
+
+func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *websocket.Conn, body []byte, history *socketHistory) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil || string(fields["type"]) != `"response.create"` {
+		return errs.New(errs.CodeInvalidRequest, "Expected response.create")
+	}
+	streamID := fields["stream_id"]
+	if streamID != nil {
+		var id string
+		if json.Unmarshal(streamID, &id) != nil || len(id) > 128 {
+			return errs.ErrInvalidRequest
+		}
+	}
+	var generate = true
+	if raw := fields["generate"]; raw != nil && json.Unmarshal(raw, &generate) != nil {
+		return errs.ErrInvalidRequest
+	}
+	warmup := !generate
+	for _, k := range []string{"type", "stream_id", "generate", "client_metadata"} {
+		delete(fields, k)
+	}
+	fields["stream"] = json.RawMessage("true")
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return errs.ErrInvalidRequest
+	}
+	req, err := converter.DecodeResponsesRequest(data)
+	if err != nil {
+		return err
+	}
+	if req.Background {
+		return errs.New(errs.CodeInvalidRequest, "Use HTTP for background responses")
+	}
+	if !middleware.ModelAllowed(c, req.Model) {
+		return errs.ErrForbidden
+	}
+	model := req.Model
+	var input []json.RawMessage
+	raw := req.Responses["input"]
+	if raw[0] == '"' {
+		msg, _ := json.Marshal(gin.H{"role": "user", "content": raw})
+		input = []json.RawMessage{msg}
+	} else if json.Unmarshal(raw, &input) != nil {
+		return errs.ErrInvalidRequest
+	}
+	if req.PreviousResponseID != "" && history.id == req.PreviousResponseID {
+		if history.model != model {
+			return errs.ErrInvalidRequest
+		}
+		input = append(history.items, input...)
+		expanded, _ := json.Marshal(input)
+		if len(expanded) > maxSocketBytes {
+			return errs.New(errs.CodeInvalidRequest, "WebSocket conversation exceeds the history limit")
+		}
+		req.Responses["input"] = expanded
+		delete(req.Responses, "previous_response_id")
+		req.PreviousResponseID = ""
+		req.Previous = history.route
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var writeErr error
+	emit := func(event string, payload any) {
+		if writeErr != nil {
+			return
+		}
+		data, err := json.Marshal(payload)
+		if err != nil {
+			writeErr = err
+			cancel()
+			return
+		}
+		if event == "response.completed" || event == "response.incomplete" {
+			var final struct {
+				Response struct {
+					ID     string
+					Output []json.RawMessage
+				}
+			}
+			if json.Unmarshal(data, &final) == nil && !req.StoreResponse && req.PreviousResponseID == "" && final.Response.ID != "" {
+				items := append(input, final.Response.Output...)
+				if encoded, _ := json.Marshal(items); len(encoded) <= maxSocketBytes {
+					*history = socketHistory{id: final.Response.ID, model: model, items: items}
+					if req.ChannelID != 0 {
+						history.route = &domain.ResponseRef{ActualModel: req.Model, ChannelID: req.ChannelID, ChannelFingerprint: req.ChannelFingerprint}
+					}
+				} else {
+					*history = socketHistory{}
+				}
+			}
+		}
+		if streamID != nil {
+			var obj map[string]json.RawMessage
+			if err = json.Unmarshal(data, &obj); err == nil {
+				obj["stream_id"] = streamID
+				data, err = json.Marshal(obj)
+			}
+		}
+		if err == nil {
+			err = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		}
+		if err == nil {
+			err = conn.WriteMessage(websocket.TextMessage, data)
+		}
+		if err != nil {
+			writeErr = err
+			cancel()
+		}
+	}
+	if warmup {
+		if req.StoreResponse || req.PreviousResponseID != "" {
+			return errs.ErrInvalidRequest
+		}
+		stream := converter.NewResponsesStream(req, emit)
+		stream.WriteDelta(domain.StreamDelta{Type: "done"})
+		return writeErr
+	}
+	meta := chatRequestMeta(c, domain.ProtocolResponses)
+	meta.RequestID = uuid.NewString()
+	meta.StartedAt = time.Now()
+	ch, _, err := h.chatSvc.ChatStream(ctx, req, meta)
+	if err != nil {
+		return err
+	}
+	var converted *converter.ResponsesStream
+	if req.ChannelType != domain.ProtocolResponses {
+		converted = converter.NewResponsesStream(req, emit)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case d, ok := <-ch:
+			if !ok {
+				return errs.ErrProviderError
+			}
+			if converted != nil {
+				converted.WriteDelta(d)
+			} else if d.EventData != nil {
+				emit(d.EventType, d.EventData)
+			} else {
+				return errs.ErrProviderError
+			}
+			if d.Type == "done" || d.Type == "error" || writeErr != nil {
+				return writeErr
+			}
+		}
+	}
+}

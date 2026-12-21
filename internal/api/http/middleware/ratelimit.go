@@ -19,6 +19,7 @@ func RateLimiter(limiter ratelimit.Limiter, l logger.Logger) gin.HandlerFunc {
 			return
 		}
 
+		c.Set("gateway_rate_limiter", limiter)
 		// 使用客户端 IP 作为限流 Key
 		// key 格式: ratelimit:ip:<ip>
 		key := "ratelimit:ip:" + c.ClientIP()
@@ -54,4 +55,15 @@ func RateLimiter(limiter ratelimit.Limiter, l logger.Logger) gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// LimitedAgain 对长连接上的每次后续生成使用与握手相同的 IP 限流规则。
+func LimitedAgain(c *gin.Context) bool {
+	value, _ := c.Get("gateway_rate_limiter")
+	limiter, ok := value.(ratelimit.Limiter)
+	if !ok {
+		return false
+	}
+	limited, err := limiter.Limit(c.Request.Context(), "ratelimit:ip:"+c.ClientIP())
+	return err == nil && limited
 }

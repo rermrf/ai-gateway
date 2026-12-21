@@ -82,6 +82,9 @@ func main() {
 	)
 
 	server := app.HTTPServer
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	jobsDone := make(chan struct{})
+	go func() { defer close(jobsDone); app.Chat.RunBackground(jobsCtx) }()
 
 	// 在协程中启动服务器
 	go func() {
@@ -97,6 +100,7 @@ func main() {
 	<-quit
 
 	l.Info("shutting down server...")
+	stopJobs()
 
 	// 带有超时的优雅停机
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -106,5 +110,9 @@ func main() {
 		l.Error("server shutdown failed", logger.Error(err))
 	}
 
+	select {
+	case <-jobsDone:
+	case <-ctx.Done():
+	}
 	l.Info("server exited")
 }

@@ -3,6 +3,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"sort"
@@ -27,6 +28,7 @@ import (
 //
 //go:generate mockgen -source=./gateway.go -destination=./mocks/gateway.mock.go -package=gatewaymocks GatewayService
 type GatewayService interface {
+	ResponseAction(ctx context.Context, ref domain.ResponseRef, action domain.ResponseAction) (*domain.ChatResponse, error)
 	Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error)
 	ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, string, error)
 	ListModels(ctx context.Context) ([]string, error)
@@ -38,9 +40,10 @@ type GatewayService interface {
 // providerNode 包装了一个 Provider 以实现 loadbalancer.Node 接口。
 type providerNode struct {
 	providers.Provider
-	name      string
-	channelID int64
-	protocol  string
+	name        string
+	channelID   int64
+	protocol    string
+	fingerprint string
 }
 
 func (n *providerNode) ID() string {
@@ -138,7 +141,12 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 			continue
 		}
 
-		newProviders[p.Name] = &providerNode{Provider: provider, name: p.Name, channelID: p.ID, protocol: p.OpenAIProtocol}
+		// 即使渠道 ID 被复用，也不能把旧会话发送到更换后的地址或上游账号。
+		fingerprint := sha256.Sum256([]byte(p.Type + "\x00" + strings.TrimRight(p.BaseURL, "/") + "\x00" + p.APIKey))
+		newProviders[p.Name] = &providerNode{
+			Provider: provider, name: p.Name, channelID: p.ID, protocol: p.OpenAIProtocol,
+			fingerprint: fmt.Sprintf("%x", fingerprint),
+		}
 		// 存储配置的模型列表
 		if len(p.Models) > 0 {
 			newConfiguredModels[p.Name] = p.Models
@@ -275,15 +283,26 @@ func (g *gatewayService) GetProvider(model string) (providers.Provider, string, 
 }
 
 func (g *gatewayService) route(req *domain.ChatRequest) (*providerNode, error) {
-	node, model, err := g.selectProvider(req.Model)
+	var node *providerNode
+	var model string
+	var err error
+	if req.Previous != nil {
+		node, err = g.responseNode(*req.Previous)
+		model = req.Previous.ActualModel
+	} else {
+		node, model, err = g.selectProvider(req.Model)
+	}
 	if err != nil {
 		return nil, err
 	}
 	req.Model = model
+	req.ChannelFingerprint = node.fingerprint
 	req.ChannelID, req.ChannelName, req.ChannelType = node.channelID, node.name, node.Name()
 	if node.Name() == "openai" && (node.protocol == domain.ProtocolResponses ||
 		(node.protocol != domain.ProtocolChat && req.Responses != nil)) {
 		req.ChannelType = domain.ProtocolResponses
+	} else if req.StoreResponse || req.Background || req.PreviousResponseID != "" {
+		return nil, errs.New(errs.CodeInvalidRequest, "Stored responses require a native Responses channel")
 	} else if req.Responses != nil {
 		if err := converter.ResponsesToChat(req); err != nil {
 			return nil, err
@@ -477,4 +496,32 @@ func (g *gatewayService) ListModels(ctx context.Context) ([]string, error) {
 
 	sort.Strings(allModels)
 	return allModels, nil
+}
+
+// 已保存的响应只能回到原渠道。渠道停用或协议变更时不回退到其他账户。
+func (g *gatewayService) responseNode(ref domain.ResponseRef) (*providerNode, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	for _, n := range g.providers {
+		if n.channelID != ref.ChannelID || n.fingerprint != ref.ChannelFingerprint {
+			continue
+		}
+		// 无状态 WebSocket 历史可在原 Chat 或 Anthropic 渠道重放。
+		if ref.ResponseID == "" || (n.Name() == "openai" && n.protocol != domain.ProtocolChat) {
+			return n, nil
+		}
+	}
+	return nil, errs.ErrProviderUnavailable
+}
+
+func (g *gatewayService) ResponseAction(ctx context.Context, ref domain.ResponseRef, action domain.ResponseAction) (*domain.ChatResponse, error) {
+	node, err := g.responseNode(ref)
+	if err != nil {
+		return nil, err
+	}
+	p, ok := node.Provider.(*openai.Provider)
+	if !ok {
+		return nil, errs.ErrProviderUnavailable
+	}
+	return p.ResponseAction(ctx, ref.ResponseID, action)
 }

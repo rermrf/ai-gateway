@@ -10,34 +10,36 @@ import (
 
 // UsageLog 是使用记录的数据库模型。
 type UsageLog struct {
-	TierAboveTokens  *int      `json:"tierAboveTokens,omitempty"`
-	Cost             *float64  `gorm:"type:decimal(20,8)" json:"cost,omitempty"`
-	ID               int64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID           int64     `gorm:"index;not null" json:"userId"`
-	APIKeyID         *int64    `gorm:"index" json:"apiKeyId,omitempty"`
-	APIKeyName       string    `gorm:"size:64" json:"apiKeyName,omitempty"`
-	APIKeyMasked     string    `gorm:"size:32" json:"apiKeyMasked,omitempty"`
-	ChannelID        int64     `json:"channelId,omitempty"`
-	ChannelName      string    `gorm:"size:64" json:"channelName,omitempty"`
-	ReasoningEffort  string    `gorm:"size:32" json:"reasoningEffort,omitempty"`
-	ThinkingMode     string    `gorm:"size:16" json:"thinkingMode,omitempty"`
-	ThinkingBudget   int       `json:"thinkingBudget,omitempty"`
-	CachedTokens     *int      `json:"cachedTokens,omitempty"`
-	CacheWriteTokens *int      `json:"cacheWriteTokens,omitempty"`
-	FirstTokenMs     *int      `json:"firstTokenMs,omitempty"`
-	IsStream         *bool     `json:"isStream,omitempty"`
-	ErrorMessage     string    `gorm:"size:256" json:"errorMessage,omitempty"`
-	Model            string    `gorm:"size:64" json:"model"`
-	ClientProtocol   string    `gorm:"size:32" json:"clientProtocol,omitempty"`
-	Provider         string    `gorm:"size:32" json:"provider"`
-	InputTokens      int       `gorm:"default:0" json:"inputTokens"`
-	OutputTokens     int       `gorm:"default:0" json:"outputTokens"`
-	LatencyMs        int       `gorm:"" json:"latencyMs"`
-	StatusCode       int       `gorm:"" json:"statusCode"`
-	ClientIP         string    `gorm:"size:45;index" json:"clientIp"`
-	UserAgent        string    `gorm:"size:512" json:"userAgent"`
-	RequestID        string    `gorm:"size:64" json:"requestId"`
-	CreatedAt        time.Time `gorm:"autoCreateTime;index" json:"createdAt"`
+	ToolCalls        map[string]int `gorm:"type:json;serializer:json" json:"toolCalls,omitempty"`
+	ToolCost         *float64       `gorm:"type:decimal(20,8)" json:"toolCost,omitempty"`
+	TierAboveTokens  *int           `json:"tierAboveTokens,omitempty"`
+	Cost             *float64       `gorm:"type:decimal(20,8)" json:"cost,omitempty"`
+	ID               int64          `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID           int64          `gorm:"index;not null" json:"userId"`
+	APIKeyID         *int64         `gorm:"index" json:"apiKeyId,omitempty"`
+	APIKeyName       string         `gorm:"size:64" json:"apiKeyName,omitempty"`
+	APIKeyMasked     string         `gorm:"size:32" json:"apiKeyMasked,omitempty"`
+	ChannelID        int64          `json:"channelId,omitempty"`
+	ChannelName      string         `gorm:"size:64" json:"channelName,omitempty"`
+	ReasoningEffort  string         `gorm:"size:32" json:"reasoningEffort,omitempty"`
+	ThinkingMode     string         `gorm:"size:16" json:"thinkingMode,omitempty"`
+	ThinkingBudget   int            `json:"thinkingBudget,omitempty"`
+	CachedTokens     *int           `json:"cachedTokens,omitempty"`
+	CacheWriteTokens *int           `json:"cacheWriteTokens,omitempty"`
+	FirstTokenMs     *int           `json:"firstTokenMs,omitempty"`
+	IsStream         *bool          `json:"isStream,omitempty"`
+	ErrorMessage     string         `gorm:"size:256" json:"errorMessage,omitempty"`
+	Model            string         `gorm:"size:64" json:"model"`
+	ClientProtocol   string         `gorm:"size:32" json:"clientProtocol,omitempty"`
+	Provider         string         `gorm:"size:32" json:"provider"`
+	InputTokens      int            `gorm:"default:0" json:"inputTokens"`
+	OutputTokens     int            `gorm:"default:0" json:"outputTokens"`
+	LatencyMs        int            `gorm:"" json:"latencyMs"`
+	StatusCode       int            `gorm:"" json:"statusCode"`
+	ClientIP         string         `gorm:"size:45;index" json:"clientIp"`
+	UserAgent        string         `gorm:"size:512" json:"userAgent"`
+	RequestID        string         `gorm:"size:64" json:"requestId"`
+	CreatedAt        time.Time      `gorm:"autoCreateTime;index" json:"createdAt"`
 }
 
 // TableName 返回 UsageLog 的表名。
@@ -95,7 +97,7 @@ func NewGormUsageLogDAO(db *gorm.DB) UsageLogDAO {
 }
 
 func (d *GormUsageLogDAO) Create(ctx context.Context, log *UsageLog) error {
-	return d.db.WithContext(ctx).Create(log).Error
+	return settlementDB(ctx, d.db).Create(log).Error
 }
 
 func (d *GormUsageLogDAO) GetStatsByUserID(ctx context.Context, userID int64) (*UsageStats, error) {

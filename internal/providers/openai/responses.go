@@ -29,6 +29,10 @@ func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (
 	if req.Stream {
 		r.Header.Set("Accept", "text/event-stream")
 	}
+	return p.doResponses(r)
+}
+
+func (p *Provider) doResponses(r *http.Request) (io.ReadCloser, error) {
 	resp, err := p.client.Do(r)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -48,6 +52,8 @@ func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		return nil, errs.New(errs.CodeInvalidRequest, "Upstream rejected the Responses request")
+	case http.StatusNotFound:
+		return nil, errs.ErrNotFound
 	case http.StatusTooManyRequests:
 		return nil, errs.ErrRateLimited
 	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
@@ -101,14 +107,102 @@ func (p *Provider) responses(ctx context.Context, req *domain.ChatRequest) (*dom
 	if err != nil {
 		return nil, err
 	}
+	return parseResponse(body, req.Responses != nil, req.Background)
+}
+
+func (p *Provider) ResponseAction(ctx context.Context, id string, action domain.ResponseAction) (*domain.ChatResponse, error) {
+	if !domain.ValidResponseID(id) {
+		return nil, errs.ErrNotFound
+	}
+	method, path := http.MethodGet, p.baseURL+"/responses/"+id
+	switch action {
+	case domain.RetrieveResponse:
+	case domain.CancelResponse:
+		method = http.MethodPost
+		path += "/cancel"
+	case domain.DeleteResponse:
+		method = http.MethodDelete
+	default:
+		return nil, errs.ErrInvalidRequest
+	}
+	r, err := http.NewRequestWithContext(ctx, method, path, nil)
+	if err != nil {
+		return nil, errs.ErrProviderError
+	}
+	p.setHeaders(r)
+	body, err := p.doResponses(r)
+	if err != nil {
+		return nil, err
+	}
+	if action == domain.DeleteResponse {
+		defer func() { _ = body.Close() }()
+		var deleted struct {
+			ID      string `json:"id"`
+			Deleted bool   `json:"deleted"`
+		}
+		if json.NewDecoder(body).Decode(&deleted) != nil || deleted.ID != id || !deleted.Deleted {
+			return nil, errs.ErrProviderError
+		}
+		data, _ := json.Marshal(map[string]any{"id": id, "object": "response.deleted", "deleted": true})
+		return &domain.ChatResponse{ID: id, ResponsesBody: data}, nil
+	}
+	result, err := parseResponse(body, true, true)
+	if err != nil || result.ID != id {
+		return nil, errs.ErrProviderError
+	}
+	return result, nil
+}
+
+// 仅按上游最终 output 中已完成的托管工具项目计次，排除客户端函数及重复的 SSE 增量。
+func (obj *responseObject) tokens() *domain.TokenUsage {
+	u := obj.Usage.tokens()
+	seen := map[string]bool{}
+	for _, raw := range obj.Output {
+		var item struct{ Type, Status, ID string }
+		if json.Unmarshal(raw, &item) != nil || item.Status != "completed" {
+			continue
+		}
+		switch item.Type {
+		case "web_search_call", "file_search_call", "image_generation_call", "code_interpreter_call", "mcp_call":
+		default:
+			continue
+		}
+		if item.ID != "" && seen[item.ID] {
+			continue
+		}
+		seen[item.ID] = true
+		if u == nil {
+			u = &domain.TokenUsage{}
+		}
+		if u.ToolCalls == nil {
+			u.ToolCalls = map[string]int{}
+		}
+		u.ToolCalls[item.Type]++
+	}
+	return u
+}
+
+func parseResponse(body io.ReadCloser, native, allowBackground bool) (*domain.ChatResponse, error) {
 	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(body)
 	var obj responseObject
-	if err != nil || json.Unmarshal(data, &obj) != nil || obj.ID == "" || (obj.Status != "completed" && obj.Status != "incomplete") {
+	if err != nil || json.Unmarshal(data, &obj) != nil || !domain.ValidResponseID(obj.ID) {
 		return nil, errs.ErrProviderError
 	}
-	result := &domain.ChatResponse{ID: obj.ID, Model: obj.Model, Usage: obj.Usage.tokens(), FinishReason: domain.FinishReasonStop}
-	if req.Responses != nil {
+	switch obj.Status {
+	case "completed", "incomplete":
+	case "queued", "in_progress", "cancelled", "failed":
+		if !allowBackground {
+			return nil, errs.ErrProviderError
+		}
+		if obj.Status == "failed" {
+			data, _ = json.Marshal(map[string]any{"id": obj.ID, "object": "response", "model": obj.Model, "status": "failed", "usage": obj.Usage, "output": []any{}, "error": map[string]string{"code": "server_error", "message": "Upstream response failed"}})
+		}
+	default:
+		return nil, errs.ErrProviderError
+	}
+	result := &domain.ChatResponse{ID: obj.ID, Status: obj.Status, Model: obj.Model, Usage: obj.tokens(), FinishReason: domain.FinishReasonStop}
+	if native {
 		result.ResponsesBody = data
 		return result, nil
 	}
@@ -224,6 +318,7 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 	var d domain.StreamDelta
 	if s.native {
 		d.Type = "event"
+		d.ResponseID = e.Response.ID
 		d.EventType = e.Type
 		d.EventData = data
 	}
@@ -288,7 +383,8 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 		}
 	case "response.completed", "response.incomplete":
 		d.Type = "done"
-		d.Usage = e.Response.Usage.tokens()
+		d.ResponseID = e.Response.ID
+		d.Usage = e.Response.tokens()
 		d.FinishReason = domain.FinishReasonStop
 		if len(s.calls) > 0 {
 			d.FinishReason = domain.FinishReasonToolCalls
@@ -297,10 +393,12 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 			d.FinishReason = domain.FinishReasonLength
 		}
 	case "response.failed", "response.cancelled", "error":
-		failed.Usage = e.Response.Usage.tokens()
+		failed.ResponseID = e.Response.ID
+		failed.Usage = e.Response.tokens()
 		if s.native && e.Type == "response.failed" {
 			// 保留失败终态和序号，不暴露上游错误正文。
-			failed.EventType = e.Type
+			failed.ResponseID = e.Response.ID
+			d.EventType = e.Type
 			failed.EventData, _ = json.Marshal(map[string]any{
 				"type": e.Type, "sequence_number": e.Sequence,
 				"response": map[string]any{

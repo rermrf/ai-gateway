@@ -22,6 +22,7 @@ import (
 // OpenAIHandler 处理 OpenAI 兼容的 API 请求。
 type OpenAIHandler struct {
 	apiKeyAuth gin.HandlerFunc
+	keys       apikey.Service
 	gw         gatewaysvc.GatewayService
 	chatSvc    chat.Service
 	converter  *converter.OpenAIConverter
@@ -36,6 +37,7 @@ func NewOpenAIHandler(
 	l logger.Logger,
 ) *OpenAIHandler {
 	return &OpenAIHandler{
+		keys:       apiKeySvc,
 		apiKeyAuth: middleware.APIKeyAuth(apiKeySvc, l),
 		gw:         gatewayService,
 		chatSvc:    chatSvc,
@@ -49,6 +51,10 @@ func (h *OpenAIHandler) RegisterRoutes(server *gin.Engine) {
 	g := server.Group("/v1", h.apiKeyAuth)
 	g.POST("/chat/completions", h.ChatCompletions)
 	g.POST("/responses", h.Responses)
+	g.GET("/responses", h.responsesSocket)
+	g.GET("/responses/:id", h.manageResponse(domain.RetrieveResponse))
+	g.DELETE("/responses/:id", h.manageResponse(domain.DeleteResponse))
+	g.POST("/responses/:id/cancel", h.manageResponse(domain.CancelResponse))
 	g.GET("/models", h.ListModels)
 }
 

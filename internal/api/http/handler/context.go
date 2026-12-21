@@ -9,6 +9,7 @@ import (
 func chatRequestMeta(c *gin.Context, clientProtocol string) chat.RequestMeta {
 	return chat.RequestMeta{
 		ClientProtocol: clientProtocol,
+		AllowedModels:  c.GetStringSlice("api_key_models"),
 		UserID:         ctxGetInt64(c, "user_id"), APIKeyID: ctxGetInt64Ptr(c, "api_key_id"),
 		APIKeyName: c.GetString("api_key_name"), APIKeyMasked: c.GetString("api_key_masked"),
 		RequestID: c.GetString("request_id"), ClientIP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
