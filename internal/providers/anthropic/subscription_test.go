@@ -78,6 +78,9 @@ func TestAnthropicSubscriptionChatNativeAnd401Retry(t *testing.T) {
 		require.Equal(t, "/v1/messages", r.URL.Path)
 		require.Empty(t, r.Header.Get("x-api-key"), "OAuth mode must not send x-api-key")
 		require.Equal(t, "cli", r.Header.Get("x-app"))
+		require.Equal(t, defaultAnthropicUserAgent, r.Header.Get("User-Agent"))
+		require.Equal(t, "js", r.Header.Get("X-Stainless-Lang"))
+		require.Equal(t, "node", r.Header.Get("X-Stainless-Runtime"))
 		require.Equal(t, "2023-06-01", r.Header.Get("anthropic-version"))
 		require.Equal(t, "oauth-2025-04-20,claude-code-20250219,prompt-caching-2024-07-31", r.Header.Get("anthropic-beta"))
 
@@ -137,6 +140,8 @@ func TestAnthropicSubscriptionListModelsAnd403Hint(t *testing.T) {
 		require.Equal(t, "/v1/models", r.URL.Path)
 		require.Empty(t, r.Header.Get("x-api-key"))
 		require.Equal(t, "Bearer sk-ant-oat01-ok", r.Header.Get("Authorization"))
+		require.Equal(t, defaultAnthropicUserAgent, r.Header.Get("User-Agent"))
+		require.Equal(t, "js", r.Header.Get("X-Stainless-Lang"))
 		require.Contains(t, r.Header.Get("anthropic-beta"), "oauth-2025-04-20")
 		if statusCode != http.StatusOK {
 			w.WriteHeader(statusCode)

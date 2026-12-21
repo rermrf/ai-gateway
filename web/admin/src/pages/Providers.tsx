@@ -307,6 +307,11 @@ export function Providers() {
                 ...prev,
                 authType: 'api_key',
                 openaiProtocol: prev.type === 'openai' ? 'auto' : prev.openaiProtocol,
+                headerPolicy:
+                    prev.headerPolicy?.mode === 'account_lock' ||
+                    prev.headerPolicy?.mode === 'official_only'
+                        ? { ...prev.headerPolicy, mode: 'auto', pass: [] }
+                        : prev.headerPolicy,
                 baseURL:
                     prev.baseURL === DEFAULT_OPENAI_OAUTH_BASE_URL ? '' : prev.baseURL,
             }))

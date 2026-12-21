@@ -88,6 +88,7 @@ func TestSubscriptionChatAggregationAnd401Retry(t *testing.T) {
 		require.Equal(t, "/responses", r.URL.Path)
 		require.Equal(t, "acct_ws_1", r.Header.Get("ChatGPT-Account-Id"))
 		require.Equal(t, codexOriginator, r.Header.Get("originator"))
+		require.Contains(t, r.Header.Get("User-Agent"), "codex_cli_rs/0.101.0")
 		require.Equal(t, "text/event-stream", r.Header.Get("Accept"))
 
 		attempt := attempts.Add(1)
@@ -184,6 +185,8 @@ func TestSubscriptionListModels(t *testing.T) {
 		require.Equal(t, "0.101.0", r.URL.Query().Get("client_version"))
 		require.Equal(t, "Bearer tok_1", r.Header.Get("Authorization"))
 		require.Equal(t, "acct_1", r.Header.Get("ChatGPT-Account-Id"))
+		require.Equal(t, codexOriginator, r.Header.Get("originator"))
+		require.Contains(t, r.Header.Get("User-Agent"), "codex_cli_rs/0.101.0")
 		_, _ = w.Write([]byte(`{
 			"models": [
 				{"slug":"gpt-5.2","visibility":"list","priority":20},

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/provideroauth"
 )
@@ -45,11 +48,15 @@ func (stubGWRuleRepo) List(context.Context) ([]domain.RoutingRule, error) { retu
 
 type stubGWLBRepo struct {
 	repository.LoadBalanceRepository
+	groups  []domain.LoadBalanceGroup
+	members map[int64][]domain.LoadBalanceMember
 }
 
-func (stubGWLBRepo) ListGroups(context.Context) ([]domain.LoadBalanceGroup, error) { return nil, nil }
-func (stubGWLBRepo) GetMembers(context.Context, int64) ([]domain.LoadBalanceMember, error) {
-	return nil, nil
+func (r stubGWLBRepo) ListGroups(context.Context) ([]domain.LoadBalanceGroup, error) {
+	return r.groups, nil
+}
+func (r stubGWLBRepo) GetMembers(_ context.Context, groupID int64) ([]domain.LoadBalanceMember, error) {
+	return r.members[groupID], nil
 }
 
 type stubGWOAuthSvc struct {
@@ -90,8 +97,11 @@ func (s *stubGWOAuthSvc) ForceRefresh(ctx context.Context, id int64, _ string) (
 
 func (s *stubGWOAuthSvc) RegisterObserver(_ provideroauth.CredentialObserver) {}
 func (s *stubGWOAuthSvc) DefaultCodexBaseURL() string                         { return s.baseURL }
-func (s *stubGWOAuthSvc) ClientVersion() string                               { return "1.0.0" }
-func (s *stubGWOAuthSvc) DefaultAnthropicBaseURL() string                     { return s.baseURL }
+func (s *stubGWOAuthSvc) ClientVersion() string                               { return "0.104.0" }
+func (s *stubGWOAuthSvc) OpenAIConfig() config.OpenAIOAuthConfig {
+	return config.DefaultConfig().Auth.OpenAIOAuth
+}
+func (s *stubGWOAuthSvc) DefaultAnthropicBaseURL() string { return s.baseURL }
 func (s *stubGWOAuthSvc) AnthropicConfig() config.AnthropicOAuthConfig {
 	return config.DefaultConfig().Auth.AnthropicOAuth
 }
@@ -234,4 +244,109 @@ func TestReloadPreservesRoutesOnOAuthLookupFailure(t *testing.T) {
 	require.NoError(t, gw.Reload(t.Context()))
 	_, _, err = gw.GetProvider("gpt-4")
 	require.Error(t, err)
+}
+
+func TestGatewayOfficialOnlyGateBlocksSDKAndFallsBackInLB(t *testing.T) {
+	var oauthHits, apiKeyHits atomic.Int32
+	oauthUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		oauthHits.Add(1)
+		require.Equal(t, "/v1/messages", r.URL.Path)
+		require.Equal(t, "claude-cli/2.1.10 (external, cli)", r.Header.Get("User-Agent"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"msg_oauth","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"from oauth"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`)
+	}))
+	defer oauthUpstream.Close()
+
+	apiKeyUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiKeyHits.Add(1)
+		require.Equal(t, "/v1/messages", r.URL.Path)
+		require.Equal(t, "sk-api-fallback", r.Header.Get("x-api-key"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"msg_api","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"from apikey"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`)
+	}))
+	defer apiKeyUpstream.Close()
+
+	oauthSvc := &stubGWOAuthSvc{
+		token:   "sk-ant-oat01-only",
+		baseURL: oauthUpstream.URL,
+		statuses: map[int64]*domain.ProviderOAuthStatus{
+			1: {Connected: true, AccountID: "org_1", Status: domain.OAuthStatusActive},
+		},
+	}
+
+	// 1. 单节点 official_only OAuth 渠道：拒绝 Go SDK，不向上游发请求；放行官方 Claude Code
+	singleRepo := &stubGWProviderRepo{providers: []domain.Provider{{
+		ID: 1, Name: "claude-oauth-only", Type: domain.ProtocolAnthropic,
+		AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: oauthUpstream.URL,
+		HeaderPolicy: domain.HeaderPolicy{Mode: headers.OfficialOnly},
+		IsDefault:    true, Enabled: true,
+	}}}
+	gwSingle := NewConfiguredGateway(singleRepo, stubGWRuleRepo{}, stubGWLBRepo{}, oauthSvc, logger.NewNopLogger(), config.DefaultConfig())
+
+	sdkReq := &domain.ChatRequest{
+		Model: "claude-sonnet-4-5",
+		Inbound: &domain.InboundRequest{
+			Protocol: domain.ProtocolAnthropic,
+			Model:    "claude-sonnet-4-5",
+			Body:     []byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+			Headers:  map[string]string{"User-Agent": "Anthropic/Go 1.0"},
+		},
+	}
+	_, err := gwSingle.Chat(t.Context(), sdkReq)
+	require.Error(t, err)
+	require.Equal(t, errs.CodeForbidden, errs.GetCode(err))
+	require.Zero(t, oauthHits.Load())
+
+	cliReq := &domain.ChatRequest{
+		Model: "claude-sonnet-4-5",
+		Inbound: &domain.InboundRequest{
+			Protocol: domain.ProtocolAnthropic,
+			Model:    "claude-sonnet-4-5",
+			Body:     []byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+			Headers:  map[string]string{"User-Agent": "claude-cli/2.1.10 (external, cli)"},
+		},
+	}
+	resp, err := gwSingle.Chat(t.Context(), cliReq)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), oauthHits.Load())
+	require.Equal(t, "msg_oauth", resp.ID)
+
+	// 2. 混合负载均衡组（failover: official_only OAuth + API Key 备选）：Go SDK 自动跳过 OAuth 落到 API Key 渠道
+	lbProviders := &stubGWProviderRepo{providers: []domain.Provider{
+		{
+			ID: 1, Name: "claude-oauth-only", Type: domain.ProtocolAnthropic,
+			AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: oauthUpstream.URL,
+			HeaderPolicy: domain.HeaderPolicy{Mode: headers.OfficialOnly}, Enabled: true,
+		},
+		{
+			ID: 2, Name: "claude-apikey-backup", Type: domain.ProtocolAnthropic,
+			AuthType: domain.AuthTypeAPIKey, APIKey: "sk-api-fallback", BaseURL: apiKeyUpstream.URL,
+			Enabled: true,
+		},
+	}}
+	lbRepo := stubGWLBRepo{
+		groups: []domain.LoadBalanceGroup{{ID: 100, Name: "claude-pool", ModelPattern: "claude-sonnet-4-5", Strategy: "failover", Enabled: true}},
+		members: map[int64][]domain.LoadBalanceMember{
+			100: {
+				{GroupID: 100, ProviderName: "claude-oauth-only", Priority: 1, Weight: 1},
+				{GroupID: 100, ProviderName: "claude-apikey-backup", Priority: 2, Weight: 1},
+			},
+		},
+	}
+	gwLB := NewConfiguredGateway(lbProviders, stubGWRuleRepo{}, lbRepo, oauthSvc, logger.NewNopLogger(), config.DefaultConfig())
+
+	sdkReq2 := &domain.ChatRequest{
+		Model: "claude-sonnet-4-5",
+		Inbound: &domain.InboundRequest{
+			Protocol: domain.ProtocolAnthropic,
+			Model:    "claude-sonnet-4-5",
+			Body:     []byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+			Headers:  map[string]string{"User-Agent": "Anthropic/Go 1.0"},
+		},
+	}
+	resp2, err := gwLB.Chat(t.Context(), sdkReq2)
+	require.NoError(t, err)
+	require.Equal(t, "msg_api", resp2.ID)
+	require.Equal(t, int32(1), oauthHits.Load(), "Go SDK must skip official_only OAuth channel")
+	require.Equal(t, int32(1), apiKeyHits.Load())
 }

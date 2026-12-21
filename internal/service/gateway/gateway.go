@@ -47,15 +47,31 @@ type GatewayService interface {
 // providerNode 包装了一个 Provider 以实现 loadbalancer.Node 接口。
 type providerNode struct {
 	providers.Provider
-	name        string
-	channelID   int64
-	protocol    string
-	timeout     time.Duration
-	fingerprint string
+	name         string
+	channelID    int64
+	providerType string
+	protocol     string
+	headerPolicy headers.Policy
+	timeout      time.Duration
+	fingerprint  string
 }
 
 func (n *providerNode) ID() string {
 	return n.name
+}
+
+func (n *providerNode) allowsClient(req *domain.ChatRequest) bool {
+	if req == nil {
+		return true
+	}
+	return n.headerPolicy.AllowsRequest(req, n.providerType)
+}
+
+func officialClientRequiredError(providerType string) error {
+	if providerType == domain.ProtocolAnthropic {
+		return errs.New(errs.CodeForbidden, "当前 Claude OAuth 渠道仅允许官方 Claude Code 客户端访问")
+	}
+	return errs.New(errs.CodeForbidden, "当前 OpenAI OAuth 渠道仅允许官方 Codex 客户端访问")
 }
 
 type oauthTokenSource struct {
@@ -259,7 +275,7 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 		if !p.Enabled {
 			continue
 		}
-		policy, err := headers.Compile(p.HeaderPolicy, p.Type)
+		policy, err := headers.CompileForAuth(p.HeaderPolicy, p.Type, p.EffectiveAuthType())
 		if err != nil {
 			g.logger.Warn("skipping provider with invalid header policy", logger.Int64("id", p.ID), logger.Error(err))
 			continue
@@ -293,12 +309,17 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 			if baseURL == "" {
 				baseURL = strings.TrimRight(g.oauthSvc.DefaultCodexBaseURL(), "/")
 			}
-			provider = openai.NewSubscriptionProvider(
+			ocfg := g.oauthSvc.OpenAIConfig()
+			provider = openai.NewSubscriptionProviderWithOptions(
 				baseURL,
 				oauthTokenSource{providerID: p.ID, svc: g.oauthSvc},
 				client,
 				g.logger,
-				g.oauthSvc.ClientVersion(),
+				openai.SubscriptionOptions{
+					ClientVersion: ocfg.ClientVersion,
+					Originator:    ocfg.Originator,
+					UserAgent:     ocfg.UserAgent,
+				},
 			).WithHeaderPolicy(policy)
 			protocol = domain.ProtocolResponses
 			// OAuth 渠道用稳定的账号标识（而非轮换的 access_token）计算指纹。
@@ -327,9 +348,17 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 				client,
 				g.logger,
 				anthropic.SubscriptionOptions{
-					OAuthBeta:              acfg.OAuthBeta,
-					UserAgent:              acfg.UserAgent,
-					InjectClaudeCodeSystem: acfg.InjectClaudeCodeSystem,
+					OAuthBeta:               acfg.OAuthBeta,
+					UserAgent:               acfg.UserAgent,
+					StainlessLang:           acfg.StainlessLang,
+					StainlessPackageVersion: acfg.StainlessPackageVersion,
+					StainlessRuntime:        acfg.StainlessRuntime,
+					StainlessRuntimeVersion: acfg.StainlessRuntimeVersion,
+					StainlessOS:             acfg.StainlessOS,
+					StainlessArch:           acfg.StainlessArch,
+					StainlessRetryCount:     acfg.StainlessRetryCount,
+					StainlessTimeout:        acfg.StainlessTimeout,
+					InjectClaudeCodeSystem:  acfg.InjectClaudeCodeSystem,
 				},
 			).WithHeaderPolicy(policy)
 			identity := status.AccountID
@@ -365,9 +394,10 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 		}
 
 		newProviders[p.Name] = &providerNode{
-			Provider: provider, name: p.Name, channelID: p.ID, protocol: protocol,
-			fingerprint: fmt.Sprintf("%x", fingerprint),
-			timeout:     providerTimeout(p.TimeoutMs),
+			Provider: provider, name: p.Name, channelID: p.ID, providerType: p.Type, protocol: protocol,
+			headerPolicy: policy,
+			fingerprint:  fmt.Sprintf("%x", fingerprint),
+			timeout:      providerTimeout(p.TimeoutMs),
 		}
 		// 存储配置的模型列表
 		if len(p.Models) > 0 {
@@ -543,7 +573,7 @@ func (g *gatewayService) prepareNodeRequest(req *domain.ChatRequest, node *provi
 }
 
 func (g *gatewayService) selectProvider(model string) (*providerNode, string, error) {
-	node, actualModel, _, err := g.selectProviderCandidate(model, nil)
+	node, actualModel, _, err := g.selectProviderCandidate(model, nil, nil)
 	return node, actualModel, err
 }
 
@@ -557,7 +587,7 @@ func (g *gatewayService) checkSingleNodeAvailability(node *providerNode) error {
 	return nil
 }
 
-func (g *gatewayService) selectProviderCandidate(model string, exclude map[string]bool) (*providerNode, string, loadbalancer.LoadBalancer[*providerNode], error) {
+func (g *gatewayService) selectProviderCandidate(model string, req *domain.ChatRequest, exclude map[string]bool) (*providerNode, string, loadbalancer.LoadBalancer[*providerNode], error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
@@ -570,6 +600,9 @@ func (g *gatewayService) selectProviderCandidate(model string, exclude map[strin
 		if exclude[provider.name] {
 			return nil, "", nil, loadbalancer.ErrNoAvailableNode
 		}
+		if !provider.allowsClient(req) {
+			return nil, "", nil, officialClientRequiredError(provider.providerType)
+		}
 		if err := g.checkSingleNodeAvailability(provider); err != nil {
 			return nil, "", nil, err
 		}
@@ -581,19 +614,28 @@ func (g *gatewayService) selectProviderCandidate(model string, exclude map[strin
 		return provider, actualModel, nil, nil
 	}
 
-	// 2. 检查负载均衡（多节点池自动跳过已隔离或冷却中的渠道）
+	// 2. 检查负载均衡（多节点池自动跳过已隔离、冷却中或不满足官方客户端门禁的渠道）
 	if lb, ok := g.loadBalancers[model]; ok {
 		node, err := lb.SelectIf(func(n *providerNode) bool {
-			return !exclude[n.name] && g.health.isAvailable(n.channelID)
+			return !exclude[n.name] && g.health.isAvailable(n.channelID) && n.allowsClient(req)
 		})
 		if err == nil && node != nil {
 			g.logger.Debug("using load balancer", logger.String("model", model), logger.String("provider", node.ID()))
 			return node, model, lb, nil
 		}
 
-		var hasCooling, hasIsolated bool
+		var (
+			hasCooling, hasIsolated bool
+			restrictedType          string
+		)
 		for _, cand := range lb.Nodes() {
 			if exclude[cand.name] {
+				continue
+			}
+			if !cand.allowsClient(req) {
+				if restrictedType == "" {
+					restrictedType = cand.providerType
+				}
 				continue
 			}
 			_, isolated, cooling := g.health.status(cand.channelID)
@@ -610,16 +652,20 @@ func (g *gatewayService) selectProviderCandidate(model string, exclude map[strin
 		if hasIsolated {
 			return nil, "", lb, errs.ErrProviderUnavailable
 		}
+		if restrictedType != "" {
+			return nil, "", lb, officialClientRequiredError(restrictedType)
+		}
 		if len(exclude) > 0 {
 			return nil, "", lb, loadbalancer.ErrNoAvailableNode
 		}
 	}
 
-	// 3. 检查前缀路由（若多条前缀匹配同一模型，优先选健康渠道；若仅有冷却渠道且无其他健康备选则回退探测）
+	// 3. 检查前缀路由（若多条前缀匹配同一模型，优先选健康且满足门禁的渠道；若仅有冷却渠道且无其他健康备选则回退探测）
 	var (
 		matchedPrefix   bool
 		coolingFallback *providerNode
 		prefixIsol      bool
+		prefixRestrict  string
 	)
 	for _, entry := range g.prefixRoutes {
 		if strings.HasPrefix(strings.ToLower(model), strings.ToLower(entry.prefix)) {
@@ -628,6 +674,12 @@ func (g *gatewayService) selectProviderCandidate(model string, exclude map[strin
 				continue
 			}
 			matchedPrefix = true
+			if !provider.allowsClient(req) {
+				if prefixRestrict == "" {
+					prefixRestrict = provider.providerType
+				}
+				continue
+			}
 			avail, isolated, cooling := g.health.status(provider.channelID)
 			if !avail {
 				if cooling && !isolated && coolingFallback == nil {
@@ -653,6 +705,9 @@ func (g *gatewayService) selectProviderCandidate(model string, exclude map[strin
 		if prefixIsol {
 			return nil, "", nil, errs.ErrProviderUnavailable
 		}
+		if prefixRestrict != "" {
+			return nil, "", nil, officialClientRequiredError(prefixRestrict)
+		}
 	}
 
 	// 4. 回退到类型默认值
@@ -668,6 +723,9 @@ func (g *gatewayService) selectProviderCandidate(model string, exclude map[strin
 	}
 	if exclude[provider.name] {
 		return nil, "", nil, loadbalancer.ErrNoAvailableNode
+	}
+	if !provider.allowsClient(req) {
+		return nil, "", nil, officialClientRequiredError(provider.providerType)
 	}
 	if err := g.checkSingleNodeAvailability(provider); err != nil {
 		return nil, "", nil, err
@@ -864,6 +922,9 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 		if err != nil {
 			return nil, err
 		}
+		if !node.allowsClient(req) {
+			return nil, officialClientRequiredError(node.providerType)
+		}
 		if err := g.prepareNodeRequest(req, node, req.Previous.ActualModel); err != nil {
 			return nil, err
 		}
@@ -884,7 +945,7 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 	)
 
 	for attempt := 0; attempt < maxLBFailoverAttempts; attempt++ {
-		node, model, lb, err := g.selectProviderCandidate(origModel, tried)
+		node, model, lb, err := g.selectProviderCandidate(origModel, &baseReq, tried)
 		if err != nil {
 			if attempt > 0 && lastErr != nil {
 				copyRouteMeta(req, &lastReq)
@@ -970,6 +1031,9 @@ func (g *gatewayService) ChatStream(ctx context.Context, req *domain.ChatRequest
 		if err != nil {
 			return nil, "", err
 		}
+		if !node.allowsClient(req) {
+			return nil, "", officialClientRequiredError(node.providerType)
+		}
 		if err := g.prepareNodeRequest(req, node, req.Previous.ActualModel); err != nil {
 			return nil, "", err
 		}
@@ -990,7 +1054,7 @@ func (g *gatewayService) ChatStream(ctx context.Context, req *domain.ChatRequest
 	)
 
 	for attempt := 0; attempt < maxLBFailoverAttempts; attempt++ {
-		node, model, lb, err := g.selectProviderCandidate(origModel, tried)
+		node, model, lb, err := g.selectProviderCandidate(origModel, &baseReq, tried)
 		if err != nil {
 			if attempt > 0 && lastErr != nil {
 				copyRouteMeta(req, &lastReq)

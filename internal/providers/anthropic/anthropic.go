@@ -28,6 +28,7 @@ type Provider struct {
 	tokenSource            TokenSource
 	oauthBeta              string
 	userAgent              string
+	stainlessDefaults      []domain.HeaderValue
 	injectClaudeCodeSystem bool
 }
 

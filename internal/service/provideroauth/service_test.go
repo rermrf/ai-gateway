@@ -125,6 +125,8 @@ func TestOpenAIPKCEFlowAndReplayProtection(t *testing.T) {
 
 	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/oauth/token", r.URL.Path)
+		require.Equal(t, "codex_cli_rs", r.Header.Get("originator"))
+		require.Contains(t, r.Header.Get("User-Agent"), "codex_cli_rs/")
 		require.NoError(t, r.ParseForm())
 		require.Equal(t, "authorization_code", r.Form.Get("grant_type"))
 		require.Equal(t, "auth_code_xyz", r.Form.Get("code"))

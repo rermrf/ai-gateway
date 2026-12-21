@@ -243,6 +243,20 @@ func (mr *MockServiceMockRecorder) ImportOpenAIAuthJSON(ctx, providerID, rawJSON
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportOpenAIAuthJSON", reflect.TypeOf((*MockService)(nil).ImportOpenAIAuthJSON), ctx, providerID, rawJSON)
 }
 
+// OpenAIConfig mocks base method.
+func (m *MockService) OpenAIConfig() config.OpenAIOAuthConfig {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "OpenAIConfig")
+	ret0, _ := ret[0].(config.OpenAIOAuthConfig)
+	return ret0
+}
+
+// OpenAIConfig indicates an expected call of OpenAIConfig.
+func (mr *MockServiceMockRecorder) OpenAIConfig() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OpenAIConfig", reflect.TypeOf((*MockService)(nil).OpenAIConfig))
+}
+
 // RefreshExpiring mocks base method.
 func (m *MockService) RefreshExpiring(ctx context.Context) error {
 	m.ctrl.T.Helper()

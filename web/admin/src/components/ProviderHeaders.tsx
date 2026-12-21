@@ -11,6 +11,14 @@ const labels: Record<HeaderPolicy['mode'], string> = {
     codex: 'Codex',
     claude_code: 'Claude Code',
     custom: '自定义白名单',
+    account_lock: '锁定账号画像',
+    official_only: '按客户端标识筛选',
+}
+
+const oauthLabels: Partial<Record<HeaderPolicy['mode'], string>> = {
+    auto: '自动识别 + 画像兜底',
+    account_lock: '锁定账号画像',
+    official_only: '按客户端标识筛选',
 }
 
 interface Props {
@@ -26,18 +34,34 @@ export function ProviderHeaders({ policy, type, protocol, oauth, onChange }: Pro
     const anthropic = type === 'anthropic'
     const chatOnly = !anthropic && protocol === 'chat_completions'
     const limitReached = pass.length + set.length >= 32
-    const descriptions: Record<HeaderPolicy['mode'], string> = {
-        auto: chatOnly
-            ? 'Chat Completions 仅透传协议头。切换到 Responses 可自动识别 Codex。'
-            : anthropic
-              ? '原生 Messages 请求识别到 Claude Code 时，透传客户端标识与 SDK 版本信息。'
-              : '原生 Responses 请求识别到 Codex 时，透传客户端标识、请求 ID 和功能标记。',
-        minimal: '仅透传同协议的版本和 Beta 请求头，保留旧渠道行为。',
-        codex: '所有原生 Responses 请求都按 Codex 白名单转发已有的 User-Agent、Originator、请求 ID 和功能标记。',
-        claude_code: '所有原生 Messages 请求都按 Claude Code 白名单转发已有的 User-Agent、X-App 和 SDK 信息。',
-        custom: '除协议头外，仅同协议请求会转发下方指定的客户端请求头。每行填写一个完整名称。',
-    }
+    const officialName = anthropic ? 'Claude Code' : 'Codex'
+    const isLegacyOAuthMode = oauth && mode !== 'auto' && mode !== 'account_lock' && mode !== 'official_only'
 
+    const descriptions: Record<HeaderPolicy['mode'], string> = oauth
+        ? {
+              auto: `原生请求的标识符合 ${officialName} 特征时使用客户端提供的身份头。其他请求和模型探测使用渠道默认值。`,
+              account_lock: `统一使用渠道配置的 ${officialName} 标识。同协议请求仍可透传协议版本、Beta 和功能头。`,
+              official_only: `只接受协议和请求头符合 ${officialName} 特征的请求。负载均衡组会跳过不匹配的渠道。请求头由客户端提供，不能证明客户端身份。`,
+              minimal: '兼容旧配置。透传同协议的版本和 Beta 头，客户端标识使用渠道默认值。',
+              codex: '兼容旧配置。原生 Responses 请求匹配 Codex 标识时透传对应的客户端头。',
+              claude_code: '兼容旧配置。原生 Messages 请求匹配 Claude Code 标识时透传对应的客户端头。',
+              custom: '兼容旧配置。按下方白名单透传，未识别的客户端保留渠道默认标识。',
+          }
+        : {
+              auto: chatOnly
+                  ? 'Chat Completions 仅透传协议头。切换到 Responses 可自动识别 Codex。'
+                  : anthropic
+                    ? '原生 Messages 请求识别到 Claude Code 时，透传客户端标识与 SDK 版本信息。'
+                    : '原生 Responses 请求识别到 Codex 时，透传客户端标识、请求 ID 和功能标记。',
+              minimal: '仅透传同协议的版本和 Beta 请求头，保留旧渠道行为。',
+              codex: '所有原生 Responses 请求都按 Codex 白名单转发已有的 User-Agent、Originator、请求 ID 和功能标记。',
+              claude_code: '所有原生 Messages 请求都按 Claude Code 白名单转发已有的 User-Agent、X-App 和 SDK 信息。',
+              custom: '除协议头外，仅同协议请求会转发下方指定的客户端请求头。每行填写一个完整名称。',
+              account_lock: '仅 OAuth 订阅渠道支持锁定账号画像。',
+              official_only: '仅 OAuth 订阅渠道支持官方客户端门禁。',
+          }
+
+    const summaryLabel = (oauth ? oauthLabels[mode] : undefined) ?? labels[mode]
     const updateFixed = (index: number, patch: Partial<(typeof set)[number]>) => {
         onChange({
             ...policy,
@@ -51,13 +75,13 @@ export function ProviderHeaders({ policy, type, protocol, oauth, onChange }: Pro
                 <SlidersHorizontal className="size-4 text-tx-2" />
                 <span className="font-semibold">请求头设置</span>
                 <span className="ml-auto text-[12px] text-tx-2">
-                    {labels[mode]}{set.length > 0 && ` · ${set.length} 个固定值`}
+                    {summaryLabel}{set.length > 0 && ` · ${set.length} 个固定值`}
                 </span>
                 <ChevronDown className="size-4 text-tx-3 transition-transform group-open:rotate-180" />
             </summary>
             <div className="space-y-3.5 px-4 pb-4">
                 <div className="space-y-1.5">
-                    <Label htmlFor="header-policy">透传策略</Label>
+                    <Label htmlFor="header-policy">{oauth ? 'OAuth 客户端画像策略' : '透传策略'}</Label>
                     <Select
                         id="header-policy"
                         surface="window"
@@ -67,14 +91,27 @@ export function ProviderHeaders({ policy, type, protocol, oauth, onChange }: Pro
                             if (mode !== next) onChange({ ...policy, mode: next, pass: [] })
                         }}
                     >
-                        <option value="auto">自动识别</option>
-                        <option value="minimal">最小透传</option>
-                        {anthropic ? (
-                            <option value="claude_code">Claude Code</option>
+                        {oauth ? (
+                            <>
+                                <option value="auto">自动识别 + 画像兜底（单人推荐）</option>
+                                <option value="account_lock">锁定账号画像（共享池推荐）</option>
+                                <option value="official_only">仅匹配 {officialName} 标识</option>
+                                {isLegacyOAuthMode && (
+                                    <option value={mode}>兼容模式：{labels[mode]}</option>
+                                )}
+                            </>
                         ) : (
-                            <option value="codex" disabled={chatOnly}>Codex</option>
+                            <>
+                                <option value="auto">自动识别</option>
+                                <option value="minimal">最小透传</option>
+                                {anthropic ? (
+                                    <option value="claude_code">Claude Code</option>
+                                ) : (
+                                    <option value="codex" disabled={chatOnly}>Codex</option>
+                                )}
+                                <option value="custom">自定义白名单</option>
+                            </>
                         )}
-                        <option value="custom">自定义白名单</option>
                     </Select>
                     <p className="text-[12px] leading-5 text-tx-2">{descriptions[mode]}</p>
                 </div>

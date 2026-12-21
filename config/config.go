@@ -143,6 +143,8 @@ type OpenAIOAuthConfig struct {
 	Scopes        string        `yaml:"scopes"`
 	CodexBaseURL  string        `yaml:"codexBaseUrl"`
 	ClientVersion string        `yaml:"clientVersion"`
+	Originator    string        `yaml:"originator"`
+	UserAgent     string        `yaml:"userAgent"`
 	RefreshBefore time.Duration `yaml:"refreshBefore"`
 	SessionTTL    time.Duration `yaml:"sessionTtl"`
 }
@@ -154,7 +156,8 @@ func defaultOpenAIOAuth() OpenAIOAuthConfig {
 		RedirectURI:   "http://localhost:1455/auth/callback",
 		Scopes:        "openid profile email offline_access",
 		CodexBaseURL:  "https://chatgpt.com/backend-api/codex",
-		ClientVersion: "1.0.0",
+		ClientVersion: "0.104.0",
+		Originator:    "codex_cli_rs",
 		RefreshBefore: 6 * time.Hour,
 		SessionTTL:    10 * time.Minute,
 	}
@@ -162,32 +165,48 @@ func defaultOpenAIOAuth() OpenAIOAuthConfig {
 
 // AnthropicOAuthConfig 包含上游 Anthropic Claude 订阅 OAuth 配置。
 type AnthropicOAuthConfig struct {
-	AuthorizeURL           string        `yaml:"authorizeUrl"`
-	TokenURL               string        `yaml:"tokenUrl"`
-	ClientID               string        `yaml:"clientId"`
-	RedirectURI            string        `yaml:"redirectUri"`
-	Scopes                 string        `yaml:"scopes"`
-	APIBaseURL             string        `yaml:"apiBaseUrl"`
-	OAuthBeta              string        `yaml:"oauthBeta"`
-	UserAgent              string        `yaml:"userAgent"`
-	InjectClaudeCodeSystem bool          `yaml:"injectClaudeCodeSystem"`
-	RefreshBefore          time.Duration `yaml:"refreshBefore"`
-	SessionTTL             time.Duration `yaml:"sessionTtl"`
+	AuthorizeURL            string        `yaml:"authorizeUrl"`
+	TokenURL                string        `yaml:"tokenUrl"`
+	ClientID                string        `yaml:"clientId"`
+	RedirectURI             string        `yaml:"redirectUri"`
+	Scopes                  string        `yaml:"scopes"`
+	APIBaseURL              string        `yaml:"apiBaseUrl"`
+	OAuthBeta               string        `yaml:"oauthBeta"`
+	UserAgent               string        `yaml:"userAgent"`
+	StainlessLang           string        `yaml:"stainlessLang"`
+	StainlessPackageVersion string        `yaml:"stainlessPackageVersion"`
+	StainlessRuntime        string        `yaml:"stainlessRuntime"`
+	StainlessRuntimeVersion string        `yaml:"stainlessRuntimeVersion"`
+	StainlessOS             string        `yaml:"stainlessOs"`
+	StainlessArch           string        `yaml:"stainlessArch"`
+	StainlessRetryCount     string        `yaml:"stainlessRetryCount"`
+	StainlessTimeout        string        `yaml:"stainlessTimeout"`
+	InjectClaudeCodeSystem  bool          `yaml:"injectClaudeCodeSystem"`
+	RefreshBefore           time.Duration `yaml:"refreshBefore"`
+	SessionTTL              time.Duration `yaml:"sessionTtl"`
 }
 
 func defaultAnthropicOAuth() AnthropicOAuthConfig {
 	return AnthropicOAuthConfig{
-		AuthorizeURL:           "https://claude.ai/oauth/authorize",
-		TokenURL:               "https://console.anthropic.com/v1/oauth/token",
-		ClientID:               "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-		RedirectURI:            "https://console.anthropic.com/oauth/code/callback",
-		Scopes:                 "org:create_api_key user:profile user:inference",
-		APIBaseURL:             "https://api.anthropic.com",
-		OAuthBeta:              "oauth-2025-04-20,claude-code-20250219",
-		UserAgent:              "claude-cli/2.1.0 (external, cli)",
-		InjectClaudeCodeSystem: true,
-		RefreshBefore:          45 * time.Minute,
-		SessionTTL:             10 * time.Minute,
+		AuthorizeURL:            "https://claude.ai/oauth/authorize",
+		TokenURL:                "https://console.anthropic.com/v1/oauth/token",
+		ClientID:                "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+		RedirectURI:             "https://console.anthropic.com/oauth/code/callback",
+		Scopes:                  "org:create_api_key user:profile user:inference",
+		APIBaseURL:              "https://api.anthropic.com",
+		OAuthBeta:               "oauth-2025-04-20,claude-code-20250219",
+		UserAgent:               "claude-cli/2.1.0 (external, cli)",
+		StainlessLang:           "js",
+		StainlessPackageVersion: "0.55.1",
+		StainlessRuntime:        "node",
+		StainlessRuntimeVersion: "v22.14.0",
+		StainlessOS:             "MacOS",
+		StainlessArch:           "arm64",
+		StainlessRetryCount:     "0",
+		StainlessTimeout:        "600",
+		InjectClaudeCodeSystem:  true,
+		RefreshBefore:           45 * time.Minute,
+		SessionTTL:              10 * time.Minute,
 	}
 }
 
@@ -335,6 +354,15 @@ func overrideFromEnv(cfg *Config) {
 	if v := os.Getenv("OPENAI_CODEX_BASE_URL"); v != "" {
 		cfg.Auth.OpenAIOAuth.CodexBaseURL = v
 	}
+	if v := os.Getenv("OPENAI_OAUTH_CLIENT_VERSION"); v != "" {
+		cfg.Auth.OpenAIOAuth.ClientVersion = v
+	}
+	if v := os.Getenv("OPENAI_OAUTH_ORIGINATOR"); v != "" {
+		cfg.Auth.OpenAIOAuth.Originator = v
+	}
+	if v := os.Getenv("OPENAI_OAUTH_USER_AGENT"); v != "" {
+		cfg.Auth.OpenAIOAuth.UserAgent = v
+	}
 	if v := os.Getenv("ANTHROPIC_OAUTH_AUTHORIZE_URL"); v != "" {
 		cfg.Auth.AnthropicOAuth.AuthorizeURL = v
 	}
@@ -349,6 +377,12 @@ func overrideFromEnv(cfg *Config) {
 	}
 	if v := os.Getenv("ANTHROPIC_OAUTH_API_BASE_URL"); v != "" {
 		cfg.Auth.AnthropicOAuth.APIBaseURL = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_BETA"); v != "" {
+		cfg.Auth.AnthropicOAuth.OAuthBeta = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_USER_AGENT"); v != "" {
+		cfg.Auth.AnthropicOAuth.UserAgent = v
 	}
 
 	// LinuxDo OAuth 配置覆盖

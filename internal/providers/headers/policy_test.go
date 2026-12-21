@@ -1,6 +1,7 @@
 package headers
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -135,7 +136,150 @@ func TestWebSocketBetaIsNotHTTPNegotiation(t *testing.T) {
 	src := make(http.Header)
 	src.Set("Upgrade", "websocket")
 	src.Set("OpenAI-Beta", "responses_websockets=example,other=1")
+	src.Set("X-Client-Request-Id", "ws-handshake-id")
 	raw := &domain.InboundRequest{Protocol: domain.ProtocolResponses}
 	Capture(src, raw)
 	require.Equal(t, "other=1", raw.Beta)
+	require.Empty(t, raw.Headers["X-Client-Request-Id"])
+}
+
+func TestCapturePreservesCoreHeadersWhenExtensionHeadersOverflow(t *testing.T) {
+	src := make(http.Header)
+	src.Set("User-Agent", "codex-tui/0.104.0")
+	src.Set("Originator", "codex_cli_rs")
+	for i := range 80 {
+		src.Set(fmt.Sprintf("X-Trace-Extra-%02d", i), "value")
+	}
+	raw := &domain.InboundRequest{Protocol: domain.ProtocolResponses}
+	Capture(src, raw)
+	require.Equal(t, "codex-tui/0.104.0", raw.Headers["User-Agent"])
+	require.Equal(t, "codex_cli_rs", raw.Headers["Originator"])
+	require.LessOrEqual(t, len(raw.Headers), 64)
+}
+
+func TestCompileForAuthConstraints(t *testing.T) {
+	// 普通 API Key 渠道不允许使用 OAuth 专属模式
+	for _, mode := range []string{AccountLock, OfficialOnly} {
+		_, err := CompileForAuth(domain.HeaderPolicy{Mode: mode}, domain.ProtocolOpenAI, domain.AuthTypeAPIKey)
+		require.ErrorIs(t, err, errs.ErrInvalidParameter)
+		_, err = CompileForAuth(domain.HeaderPolicy{Mode: mode}, domain.ProtocolAnthropic, "")
+		require.ErrorIs(t, err, errs.ErrInvalidParameter)
+	}
+	// OAuth 渠道允许 account_lock / official_only
+	for _, mode := range []string{Auto, AccountLock, OfficialOnly} {
+		_, err := CompileForAuth(domain.HeaderPolicy{Mode: mode}, domain.ProtocolOpenAI, domain.AuthTypeOpenAIOAuth)
+		require.NoError(t, err)
+		_, err = CompileForAuth(domain.HeaderPolicy{Mode: mode}, domain.ProtocolAnthropic, domain.AuthTypeAnthropicOAuth)
+		require.NoError(t, err)
+	}
+	// OAuth 固定身份头合规校验
+	_, err := CompileForAuth(domain.HeaderPolicy{
+		Mode: AccountLock,
+		Set:  []domain.HeaderValue{{Name: "User-Agent", Value: "OpenAI/Go 1.0"}},
+	}, domain.ProtocolOpenAI, domain.AuthTypeOpenAIOAuth)
+	require.ErrorIs(t, err, errs.ErrInvalidParameter)
+
+	_, err = CompileForAuth(domain.HeaderPolicy{
+		Mode: AccountLock,
+		Set:  []domain.HeaderValue{{Name: "Originator", Value: "my-custom-app"}},
+	}, domain.ProtocolOpenAI, domain.AuthTypeOpenAIOAuth)
+	require.ErrorIs(t, err, errs.ErrInvalidParameter)
+
+	_, err = CompileForAuth(domain.HeaderPolicy{
+		Mode: AccountLock,
+		Set:  []domain.HeaderValue{{Name: "User-Agent", Value: "Anthropic/Go 1.0"}},
+	}, domain.ProtocolAnthropic, domain.AuthTypeAnthropicOAuth)
+	require.ErrorIs(t, err, errs.ErrInvalidParameter)
+
+	// 合规的官方固定画像通过校验
+	_, err = CompileForAuth(domain.HeaderPolicy{
+		Mode: AccountLock,
+		Set:  []domain.HeaderValue{{Name: "User-Agent", Value: "codex_cli_rs/0.105.0 (Linux; x86_64)"}, {Name: "Originator", Value: "codex_cli_rs"}},
+	}, domain.ProtocolOpenAI, domain.AuthTypeOpenAIOAuth)
+	require.NoError(t, err)
+
+	_, err = CompileForAuth(domain.HeaderPolicy{
+		Mode: AccountLock,
+		Set:  []domain.HeaderValue{{Name: "User-Agent", Value: "claude-cli/2.1.50 (external, cli)"}, {Name: "X-Stainless-Os", Value: "Linux"}},
+	}, domain.ProtocolAnthropic, domain.AuthTypeAnthropicOAuth)
+	require.NoError(t, err)
+}
+
+func TestApplyOAuthProtectsIdentityFromNonOfficialSDK(t *testing.T) {
+	claudeDefaults := []domain.HeaderValue{
+		{Name: "User-Agent", Value: "claude-cli/2.1.0 (external, cli)"},
+		{Name: "X-App", Value: "cli"},
+		{Name: "Anthropic-Version", Value: "2023-06-01"},
+		{Name: "X-Stainless-Lang", Value: "js"},
+		{Name: "X-Stainless-Runtime", Value: "node"},
+		{Name: "X-Stainless-Os", Value: "MacOS"},
+		{Name: "X-Stainless-Arch", Value: "arm64"},
+	}
+
+	// Go SDK 发往 Claude OAuth 渠道，在任何模式下都绝不能用 Anthropic/Go 或 X-Stainless-Lang: go 覆盖默认画像
+	for _, mode := range []string{Auto, AccountLock, Claude, Minimal, Custom} {
+		t.Run("go-sdk-"+mode, func(t *testing.T) {
+			cfg := domain.HeaderPolicy{Mode: mode}
+			if mode == Custom {
+				cfg.Pass = []string{"User-Agent", "X-Stainless-Lang", "X-Custom-Tag"}
+			}
+			policy, err := CompileForAuth(cfg, domain.ProtocolAnthropic, domain.AuthTypeAnthropicOAuth)
+			require.NoError(t, err)
+
+			src := make(http.Header)
+			src.Set("User-Agent", "Anthropic/Go 1.2.0")
+			src.Set("X-Stainless-Lang", "go")
+			src.Set("X-Stainless-Runtime", "go")
+			src.Set("X-Stainless-Os", "Linux")
+			src.Set("X-Custom-Tag", "from-go")
+			src.Set("Anthropic-Version", "2023-06-01")
+			src.Set("Anthropic-Beta", "prompt-caching-2024-07-31")
+
+			raw := &domain.InboundRequest{Protocol: domain.ProtocolAnthropic}
+			Capture(src, raw)
+			req := &domain.ChatRequest{ChannelType: domain.ProtocolAnthropic, Inbound: raw}
+
+			out := make(http.Header)
+			policy.ApplyOAuth(out, req, domain.ProtocolAnthropic, claudeDefaults)
+			require.Equal(t, "claude-cli/2.1.0 (external, cli)", out.Get("User-Agent"))
+			require.Equal(t, "cli", out.Get("X-App"))
+			require.Equal(t, "js", out.Get("X-Stainless-Lang"))
+			require.Equal(t, "node", out.Get("X-Stainless-Runtime"))
+			require.Equal(t, "MacOS", out.Get("X-Stainless-Os"))
+			require.Equal(t, "prompt-caching-2024-07-31", out.Get("Anthropic-Beta"))
+			if mode == Custom {
+				require.Equal(t, "from-go", out.Get("X-Custom-Tag"))
+			}
+		})
+	}
+
+	// 真实 Claude Code CLI：auto 整组替换不混拼；account_lock 锁死账号画像但保留协议 beta
+	src := make(http.Header)
+	src.Set("User-Agent", "claude-cli/2.2.0 (external, cli)")
+	src.Set("X-App", "cli")
+	src.Set("X-Stainless-Lang", "js")
+	src.Set("X-Stainless-Os", "Linux")
+	src.Set("Anthropic-Beta", "interleaved-thinking-2025-05-14")
+	raw := &domain.InboundRequest{Protocol: domain.ProtocolAnthropic}
+	Capture(src, raw)
+	req := &domain.ChatRequest{ChannelType: domain.ProtocolAnthropic, Inbound: raw}
+
+	autoPolicy, err := CompileForAuth(domain.HeaderPolicy{Mode: Auto}, domain.ProtocolAnthropic, domain.AuthTypeAnthropicOAuth)
+	require.NoError(t, err)
+	outAuto := make(http.Header)
+	autoPolicy.ApplyOAuth(outAuto, req, domain.ProtocolAnthropic, claudeDefaults)
+	require.Equal(t, "claude-cli/2.2.0 (external, cli)", outAuto.Get("User-Agent"))
+	require.Equal(t, "Linux", outAuto.Get("X-Stainless-Os"))
+	// 整组替换后不应残留默认画像里的 X-Stainless-Arch
+	require.Empty(t, outAuto.Get("X-Stainless-Arch"))
+	require.Equal(t, "interleaved-thinking-2025-05-14", outAuto.Get("Anthropic-Beta"))
+
+	lockPolicy, err := CompileForAuth(domain.HeaderPolicy{Mode: AccountLock}, domain.ProtocolAnthropic, domain.AuthTypeAnthropicOAuth)
+	require.NoError(t, err)
+	outLock := make(http.Header)
+	lockPolicy.ApplyOAuth(outLock, req, domain.ProtocolAnthropic, claudeDefaults)
+	require.Equal(t, "claude-cli/2.1.0 (external, cli)", outLock.Get("User-Agent"))
+	require.Equal(t, "MacOS", outLock.Get("X-Stainless-Os"))
+	require.Equal(t, "arm64", outLock.Get("X-Stainless-Arch"))
+	require.Equal(t, "interleaved-thinking-2025-05-14", outLock.Get("Anthropic-Beta"))
 }

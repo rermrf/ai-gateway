@@ -65,6 +65,30 @@ func normalizeAnthropicConfig(c config.AnthropicOAuthConfig) config.AnthropicOAu
 	if strings.TrimSpace(c.UserAgent) == "" {
 		c.UserAgent = "claude-cli/2.1.0 (external, cli)"
 	}
+	if strings.TrimSpace(c.StainlessLang) == "" {
+		c.StainlessLang = "js"
+	}
+	if strings.TrimSpace(c.StainlessPackageVersion) == "" {
+		c.StainlessPackageVersion = "0.55.1"
+	}
+	if strings.TrimSpace(c.StainlessRuntime) == "" {
+		c.StainlessRuntime = "node"
+	}
+	if strings.TrimSpace(c.StainlessRuntimeVersion) == "" {
+		c.StainlessRuntimeVersion = "v22.14.0"
+	}
+	if strings.TrimSpace(c.StainlessOS) == "" {
+		c.StainlessOS = "MacOS"
+	}
+	if strings.TrimSpace(c.StainlessArch) == "" {
+		c.StainlessArch = "arm64"
+	}
+	if strings.TrimSpace(c.StainlessRetryCount) == "" {
+		c.StainlessRetryCount = "0"
+	}
+	if strings.TrimSpace(c.StainlessTimeout) == "" {
+		c.StainlessTimeout = "600"
+	}
 	if c.RefreshBefore <= 0 {
 		c.RefreshBefore = DefaultAnthropicRefreshBefore
 	}
@@ -430,6 +454,7 @@ func (s *service) exchangeAnthropicToken(ctx context.Context, client *http.Clien
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", s.anthropicCfg.UserAgent)
 
 	resp, err := client.Do(req)
 	if err != nil {

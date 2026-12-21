@@ -59,6 +59,7 @@ type Service interface {
 	Disconnect(ctx context.Context, providerID int64) error
 	DefaultCodexBaseURL() string
 	ClientVersion() string
+	OpenAIConfig() config.OpenAIOAuthConfig
 	DefaultAnthropicBaseURL() string
 	AnthropicConfig() config.AnthropicOAuthConfig
 }
@@ -200,8 +201,17 @@ func normalizeConfig(c config.OpenAIOAuthConfig) config.OpenAIOAuthConfig {
 	}
 	c.CodexBaseURL = strings.TrimRight(strings.TrimSpace(c.CodexBaseURL), "/")
 	if strings.TrimSpace(c.ClientVersion) == "" {
-		c.ClientVersion = "1.0.0"
+		c.ClientVersion = "0.104.0"
 	}
+	c.ClientVersion = strings.TrimSpace(c.ClientVersion)
+	if strings.TrimSpace(c.Originator) == "" {
+		c.Originator = "codex_cli_rs"
+	}
+	c.Originator = strings.TrimSpace(c.Originator)
+	if strings.TrimSpace(c.UserAgent) == "" {
+		c.UserAgent = fmt.Sprintf("%s/%s (Mac OS 15.3.0; arm64) xterm-256color", c.Originator, c.ClientVersion)
+	}
+	c.UserAgent = strings.TrimSpace(c.UserAgent)
 	if c.RefreshBefore <= 0 {
 		c.RefreshBefore = DefaultOpenAIRefreshBefore
 	}
@@ -211,8 +221,9 @@ func normalizeConfig(c config.OpenAIOAuthConfig) config.OpenAIOAuthConfig {
 	return c
 }
 
-func (s *service) DefaultCodexBaseURL() string { return s.cfg.CodexBaseURL }
-func (s *service) ClientVersion() string       { return s.cfg.ClientVersion }
+func (s *service) DefaultCodexBaseURL() string            { return s.cfg.CodexBaseURL }
+func (s *service) ClientVersion() string                  { return s.cfg.ClientVersion }
+func (s *service) OpenAIConfig() config.OpenAIOAuthConfig { return s.cfg }
 
 func (s *service) requireOpenAIOAuthProvider(ctx context.Context, providerID int64) (*domain.Provider, error) {
 	p, err := s.providerRepo.GetByID(ctx, providerID)
@@ -560,6 +571,12 @@ func (s *service) exchangeToken(ctx context.Context, client *http.Client, proxyL
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	if s.cfg.UserAgent != "" {
+		req.Header.Set("User-Agent", s.cfg.UserAgent)
+	}
+	if s.cfg.Originator != "" {
+		req.Header.Set("originator", s.cfg.Originator)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {

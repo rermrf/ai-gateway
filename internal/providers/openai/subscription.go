@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,11 +22,22 @@ import (
 )
 
 const (
-	defaultCodexClientVersion = "1.0.0"
+	defaultCodexClientVersion = "0.104.0"
 	defaultCodexInstructions  = "You are a helpful assistant."
 	codexOriginator           = "codex_cli_rs"
 	maxSubscriptionSSEBytes   = 16 << 20
 )
+
+// SubscriptionOptions 控制 ChatGPT 订阅 OAuth 渠道的 Codex 客户端画像参数。
+type SubscriptionOptions struct {
+	ClientVersion string
+	Originator    string
+	UserAgent     string
+}
+
+func defaultCodexUserAgent(originator, clientVersion string) string {
+	return fmt.Sprintf("%s/%s (Mac OS 15.3.0; arm64) xterm-256color", originator, clientVersion)
+}
 
 // AuthCredential 是订阅渠道动态获取的 OAuth 凭据。
 type AuthCredential struct {
@@ -47,11 +59,33 @@ func NewSubscriptionProvider(
 	l logger.Logger,
 	clientVersion string,
 ) *Provider {
+	return NewSubscriptionProviderWithOptions(baseURL, source, client, l, SubscriptionOptions{
+		ClientVersion: clientVersion,
+	})
+}
+
+// NewSubscriptionProviderWithOptions 创建带完整 Codex 客户端画像配置的 OpenAI 订阅提供商。
+func NewSubscriptionProviderWithOptions(
+	baseURL string,
+	source TokenSource,
+	client *http.Client,
+	l logger.Logger,
+	opts SubscriptionOptions,
+) *Provider {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = domain.DefaultOpenAIOAuthBaseURL
 	}
-	if strings.TrimSpace(clientVersion) == "" {
+	clientVersion := strings.TrimSpace(opts.ClientVersion)
+	if clientVersion == "" {
 		clientVersion = defaultCodexClientVersion
+	}
+	originator := strings.TrimSpace(opts.Originator)
+	if originator == "" {
+		originator = codexOriginator
+	}
+	userAgent := strings.TrimSpace(opts.UserAgent)
+	if userAgent == "" {
+		userAgent = defaultCodexUserAgent(originator, clientVersion)
 	}
 	if client == nil {
 		client = http.DefaultClient
@@ -62,7 +96,9 @@ func NewSubscriptionProvider(
 		logger:        l.With(logger.String("provider", "openai"), logger.String("auth_type", domain.AuthTypeOpenAIOAuth)),
 		subscription:  true,
 		tokenSource:   source,
-		clientVersion: strings.TrimSpace(clientVersion),
+		clientVersion: clientVersion,
+		originator:    originator,
+		userAgent:     userAgent,
 	}
 }
 
@@ -283,6 +319,25 @@ func (p *Provider) doSubscriptionRequest(
 	return nil, errs.ErrProviderError
 }
 
+func (p *Provider) defaultSubscriptionHeaders() []domain.HeaderValue {
+	originator := p.originator
+	if originator == "" {
+		originator = codexOriginator
+	}
+	ua := p.userAgent
+	if ua == "" {
+		ver := p.clientVersion
+		if ver == "" {
+			ver = defaultCodexClientVersion
+		}
+		ua = defaultCodexUserAgent(originator, ver)
+	}
+	return []domain.HeaderValue{
+		{Name: "Originator", Value: originator},
+		{Name: "User-Agent", Value: ua},
+	}
+}
+
 func (p *Provider) setSubscriptionHeaders(
 	r *http.Request,
 	cred *AuthCredential,
@@ -298,8 +353,7 @@ func (p *Provider) setSubscriptionHeaders(
 	} else {
 		r.Header.Set("Accept", "application/json")
 	}
-	r.Header.Set("originator", codexOriginator)
-	p.headerPolicy.Apply(r.Header, req)
+	p.headerPolicy.ApplyOAuth(r.Header, req, domain.ProtocolOpenAI, p.defaultSubscriptionHeaders())
 	r.Header.Set("Authorization", "Bearer "+cred.AccessToken)
 	if cred.AccountID != "" {
 		r.Header.Set("ChatGPT-Account-Id", cred.AccountID)

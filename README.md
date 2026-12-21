@@ -282,8 +282,12 @@ curl -X POST http://localhost:8081/api/keys \
 | Codex `codex` | 原生 Responses 额外透传已有的 `User-Agent`、`Originator`、`X-Client-Request-Id`、`X-Codex-Beta-Features` 和 `X-OpenAI-Subagent` |
 | Claude Code `claude_code` | 原生 Messages 额外透传已有的 `User-Agent`、`X-App`、`X-Client-Request-Id` 和白名单内的 `X-Stainless-*` SDK 信息 |
 | 自定义白名单 `custom` | 在最小透传基础上按名称选择客户端请求头，支持非敏感 `X-` 扩展，不支持通配符 |
+| 锁定账号标识 `account_lock` | 仅适用于订阅 OAuth 渠道。保留渠道配置的客户端标识，同协议请求可透传协议和功能头 |
+| 按客户端标识筛选 `official_only` | 仅适用于订阅 OAuth 渠道。原生协议及请求头符合对应客户端特征时才参与调度。负载均衡组可选择其他可用渠道 |
 
-客户端标识仅用于选择请求头，渠道路由与访问权限仍按现有配置执行。跨协议转换会丢弃客户端协议头和自定义透传头。客户端的密钥、Cookie、来源 IP、会话状态及工作区元数据头不会传到上游。此策略只处理 HTTP 头，不会清理 JSON 正文中的扩展字段。
+订阅 OAuth 渠道的 `auto` 策略为未识别的客户端使用渠道默认标识。客户端标识由请求方提供，只能用于路由筛选，不能证明客户端身份。访问控制仍依赖网关密钥和权限配置。
+
+跨协议转换会丢弃客户端协议头和自定义透传头。客户端的密钥、Cookie、来源 IP、会话状态及工作区元数据头不会传到上游。此策略只处理 HTTP 头，不会清理 JSON 正文中的扩展字段。
 
 管理 API 创建或更新渠道时可以传入以下字段。更新时省略 `headerPolicy` 会保留原配置。
 

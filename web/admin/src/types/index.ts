@@ -106,7 +106,14 @@ export interface OpenAIPKCEStartResult {
 }
 
 export interface HeaderPolicy {
-    mode: 'auto' | 'minimal' | 'codex' | 'claude_code' | 'custom'
+    mode:
+        | 'auto'
+        | 'minimal'
+        | 'codex'
+        | 'claude_code'
+        | 'custom'
+        | 'account_lock'
+        | 'official_only'
     pass?: string[]
     set?: { name: string; value: string }[]
 }

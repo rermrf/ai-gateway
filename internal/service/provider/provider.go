@@ -133,7 +133,7 @@ func (s *service) FetchModels(ctx context.Context, providerType, baseURL, apiKey
 	if apiKey == "" {
 		return nil, errs.New(errs.CodeInvalidParameter, "请填写 API Key")
 	}
-	policy, err := headers.Compile(cfg, providerType)
+	policy, err := headers.CompileForAuth(cfg, providerType, domain.AuthTypeAPIKey)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (s *service) FetchModelsByProviderID(ctx context.Context, id int64) ([]stri
 	if !p.IsOAuth() {
 		return s.FetchModels(ctx, p.Type, p.BaseURL, p.APIKey, p.HeaderPolicy, p.ProxyMode, p.ProxyURL)
 	}
-	policy, err := headers.Compile(p.HeaderPolicy, p.Type)
+	policy, err := headers.CompileForAuth(p.HeaderPolicy, p.Type, p.EffectiveAuthType())
 	if err != nil {
 		return nil, err
 	}
@@ -191,12 +191,17 @@ func (s *service) FetchModelsByProviderID(ctx context.Context, id int64) ([]stri
 		if _, err := validateBaseURL(baseURL); err != nil {
 			return nil, err
 		}
-		sub := openai.NewSubscriptionProvider(
+		ocfg := s.oauthSvc.OpenAIConfig()
+		sub := openai.NewSubscriptionProviderWithOptions(
 			baseURL,
 			providerTokenSource{providerID: p.ID, svc: s.oauthSvc},
 			client,
 			s.logger,
-			s.oauthSvc.ClientVersion(),
+			openai.SubscriptionOptions{
+				ClientVersion: ocfg.ClientVersion,
+				Originator:    ocfg.Originator,
+				UserAgent:     ocfg.UserAgent,
+			},
 		)
 		return sub.WithHeaderPolicy(policy).ListModels(ctx)
 	}
@@ -225,9 +230,17 @@ func (s *service) FetchModelsByProviderID(ctx context.Context, id int64) ([]stri
 			client,
 			s.logger,
 			anthropic.SubscriptionOptions{
-				OAuthBeta:              acfg.OAuthBeta,
-				UserAgent:              acfg.UserAgent,
-				InjectClaudeCodeSystem: acfg.InjectClaudeCodeSystem,
+				OAuthBeta:               acfg.OAuthBeta,
+				UserAgent:               acfg.UserAgent,
+				StainlessLang:           acfg.StainlessLang,
+				StainlessPackageVersion: acfg.StainlessPackageVersion,
+				StainlessRuntime:        acfg.StainlessRuntime,
+				StainlessRuntimeVersion: acfg.StainlessRuntimeVersion,
+				StainlessOS:             acfg.StainlessOS,
+				StainlessArch:           acfg.StainlessArch,
+				StainlessRetryCount:     acfg.StainlessRetryCount,
+				StainlessTimeout:        acfg.StainlessTimeout,
+				InjectClaudeCodeSystem:  acfg.InjectClaudeCodeSystem,
 			},
 		)
 		return sub.WithHeaderPolicy(policy).ListModels(ctx)
@@ -269,10 +282,11 @@ func (s *service) GetByID(ctx context.Context, id int64) (*domain.Provider, erro
 }
 
 func (s *service) normalizeProvider(p *domain.Provider) error {
+	p.AuthType = p.EffectiveAuthType()
 	if p.HeaderPolicy.Mode == headers.Codex && p.OpenAIProtocol == domain.ProtocolChat && !p.IsOAuth() {
 		return errs.New(errs.CodeInvalidParameter, "仅 Chat Completions 渠道无法使用 Codex 透传策略")
 	}
-	if _, err := headers.Compile(p.HeaderPolicy, p.Type); err != nil {
+	if _, err := headers.CompileForAuth(p.HeaderPolicy, p.Type, p.AuthType); err != nil {
 		return err
 	}
 	proxyMode, proxyURL, err := upstreamproxy.NormalizeChannelProxy(p.ProxyMode, p.ProxyURL)
@@ -281,7 +295,6 @@ func (s *service) normalizeProvider(p *domain.Provider) error {
 	}
 	p.ProxyMode = proxyMode
 	p.ProxyURL = proxyURL
-	p.AuthType = p.EffectiveAuthType()
 	switch p.AuthType {
 	case domain.AuthTypeAPIKey:
 		if strings.TrimSpace(p.APIKey) == "" {

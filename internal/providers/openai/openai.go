@@ -28,6 +28,8 @@ type Provider struct {
 	subscription  bool
 	tokenSource   TokenSource
 	clientVersion string
+	originator    string
+	userAgent     string
 }
 
 // NewProvider 创建一个新的 OpenAI 提供商。

@@ -80,7 +80,10 @@ auth:
     redirectUri: "http://localhost:1455/auth/callback"
     scopes: "openid profile email offline_access"
     codexBaseUrl: "https://chatgpt.com/backend-api/codex"
-    clientVersion: "1.0.0"
+    clientVersion: "0.104.0"
+    originator: "codex_cli_rs"
+    # userAgent 留空时自动按 originator/clientVersion 生成标准 Codex CLI 标识
+    userAgent: ""
     refreshBefore: 6h
     sessionTtl: 10m
   # Anthropic Claude 订阅 OAuth 配置（留空使用内置默认值）
@@ -93,6 +96,14 @@ auth:
     apiBaseUrl: "https://api.anthropic.com"
     oauthBeta: "oauth-2025-04-20,claude-code-20250219"
     userAgent: "claude-cli/2.1.0 (external, cli)"
+    stainlessLang: "js"
+    stainlessPackageVersion: "0.55.1"
+    stainlessRuntime: "node"
+    stainlessRuntimeVersion: "v22.14.0"
+    stainlessOs: "MacOS"
+    stainlessArch: "arm64"
+    stainlessRetryCount: "0"
+    stainlessTimeout: "600"
     injectClaudeCodeSystem: true
     refreshBefore: 45m
     sessionTtl: 10m

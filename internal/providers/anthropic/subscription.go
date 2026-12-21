@@ -20,9 +20,17 @@ import (
 )
 
 const (
-	defaultAnthropicOAuthBeta  = "oauth-2025-04-20,claude-code-20250219"
-	defaultAnthropicUserAgent  = "claude-cli/2.1.0 (external, cli)"
-	claudeCodeSystemIdentifier = "You are Claude Code, Anthropic's official CLI for Claude."
+	defaultAnthropicOAuthBeta      = "oauth-2025-04-20,claude-code-20250219"
+	defaultAnthropicUserAgent      = "claude-cli/2.1.0 (external, cli)"
+	defaultStainlessLang           = "js"
+	defaultStainlessPackageVersion = "0.55.1"
+	defaultStainlessRuntime        = "node"
+	defaultStainlessRuntimeVersion = "v22.14.0"
+	defaultStainlessOS             = "MacOS"
+	defaultStainlessArch           = "arm64"
+	defaultStainlessRetryCount     = "0"
+	defaultStainlessTimeout        = "600"
+	claudeCodeSystemIdentifier     = "You are Claude Code, Anthropic's official CLI for Claude."
 )
 
 // AuthCredential 是 Claude 订阅渠道动态获取的 OAuth 凭据。
@@ -38,9 +46,37 @@ type TokenSource interface {
 
 // SubscriptionOptions 控制 Claude 订阅渠道的请求头与 system 兼容行为。
 type SubscriptionOptions struct {
-	OAuthBeta              string
-	UserAgent              string
-	InjectClaudeCodeSystem bool
+	OAuthBeta               string
+	UserAgent               string
+	StainlessLang           string
+	StainlessPackageVersion string
+	StainlessRuntime        string
+	StainlessRuntimeVersion string
+	StainlessOS             string
+	StainlessArch           string
+	StainlessRetryCount     string
+	StainlessTimeout        string
+	InjectClaudeCodeSystem  bool
+}
+
+func defaultString(val, fallback string) string {
+	if s := strings.TrimSpace(val); s != "" {
+		return s
+	}
+	return fallback
+}
+
+func buildStainlessDefaults(opts SubscriptionOptions) []domain.HeaderValue {
+	return []domain.HeaderValue{
+		{Name: "X-Stainless-Lang", Value: defaultString(opts.StainlessLang, defaultStainlessLang)},
+		{Name: "X-Stainless-Package-Version", Value: defaultString(opts.StainlessPackageVersion, defaultStainlessPackageVersion)},
+		{Name: "X-Stainless-Runtime", Value: defaultString(opts.StainlessRuntime, defaultStainlessRuntime)},
+		{Name: "X-Stainless-Runtime-Version", Value: defaultString(opts.StainlessRuntimeVersion, defaultStainlessRuntimeVersion)},
+		{Name: "X-Stainless-Os", Value: defaultString(opts.StainlessOS, defaultStainlessOS)},
+		{Name: "X-Stainless-Arch", Value: defaultString(opts.StainlessArch, defaultStainlessArch)},
+		{Name: "X-Stainless-Retry-Count", Value: defaultString(opts.StainlessRetryCount, defaultStainlessRetryCount)},
+		{Name: "X-Stainless-Timeout", Value: defaultString(opts.StainlessTimeout, defaultStainlessTimeout)},
+	}
 }
 
 // NewSubscriptionProvider 创建一个使用 Claude 订阅 OAuth 认证的 Anthropic 提供商。
@@ -71,6 +107,7 @@ func NewSubscriptionProvider(
 		tokenSource:            source,
 		oauthBeta:              strings.TrimSpace(opts.OAuthBeta),
 		userAgent:              strings.TrimSpace(opts.UserAgent),
+		stainlessDefaults:      buildStainlessDefaults(opts),
 		injectClaudeCodeSystem: opts.InjectClaudeCodeSystem,
 	}
 }
@@ -261,6 +298,25 @@ func (p *Provider) doSubscriptionRequest(
 	return nil, errs.ErrProviderError
 }
 
+func (p *Provider) defaultSubscriptionHeaders() []domain.HeaderValue {
+	ua := p.userAgent
+	if ua == "" {
+		ua = defaultAnthropicUserAgent
+	}
+	defaults := make([]domain.HeaderValue, 0, 3+len(p.stainlessDefaults))
+	defaults = append(defaults,
+		domain.HeaderValue{Name: "User-Agent", Value: ua},
+		domain.HeaderValue{Name: "X-App", Value: "cli"},
+		domain.HeaderValue{Name: "Anthropic-Version", Value: "2023-06-01"},
+	)
+	if len(p.stainlessDefaults) > 0 {
+		defaults = append(defaults, p.stainlessDefaults...)
+	} else {
+		defaults = append(defaults, buildStainlessDefaults(SubscriptionOptions{})...)
+	}
+	return defaults
+}
+
 func (p *Provider) setSubscriptionHeaders(
 	r *http.Request,
 	cred *AuthCredential,
@@ -278,10 +334,7 @@ func (p *Provider) setSubscriptionHeaders(
 	}
 	// OAuth 订阅模式使用 Bearer 令牌，禁止同时发送 x-api-key。
 	r.Header.Del("x-api-key")
-	r.Header.Set("User-Agent", p.userAgent)
-	r.Header.Set("x-app", "cli")
-	r.Header.Set("anthropic-version", "2023-06-01")
-	p.headerPolicy.Apply(r.Header, req)
+	p.headerPolicy.ApplyOAuth(r.Header, req, domain.ProtocolAnthropic, p.defaultSubscriptionHeaders())
 	if beta := mergeBetaHeaders(p.oauthBeta, r.Header.Get("anthropic-beta")); beta != "" {
 		r.Header.Set("anthropic-beta", beta)
 	}
