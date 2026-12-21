@@ -187,7 +187,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					return
 				}
 				text := delta.Content != nil && (delta.Content.Text != "" || delta.Content.Thinking != "")
-				if log.FirstTokenMs == nil && (text || len(delta.ToolCalls) > 0) {
+				if log.FirstTokenMs == nil && (delta.HasOutput || text || len(delta.ToolCalls) > 0) {
 					first := int(time.Since(log.CreatedAt).Milliseconds())
 					log.FirstTokenMs = &first
 				}

@@ -115,3 +115,32 @@ func serveSSE(c *gin.Context, ch <-chan domain.StreamDelta, init func(*sseWriter
 		}
 	}
 }
+
+// native 直接转发已校验的原生 SSE 帧，超时和上游失败使用各入口规定的错误格式。
+func (w *sseWriter) native(protocol string) func(domain.StreamDelta) {
+	return func(d domain.StreamDelta) {
+		if d.NativeFrame != nil {
+			_, w.err = w.c.Writer.Write(d.NativeFrame)
+			return
+		}
+		if d.EventData != nil {
+			w.event(d.EventType, d.EventData)
+			return
+		}
+		if d.Type != "error" {
+			return
+		}
+		switch protocol {
+		case domain.ProtocolOpenAI:
+			w.event("", gin.H{"error": gin.H{"type": "api_error", "message": streamError(d)}})
+		case domain.ProtocolAnthropic:
+			w.event("error", gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": streamError(d)}})
+		case domain.ProtocolResponses:
+			code := "server_error"
+			if d.TimedOut {
+				code = "timeout"
+			}
+			w.event("error", gin.H{"type": "error", "code": code, "message": streamError(d), "param": nil})
+		}
+	}
+}

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useAuth } from '@/contexts/AuthContext'
+import { protocolRoute } from '@/lib/protocol'
 import type { ApiResponse, PaginatedResponse, UsageLog } from '@/types'
 
 function duration(ms?: number) {
@@ -22,14 +23,8 @@ function thinking(log: UsageLog) {
     return [log.reasoningEffort, mode && (modes[mode] || mode)].filter(Boolean).join(' · ') || '—'
 }
 
-function protocolName(value?: string) {
-    if (value === 'openai') return 'OpenAI Chat'
-    if (value === 'responses') return 'OpenAI Responses'
-    if (value === 'anthropic') return 'Anthropic'
-    return value || '—'
-}
-
 function LogRow({ log, admin }: { log: UsageLog, admin: boolean }) {
+    const route = protocolRoute(log.clientProtocol, log.provider)
     const stream = log.isStream == null ? '' : log.isStream ? '流式' : '非流式'
     const muted = 'mt-1 text-xs text-muted-foreground'
     return (
@@ -48,7 +43,12 @@ function LogRow({ log, admin }: { log: UsageLog, admin: boolean }) {
                 <div className={muted}>{log.channelName || '—'}</div>
             </TableCell>
             <TableCell>
-                {protocolName(log.clientProtocol)} <span className="text-muted-foreground">→</span> {protocolName(log.provider)}
+                {route.text}
+                {route.mode && (
+                    <Badge variant="outline" className={route.mode === '原生' ? 'ml-2 text-emerald-600' : 'ml-2 text-blue-600'}>
+                        {route.mode}
+                    </Badge>
+                )}
             </TableCell>
             <TableCell>
                 {thinking(log)}
@@ -139,7 +139,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                             {admin && <TableHead>用户 ID</TableHead>}
                             <TableHead>使用的密钥</TableHead>
                             <TableHead>模型 / 渠道</TableHead>
-                            <TableHead>协议（入口 → 上游）</TableHead>
+                            <TableHead>协议与转发方式</TableHead>
                             <TableHead>思考程度</TableHead>
                             <TableHead className="text-right">输入 / 输出</TableHead>
                             <TableHead className="text-right">缓存命中</TableHead>

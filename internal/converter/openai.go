@@ -18,7 +18,7 @@ func NewOpenAIConverter() *OpenAIConverter {
 	return &OpenAIConverter{}
 }
 
-func (c *OpenAIConverter) FormatName() string { return "openai" }
+func (c *OpenAIConverter) FormatName() string { return domain.ProtocolOpenAI }
 
 // oaiToolChoice 支持多种 tool_choice 格式
 // OpenAI tool_choice 可以是：

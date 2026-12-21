@@ -144,7 +144,7 @@ func (s *service) ManageResponse(ctx context.Context, id string, action domain.R
 			return nil, errs.Wrap(errs.CodeInternalError, "Cannot delete response metadata", err)
 		}
 	}
-	return resp.ResponsesBody, nil
+	return resp.NativeBody, nil
 }
 
 // reconcileResponse 统一处理主动查询、取消和定时轮询的结果。

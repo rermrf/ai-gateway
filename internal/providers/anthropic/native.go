@@ -1,0 +1,82 @@
+package anthropic
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+
+	"ai-gateway/internal/converter"
+	"ai-gateway/internal/domain"
+	"ai-gateway/internal/providers/native"
+)
+
+func (p *Provider) sendMessages(ctx context.Context, req *domain.ChatRequest) (io.ReadCloser, error) {
+	var body []byte
+	var err error
+	if req.IsNative() {
+		body, err = converter.NativeMessageBody(req)
+	} else {
+		converted := p.toClaudeRequest(req)
+		converted.Stream = req.Stream
+		body, err = json.Marshal(converted)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return native.Post(ctx, p.client, p.baseURL+"/v1/messages", req, body, p.setHeaders, p.logger)
+}
+
+// 每个请求独享用量快照。message_start 通常携带输入及缓存，message_delta 报告累计输出。
+type messageObserver struct{ usage *claudeUsage }
+
+func (o *messageObserver) decode(data []byte) domain.StreamDelta {
+	var ev struct {
+		Type    string          `json:"type"`
+		Error   json.RawMessage `json:"error"`
+		Message struct {
+			Usage *claudeUsage `json:"usage"`
+		} `json:"message"`
+		Usage *claudeUsage `json:"usage"`
+		Block struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content_block"`
+	}
+	if json.Unmarshal(data, &ev) != nil || ev.Type == "" || ev.Type == "error" || (ev.Error != nil && string(ev.Error) != "null") {
+		return domain.StreamDelta{Type: "error"}
+	}
+	d := domain.StreamDelta{Type: "event", EventType: ev.Type}
+	switch ev.Type {
+	case "message_start":
+		o.usage = ev.Message.Usage
+	case "content_block_start":
+		d.HasOutput = ev.Block.Text != "" || ev.Block.Type == "tool_use" || ev.Block.Type == "server_tool_use"
+	case "content_block_delta":
+		d.HasOutput = true
+	case "message_delta":
+		if ev.Usage != nil {
+			o.usage = mergeUsage(o.usage, ev.Usage)
+		}
+	case "message_stop":
+		d.Type = "done"
+	}
+	if o.usage != nil && (ev.Type == "message_start" || ev.Type == "message_delta" || ev.Type == "message_stop") {
+		d.Usage = o.usage.tokens()
+	}
+	return d
+}
+
+func mergeUsage(initial, latest *claudeUsage) *claudeUsage {
+	if initial != nil {
+		if latest.InputTokens == 0 {
+			latest.InputTokens = initial.InputTokens
+		}
+		if latest.CachedTokens == nil {
+			latest.CachedTokens = initial.CachedTokens
+		}
+		if latest.CacheWriteTokens == nil {
+			latest.CacheWriteTokens = initial.CacheWriteTokens
+		}
+	}
+	return latest
+}

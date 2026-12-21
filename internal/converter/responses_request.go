@@ -3,6 +3,7 @@ package converter
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"ai-gateway/internal/domain"
@@ -15,9 +16,9 @@ func DecodeResponsesRequest(body []byte) (*domain.ChatRequest, error) {
 
 // 只解析鉴权、路由及用量关联所需字段，压缩记录和扩展参数保留原始 JSON。
 func DecodeResponseOperation(body []byte, op domain.ResponseOperation) (*domain.ChatRequest, error) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil || fields == nil {
-		return nil, errs.ErrInvalidRequest
+	fields, err := requestFields(body)
+	if err != nil {
+		return nil, err
 	}
 	req := &domain.ChatRequest{Responses: fields, ResponseOperation: op}
 	if model := fields["model"]; model != nil && string(model) != "null" {
@@ -28,12 +29,16 @@ func DecodeResponseOperation(body []byte, op domain.ResponseOperation) (*domain.
 	if req.Model == "" && op != domain.CountResponseTokens {
 		return nil, invalidResponses("model is required")
 	}
+	req.Inbound = &domain.InboundRequest{Protocol: domain.ProtocolResponses, Model: req.Model, Body: body}
 	if op != domain.CreateResponse {
 		for _, k := range []string{"stream", "store", "background"} {
 			if v := fields[k]; v != nil && string(v) != "false" && string(v) != "null" {
 				return nil, invalidResponses(k + " is unsupported for this endpoint")
 			}
-			delete(fields, k)
+			if fields[k] != nil {
+				req.Inbound.Body = nil
+				delete(fields, k)
+			}
 		}
 	}
 	if stream, ok := fields["stream"]; ok && (string(stream) == "null" || json.Unmarshal(stream, &req.Stream) != nil) {
@@ -333,12 +338,17 @@ func ResponsesToChat(req *domain.ChatRequest) error {
 	}
 	// input 已解析，避免在流式传输时继续保留整份请求体。
 	delete(req.Responses, "input")
+	req.Inbound = nil
 	return nil
 }
 
 // EncodeResponsesRequest 使用实际路由模型，不能从客户端透传网关的认证信息。
 func EncodeResponsesRequest(req *domain.ChatRequest) ([]byte, error) {
 	if req.Responses != nil {
+		if raw := req.Inbound; raw != nil && raw.Body != nil && raw.Model == req.Model &&
+			(req.ResponseOperation != domain.CreateResponse || string(req.Responses["store"]) == strconv.FormatBool(req.StoreResponse)) {
+			return raw.Body, nil
+		}
 		if req.Model != "" {
 			req.Responses["model"], _ = json.Marshal(req.Model)
 		}

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,32 +15,16 @@ import (
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/pkg/logger"
-	"ai-gateway/internal/providers"
-	"ai-gateway/internal/providers/anthropic"
-	"ai-gateway/internal/providers/openai"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
 )
 
-// 固定路由到本地模拟上游，保留真实的协议转换和 ChatService 流式结束逻辑。
-type toolGateway struct {
-	gateway.GatewayService
-	provider providers.Provider
-}
-
-func (g toolGateway) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, string, error) {
-	ch, err := g.provider.ChatStream(ctx, req)
-	return ch, g.provider.Name(), err
-}
-
-func (g toolGateway) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error) {
-	return g.provider.Chat(ctx, req)
-}
-
-func toolServer(t *testing.T, provider providers.Provider) string {
+// 经过真实路由，确保同协议走原生通道，跨协议才转换工具结构。
+func toolServer(t *testing.T, kind, key, base string) string {
 	t.Helper()
 	l := logger.NewNopLogger()
-	gw := toolGateway{provider: provider}
+	p := domain.Provider{ID: 3, Name: "test", Type: kind, BaseURL: base, APIKey: key}
+	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	svc := chat.NewService(gw, nil, nil, l)
 	engine := gin.New()
 	engine.POST("/v1/chat/completions", NewOpenAIHandler(gw, svc, nil, l).ChatCompletions)
@@ -80,11 +63,11 @@ func TestToolStreaming(t *testing.T) {
 		fmt.Fprint(w, toolSSE)
 	}))
 	defer upstream.Close()
-	base := toolServer(t, openai.NewProvider("test", upstream.URL, upstream.Client(), logger.NewNopLogger()))
+	base := toolServer(t, "openai", "test", upstream.URL)
 	const request = `{"model":"test","stream":true,"messages":[{"role":"user","content":"test"}]}`
 	t.Run("OpenAI", func(t *testing.T) {
 		body := postChat(t, base+"/v1/chat/completions", request)
-		checkOpenAITools(t, body)
+		require.Equal(t, toolSSE, body)
 		require.Contains(t, body, `"content":"查询"`)
 		require.Contains(t, body, `"total_tokens":15`)
 	})
@@ -194,17 +177,17 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
 `)
 	}))
 	defer upstream.Close()
-	base := toolServer(t, anthropic.NewProvider("test", upstream.URL, upstream.Client(), logger.NewNopLogger()))
-	checkOpenAITools(t, postChat(t, base+"/v1/chat/completions", `{"model":"test","stream":true}`))
+	base := toolServer(t, "anthropic", "test", upstream.URL)
+	checkOpenAITools(t, postChat(t, base+"/v1/chat/completions", `{"model":"example","stream":true}`))
 }
 
 func TestToolResults(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Messages []struct {
-				Role    string `json:"role"`
-				ID      string `json:"tool_call_id"`
-				Content string `json:"content"`
+				Role    string          `json:"role"`
+				ID      string          `json:"tool_call_id"`
+				Content json.RawMessage `json:"content"`
 			} `json:"messages"`
 			Parallel *bool `json:"parallel_tool_calls"`
 		}
@@ -213,7 +196,11 @@ func TestToolResults(t *testing.T) {
 			for i, m := range req.Messages {
 				assert.Equal(t, "tool", m.Role)
 				assert.Equal(t, []string{"a", "b"}[i], m.ID)
-				assert.Equal(t, []string{"sunny\n25°C", "12:00"}[i], m.Content)
+				if i == 0 && r.Header.Get("Authorization") == "Bearer openai-test" {
+					assert.JSONEq(t, `[{"type":"text","text":"sunny"},{"type":"text","text":"25°C"}]`, string(m.Content))
+				} else {
+					assert.JSONEq(t, []string{`"sunny\n25°C"`, `"12:00"`}[i], string(m.Content))
+				}
 			}
 		}
 		if r.Header.Get("Authorization") == "Bearer openai-test" {
@@ -223,10 +210,10 @@ func TestToolResults(t *testing.T) {
 	}))
 	defer upstream.Close()
 	for _, tc := range []struct{ path, body, key string }{
-		{"/v1/chat/completions", `{"parallel_tool_calls":false,"messages":[{"role":"tool","tool_call_id":"a","content":[{"type":"text","text":"sunny"},{"type":"text","text":"25°C"}]},{"role":"tool","tool_call_id":"b","content":"12:00"}]}`, "openai-test"},
-		{"/v1/messages", `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"sunny\n25°C"},{"type":"tool_result","tool_use_id":"b","content":"12:00"}]}]}`, "anthropic-test"},
+		{"/v1/chat/completions", `{"model":"test","parallel_tool_calls":false,"messages":[{"role":"tool","tool_call_id":"a","content":[{"type":"text","text":"sunny"},{"type":"text","text":"25°C"}]},{"role":"tool","tool_call_id":"b","content":"12:00"}]}`, "openai-test"},
+		{"/v1/messages", `{"model":"test","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"sunny\n25°C"},{"type":"tool_result","tool_use_id":"b","content":"12:00"}]}]}`, "anthropic-test"},
 	} {
-		base := toolServer(t, openai.NewProvider(tc.key, upstream.URL, upstream.Client(), logger.NewNopLogger()))
+		base := toolServer(t, "openai", tc.key, upstream.URL)
 		body := postChat(t, base+tc.path, tc.body)
 		require.Contains(t, body, `"id":"next"`)
 		require.Contains(t, body, `"name":"clock"`)
@@ -235,17 +222,15 @@ func TestToolResults(t *testing.T) {
 
 func TestOpenAIStreamCompletion(t *testing.T) {
 	for _, tc := range []struct {
-		name, chunk, content, finish string
+		name, chunk string
 	}{
 		{
-			name:    "plain text and finish together",
-			chunk:   `{"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`,
-			content: `"content":"hello"`, finish: "stop",
+			name:  "plain text and finish together",
+			chunk: `{"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`,
 		},
 		{
-			name:    "tool completed by DONE marker",
-			chunk:   `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"clock","arguments":"{}"}}]}}]}`,
-			content: `"arguments":"{}"`, finish: "tool_calls",
+			name:  "tool completed by DONE marker",
+			chunk: `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"clock","arguments":"{}"}}]}}]}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,13 +238,9 @@ func TestOpenAIStreamCompletion(t *testing.T) {
 				fmt.Fprintf(w, "data:%s\n\ndata: [DONE]\n\n", tc.chunk)
 			}))
 			defer upstream.Close()
-			base := toolServer(t, openai.NewProvider("test", upstream.URL, upstream.Client(), logger.NewNopLogger()))
+			base := toolServer(t, "openai", "test", upstream.URL)
 			body := postChat(t, base+"/v1/chat/completions", `{"model":"test","stream":true}`)
-			chunks := strings.Split(strings.TrimSpace(body), "\n\n")
-			require.Len(t, chunks, 3)
-			require.Contains(t, chunks[0], tc.content)
-			require.Contains(t, chunks[1], `"finish_reason":"`+tc.finish+`"`)
-			require.Equal(t, "data: [DONE]", chunks[2])
+			require.Equal(t, "data:"+tc.chunk+"\n\ndata: [DONE]\n\n", body)
 		})
 	}
 }

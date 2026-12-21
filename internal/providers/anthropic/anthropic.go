@@ -3,10 +3,8 @@ package anthropic
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -15,6 +13,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/providers/modellist"
+	"ai-gateway/internal/providers/native"
 )
 
 // Provider implements the Provider interface for Anthropic API.
@@ -147,79 +146,34 @@ type streamDelta struct {
 	StopReason  string `json:"stop_reason,omitempty"`
 }
 
-// Chat sends a non-streaming chat request.
+// Chat 对同协议成功响应只提取用量，跨协议时才构造统一消息。
 func (p *Provider) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error) {
-	claudeReq := p.toClaudeRequest(req)
-	claudeReq.Stream = false
-
-	body, err := json.Marshal(claudeReq)
+	body, err := p.sendMessages(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
+		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	if req.IsNative() {
+		return native.Response(body, (*claudeUsage).tokens)
 	}
-	p.setHeaders(httpReq)
-
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("do request: %w", err)
+	defer func() { _ = body.Close() }()
+	var resp messagesResponse
+	if err := json.NewDecoder(body).Decode(&resp); err != nil {
+		return nil, errs.Wrap(errs.CodeProviderError, "Invalid upstream response", err)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		p.logger.Error("Anthropic API error",
-			logger.Int("status", resp.StatusCode),
-			logger.String("body", string(respBody)),
-		)
-		return nil, fmt.Errorf("%w: status %d", errs.ErrProviderError, resp.StatusCode)
-	}
-
-	var claudeResp messagesResponse
-	if err := json.NewDecoder(resp.Body).Decode(&claudeResp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return p.fromClaudeResponse(&claudeResp), nil
+	return p.fromClaudeResponse(&resp), nil
 }
 
-// ChatStream sends a streaming chat request.
+// ChatStream 在转发原生事件和解码跨协议增量之间选择一条路径。
 func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, error) {
-	claudeReq := p.toClaudeRequest(req)
-	claudeReq.Stream = true
-
-	body, err := json.Marshal(claudeReq)
+	body, err := p.sendMessages(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
+		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	if req.IsNative() {
+		return native.Stream(ctx, body, true, (&messageObserver{}).decode), nil
 	}
-	p.setHeaders(httpReq)
-
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("do request: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		respBody, _ := io.ReadAll(resp.Body)
-		p.logger.Error("Anthropic API error",
-			logger.Int("status", resp.StatusCode),
-			logger.String("body", string(respBody)),
-		)
-		return nil, fmt.Errorf("%w: status %d", errs.ErrProviderError, resp.StatusCode)
-	}
-
 	ch := make(chan domain.StreamDelta, 100)
-	go p.readStream(ctx, resp.Body, ch)
-
+	go p.readStream(ctx, body, ch)
 	return ch, nil
 }
 
@@ -304,19 +258,8 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 				if initialUsage != nil {
 					delta.Usage = initialUsage.tokens()
 				}
-				if u := event.Usage; u != nil {
-					if initialUsage != nil {
-						if u.InputTokens == 0 {
-							u.InputTokens = initialUsage.InputTokens
-						}
-						if u.CachedTokens == nil {
-							u.CachedTokens = initialUsage.CachedTokens
-						}
-						if u.CacheWriteTokens == nil {
-							u.CacheWriteTokens = initialUsage.CacheWriteTokens
-						}
-					}
-					delta.Usage = u.tokens()
+				if event.Usage != nil {
+					delta.Usage = mergeUsage(initialUsage, event.Usage).tokens()
 				}
 				send(delta)
 				return

@@ -102,6 +102,9 @@ func (g *gatewayService) timedStream(ctx context.Context, node *providerNode, re
 
 // 心跳和响应元数据不算模型输出。原生 Responses 还包含音频、图片和托管工具进度事件。
 func streamProgress(d domain.StreamDelta) bool {
+	if d.HasOutput {
+		return true
+	}
 	if d.Content != nil {
 		return d.Content.Text != "" || d.Content.Thinking != ""
 	}

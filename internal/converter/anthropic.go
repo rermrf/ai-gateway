@@ -17,7 +17,7 @@ func NewAnthropicConverter() *AnthropicConverter {
 	return &AnthropicConverter{}
 }
 
-func (c *AnthropicConverter) FormatName() string { return "anthropic" }
+func (c *AnthropicConverter) FormatName() string { return domain.ProtocolAnthropic }
 
 // flexibleSystem 支持 string 或 content block 数组两种格式
 type flexibleSystem struct {

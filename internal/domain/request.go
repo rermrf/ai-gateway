@@ -78,9 +78,19 @@ type ThinkingConfig struct {
 	BudgetTokens int `json:"budget_tokens,omitempty"`
 }
 
-// ChatRequest 表示统一的聊天补全请求。
-// 这是所有协议与之相互转换的内部表示。
+// InboundRequest 保留入口 JSON 和允许转发的协议头。网关密钥不进入此结构。
+type InboundRequest struct {
+	Fields           map[string]json.RawMessage
+	Protocol         string
+	Model            string
+	Body             json.RawMessage
+	AnthropicVersion string
+	Beta             string
+}
+
+// ChatRequest 在路由前只解析公共字段，跨协议时再填充消息和工具。
 type ChatRequest struct {
+	Inbound            *InboundRequest   `json:"-"`
 	ResponseOperation  ResponseOperation `json:"-"`
 	ChannelFingerprint string            `json:"-"`
 	StoreResponse      bool              `json:"-"`
@@ -157,8 +167,8 @@ type TokenUsage struct {
 
 // ChatResponse 表示统一的聊天补全响应。
 type ChatResponse struct {
-	Status        string          `json:"-"`
-	ResponsesBody json.RawMessage `json:"-"`
+	Status     string          `json:"-"`
+	NativeBody json.RawMessage `json:"-"`
 
 	// 此响应的唯一 ID
 	ID string `json:"id"`
@@ -189,8 +199,11 @@ type ToolCallDelta struct {
 
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
-	TimedOut   bool   `json:"-"`
-	ResponseID string `json:"-"`
+	// 原生 SSE 事件直接写出，额外提取的元数据只用于统计和超时判断。
+	NativeFrame []byte `json:"-"`
+	HasOutput   bool   `json:"-"`
+	TimedOut    bool   `json:"-"`
+	ResponseID  string `json:"-"`
 	// 原生事件独立于计费所需的统一增量，保留工具、推理及新事件字段。
 	EventType string          `json:"-"`
 	EventData json.RawMessage `json:"-"`
@@ -205,4 +218,9 @@ type StreamDelta struct {
 	// 最终分块
 	FinishReason FinishReason `json:"finish_reason,omitempty"`
 	Usage        *TokenUsage  `json:"usage,omitempty"`
+}
+
+// IsNative 仅在实际选定的上游协议和客户端入口相同时启用原生转发。
+func (r *ChatRequest) IsNative() bool {
+	return r.Inbound != nil && r.Inbound.Protocol == r.ChannelType
 }

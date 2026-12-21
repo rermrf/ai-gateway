@@ -4,6 +4,9 @@ import "time"
 
 // OpenAIProtocol 选择 OpenAI 渠道实际调用的接口。空值与 auto 均保留客户端原协议。
 const (
+	// 入口及审计使用历史名称 openai，区别于渠道配置值 chat_completions。
+	ProtocolOpenAI    = "openai"
+	ProtocolAnthropic = "anthropic"
 	ProtocolAuto      = "auto"
 	ProtocolChat      = "chat_completions"
 	ProtocolResponses = "responses"

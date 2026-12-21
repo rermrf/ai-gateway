@@ -3,7 +3,6 @@ package openai
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/providers/modellist"
+	"ai-gateway/internal/providers/native"
 )
 
 // Provider 为 OpenAI API 实现 Provider 接口。
@@ -162,86 +162,40 @@ func (u *usage) tokens() *domain.TokenUsage {
 	return &domain.TokenUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens, CachedTokens: cached, ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens}
 }
 
-// Chat 发送非流式聊天请求。
+// Chat 对同协议成功响应只提取用量，跨协议时才构造统一消息。
 func (p *Provider) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error) {
 	if req.ChannelType == domain.ProtocolResponses {
 		return p.responses(ctx, req)
 	}
-	oaiReq := p.toOpenAIRequest(req)
-	oaiReq.Stream = false
-
-	body, err := json.Marshal(oaiReq)
+	body, err := p.sendChat(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
+		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	if req.IsNative() {
+		return native.Response(body, (*usage).tokens)
 	}
-	p.setHeaders(httpReq)
-
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("do request: %w", err)
+	defer func() { _ = body.Close() }()
+	var resp chatResponse
+	if err := json.NewDecoder(body).Decode(&resp); err != nil {
+		return nil, errs.Wrap(errs.CodeProviderError, "Invalid upstream response", err)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		p.logger.Error("OpenAI API error",
-			logger.Int("status", resp.StatusCode),
-			logger.String("body", string(respBody)),
-		)
-		return nil, fmt.Errorf("%w: status %d", errs.ErrProviderError, resp.StatusCode)
-	}
-
-	var oaiResp chatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&oaiResp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return p.fromOpenAIResponse(&oaiResp), nil
+	return p.fromOpenAIResponse(&resp), nil
 }
 
-// ChatStream 发送流式聊天请求。
+// ChatStream 在转发原生事件和解码跨协议增量之间选择一条路径。
 func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, error) {
 	if req.ChannelType == domain.ProtocolResponses {
 		return p.responsesStream(ctx, req)
 	}
-	oaiReq := p.toOpenAIRequest(req)
-	oaiReq.Stream = true
-	oaiReq.StreamOptions = &streamOptions{IncludeUsage: true}
-
-	body, err := json.Marshal(oaiReq)
+	body, err := p.sendChat(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
+		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	if req.IsNative() {
+		return native.Stream(ctx, body, true, observeChat), nil
 	}
-	p.setHeaders(httpReq)
-
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("do request: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		respBody, _ := io.ReadAll(resp.Body)
-		p.logger.Error("OpenAI API error",
-			logger.Int("status", resp.StatusCode),
-			logger.String("body", string(respBody)),
-		)
-		return nil, fmt.Errorf("%w: status %d", errs.ErrProviderError, resp.StatusCode)
-	}
-
 	ch := make(chan domain.StreamDelta, 100)
-	go p.readStream(ctx, resp.Body, ch)
-
+	go p.readStream(ctx, body, ch)
 	return ch, nil
 }
 

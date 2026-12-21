@@ -247,8 +247,8 @@ func (s *ResponsesStream) finish(reason domain.FinishReason, u *domain.TokenUsag
 }
 
 func EncodeResponsesResponse(req *domain.ChatRequest, resp *domain.ChatResponse) ([]byte, error) {
-	if resp.ResponsesBody != nil {
-		return resp.ResponsesBody, nil
+	if resp.NativeBody != nil {
+		return resp.NativeBody, nil
 	}
 	s := NewResponsesStream(req, nil)
 	for i, p := range resp.Content {

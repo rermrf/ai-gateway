@@ -252,6 +252,15 @@ curl -X POST http://localhost:8081/api/keys \
 
 ## 📖 API 使用
 
+### 原生转发与协议转换
+
+网关先校验密钥、模型权限和余额，再按路由选定上游。审计日志中的「原生」表示入口与上游协议一致。「转换」显示入口到上游的协议方向。缺少协议字段的记录只展示已知信息。
+
+- 同协议的 Chat Completions、Responses 和 Anthropic Messages 保留原始消息、工具、签名和厂商扩展参数。无须改写时直接复用请求正文。成功的非流式响应返回上游 JSON 原文，流式响应保留事件顺序、多候选和独立用量帧。
+- 渠道密钥由网关设置。原生请求可携带 `anthropic-version`、`anthropic-beta` 或 `OpenAI-Beta`。模型别名映射、Responses 存储策略和 Chat 流式用量统计仍然生效。Chat 流式请求会将 `stream_options.include_usage` 设为 `true`，保留其他选项。
+- 原生请求不自动重试。网关仍会脱敏错误、检查流式终态、规范 SSE 换行并在需要时补充事件名和心跳。原生计费使用上游报告的用量，不根据分片数量推算 token。
+- 仅跨协议时，网关才将消息和工具转换为统一格式再编码。目标协议无法表达的扩展字段可能无法保留。
+
 ### OpenAI Responses API
 
 `POST /v1/responses` 与原有入口共用网关密钥、IP 和模型白名单、余额检查、模型别名、负载均衡及用量统计。用网关签发的密钥设置环境变量 `AI_GATEWAY_API_KEY`，再将示例中的模型替换为可用模型或路由别名。

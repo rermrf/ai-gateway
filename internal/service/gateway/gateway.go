@@ -311,13 +311,23 @@ func (g *gatewayService) route(req *domain.ChatRequest) (*providerNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	upstream := node.Name()
+	if upstream == domain.ProtocolOpenAI && (node.protocol == domain.ProtocolResponses ||
+		(node.protocol != domain.ProtocolChat && req.Responses != nil)) {
+		upstream = domain.ProtocolResponses
+	}
+	// 仅选一次渠道。延迟到此处解码可避免同协议请求丢失未知字段。
+	err = converter.PrepareMessageRequest(req, upstream)
 	req.Model = model
 	req.ChannelFingerprint = node.fingerprint
-	req.ChannelID, req.ChannelName, req.ChannelType = node.channelID, node.name, node.Name()
-	if node.Name() == "openai" && (node.protocol == domain.ProtocolResponses ||
-		(node.protocol != domain.ProtocolChat && req.Responses != nil)) {
-		req.ChannelType = domain.ProtocolResponses
-	} else if req.ResponseOperation != domain.CreateResponse {
+	req.ChannelID, req.ChannelName, req.ChannelType = node.channelID, node.name, upstream
+	if err != nil {
+		return nil, err
+	}
+	if upstream == domain.ProtocolResponses {
+		return node, nil
+	}
+	if req.ResponseOperation != domain.CreateResponse {
 		return nil, errs.New(errs.CodeInvalidRequest, "This endpoint requires a native Responses channel")
 	} else if req.StoreResponse || req.Background || req.PreviousResponseID != "" {
 		return nil, errs.New(errs.CodeInvalidRequest, "Stored responses require a native Responses channel")
@@ -420,8 +430,8 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 	defer cancel()
 	var resp *domain.ChatResponse
 	cfg := retry.DefaultConfig
-	// Responses 请求可能执行有副作用的工具，不能在不确定是否执行时重放。
-	if req.ChannelType == domain.ProtocolResponses {
+	// 原生请求可能包含上游托管工具，执行结果未知时避免自动重放。
+	if req.ChannelType == domain.ProtocolResponses || req.IsNative() {
 		cfg.MaxAttempts = 1
 	}
 	err = retry.Do(ctx, cfg, func() error {

@@ -9,6 +9,7 @@ import (
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/providers/native"
 )
 
 // 压缩结果不具有生成响应的 status 字段。output 包含历史工具记录，不按本次工具调用重复收费。
@@ -28,7 +29,7 @@ func parseResponseOperation(body io.ReadCloser, op domain.ResponseOperation) (*d
 	if json.Unmarshal(raw, &obj) != nil {
 		return nil, errs.ErrProviderError
 	}
-	resp := &domain.ChatResponse{ResponsesBody: raw}
+	resp := &domain.ChatResponse{NativeBody: raw}
 	switch op {
 	case domain.CompactResponse:
 		if obj.Object != "response.compaction" || obj.ID == "" || obj.Output == nil {
@@ -69,7 +70,7 @@ func (p *Provider) ListResponseInputs(ctx context.Context, id string, q domain.I
 	}
 	r.URL.RawQuery = values.Encode()
 	p.setHeaders(r)
-	body, err := p.doResponses(r)
+	body, err := native.Do(p.client, r, p.logger)
 	if err != nil {
 		return nil, err
 	}

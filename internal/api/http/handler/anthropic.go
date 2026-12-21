@@ -53,10 +53,10 @@ func (h *AnthropicHandler) Messages(c *gin.Context) {
 		return
 	}
 
-	req, err := h.converter.DecodeRequest(body)
+	req, err := converter.DecodeMessageRequest(body, h.converter.FormatName())
 	if err != nil {
 		h.logger.Error("failed to decode request", logger.Error(err))
-		writeAnthropicError(c, errs.New(errs.CodeInvalidRequest, err.Error()))
+		writeAnthropicError(c, err)
 		return
 	}
 
@@ -65,6 +65,7 @@ func (h *AnthropicHandler) Messages(c *gin.Context) {
 		return
 	}
 
+	setProtocolHeaders(c, req)
 	if req.Stream {
 		h.handleStream(c, req)
 	} else {
@@ -84,7 +85,10 @@ func (h *AnthropicHandler) handleNonStream(c *gin.Context, req *domain.ChatReque
 		return
 	}
 
-	// Encode Response
+	if resp.NativeBody != nil {
+		c.Data(http.StatusOK, "application/json", resp.NativeBody)
+		return
+	}
 	respBody, err := h.converter.EncodeResponse(resp)
 	if err != nil {
 		h.logger.Error("failed to encode response", logger.Error(err))
@@ -108,6 +112,9 @@ func (h *AnthropicHandler) handleStream(c *gin.Context, req *domain.ChatRequest)
 	}
 
 	serveSSE(c, deltaCh, func(w *sseWriter) func(domain.StreamDelta) {
+		if req.IsNative() {
+			return w.native(req.ChannelType)
+		}
 		stream := h.converter.NewStream(req.Model, w.event)
 		return func(delta domain.StreamDelta) {
 			if delta.Type == "error" {

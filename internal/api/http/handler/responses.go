@@ -43,6 +43,7 @@ func (h *OpenAIHandler) runResponse(c *gin.Context, op domain.ResponseOperation)
 		writeOpenAIError(c, errs.New(errs.CodeForbidden, "此密钥不允许调用该模型"))
 		return
 	}
+	setProtocolHeaders(c, req)
 	meta := chatRequestMeta(c, domain.ProtocolResponses)
 	if req.Stream {
 		resumeWrites := waitForUpstream(c)
@@ -76,19 +77,7 @@ func streamResponses(c *gin.Context, req *domain.ChatRequest, ch <-chan domain.S
 		if req.ChannelType != domain.ProtocolResponses {
 			return converter.NewResponsesStream(req, w.event).WriteDelta
 		}
-		return func(d domain.StreamDelta) {
-			if d.EventData != nil {
-				w.event(d.EventType, d.EventData)
-				return
-			}
-			if d.Type == "error" {
-				code := "server_error"
-				if d.TimedOut {
-					code = "timeout"
-				}
-				w.event("error", gin.H{"type": "error", "code": code, "message": streamError(d), "param": nil})
-			}
-		}
+		return w.native(domain.ProtocolResponses)
 	})
 }
 

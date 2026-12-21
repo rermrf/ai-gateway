@@ -1,11 +1,8 @@
 package openai
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -13,7 +10,7 @@ import (
 	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
-	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/native"
 )
 
 func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (io.ReadCloser, error) {
@@ -29,46 +26,7 @@ func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (
 	default:
 		return nil, errs.ErrInvalidRequest
 	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, errs.ErrProviderError
-	}
-	p.setHeaders(r)
-	if req.Stream {
-		r.Header.Set("Accept", "text/event-stream")
-	}
-	return p.doResponses(r)
-}
-
-func (p *Provider) doResponses(r *http.Request) (io.ReadCloser, error) {
-	resp, err := p.client.Do(r)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil, context.Canceled
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, errs.ErrProviderTimeout
-		}
-		p.logger.Warn("Responses request failed", logger.Error(err))
-		return nil, errs.ErrProviderError
-	}
-	if resp.StatusCode == http.StatusOK {
-		return resp.Body, nil
-	}
-	defer func() { _ = resp.Body.Close() }()
-	p.logger.Warn("Responses upstream returned error", logger.Int("status", resp.StatusCode))
-	switch resp.StatusCode {
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return nil, errs.New(errs.CodeInvalidRequest, "Upstream rejected the Responses request")
-	case http.StatusNotFound:
-		return nil, errs.ErrNotFound
-	case http.StatusTooManyRequests:
-		return nil, errs.ErrRateLimited
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return nil, errs.ErrProviderTimeout
-	default:
-		return nil, errs.ErrProviderError
-	}
+	return native.Post(ctx, p.client, endpoint, req, body, p.setHeaders, p.logger)
 }
 
 type responsesUsage struct {
@@ -141,7 +99,7 @@ func (p *Provider) ResponseAction(ctx context.Context, id string, action domain.
 		return nil, errs.ErrProviderError
 	}
 	p.setHeaders(r)
-	body, err := p.doResponses(r)
+	body, err := native.Do(p.client, r, p.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +113,7 @@ func (p *Provider) ResponseAction(ctx context.Context, id string, action domain.
 			return nil, errs.ErrProviderError
 		}
 		data, _ := json.Marshal(map[string]any{"id": id, "object": "response.deleted", "deleted": true})
-		return &domain.ChatResponse{ID: id, ResponsesBody: data}, nil
+		return &domain.ChatResponse{ID: id, NativeBody: data}, nil
 	}
 	result, err := parseResponse(body, true, true)
 	if err != nil || result.ID != id {
@@ -214,7 +172,7 @@ func parseResponse(body io.ReadCloser, native, allowBackground bool) (*domain.Ch
 	}
 	result := &domain.ChatResponse{ID: obj.ID, Status: obj.Status, Model: obj.Model, Usage: obj.tokens(), FinishReason: domain.FinishReasonStop}
 	if native {
-		result.ResponsesBody = data
+		result.NativeBody = data
 		return result, nil
 	}
 	for _, raw := range obj.Output {
@@ -251,54 +209,11 @@ func (p *Provider) responsesStream(ctx context.Context, req *domain.ChatRequest)
 	if err != nil {
 		return nil, err
 	}
-	ch := make(chan domain.StreamDelta, 16)
-	go func() {
-		defer close(ch)
-		defer func() { _ = body.Close() }()
-		send := func(d domain.StreamDelta) bool {
-			select {
-			case ch <- d:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		}
-		decoder := responseStreamDecoder{native: req.Responses != nil, calls: make(map[int]*responseCall)}
-		scanner := bufio.NewScanner(body)
-		scanner.Buffer(make([]byte, 4096), 16<<20)
-		var data []byte
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line != "" {
-				if s, ok := strings.CutPrefix(line, "data:"); ok {
-					if len(data) > 0 {
-						data = append(data, '\n')
-					}
-					data = append(data, strings.TrimPrefix(s, " ")...)
-					if len(data) > 16<<20 {
-						break
-					}
-				}
-				continue
-			}
-			if len(data) == 0 {
-				continue
-			}
-			d := decoder.decode(data)
-			data = nil
-			if d.Type != "" && !send(d) {
-				return
-			}
-			if d.Type == "done" || d.Type == "error" {
-				return
-			}
-		}
-		if ctx.Err() == nil {
-			p.logger.Warn("Responses stream ended without terminal event", logger.Error(scanner.Err()))
-			send(domain.StreamDelta{Type: "error", FinishReason: domain.FinishReasonError})
-		}
-	}()
-	return ch, nil
+	if req.IsNative() {
+		return native.Stream(ctx, body, true, observeResponse), nil
+	}
+	decoder := responseStreamDecoder{calls: make(map[int]*responseCall)}
+	return native.Stream(ctx, body, false, decoder.decode), nil
 }
 
 type responseCall struct {
@@ -307,7 +222,6 @@ type responseCall struct {
 }
 
 type responseStreamDecoder struct {
-	native bool
 	// Responses output_index 也包含消息和推理，Chat 工具索引必须单独连续编号。
 	calls map[int]*responseCall
 }
@@ -315,7 +229,6 @@ type responseStreamDecoder struct {
 func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 	var e struct {
 		Type      string          `json:"type"`
-		Sequence  int             `json:"sequence_number"`
 		Index     int             `json:"output_index"`
 		Delta     json.RawMessage `json:"delta"`
 		Arguments string          `json:"arguments"`
@@ -327,12 +240,6 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 		return failed
 	}
 	var d domain.StreamDelta
-	if s.native {
-		d.Type = "event"
-		d.ResponseID = e.Response.ID
-		d.EventType = e.Type
-		d.EventData = data
-	}
 	switch e.Type {
 	case "response.output_text.delta", "response.refusal.delta", "response.reasoning_summary_text.delta":
 		var text string
@@ -373,9 +280,6 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
 		call := s.calls[e.Index]
 		if call == nil {
-			if s.native {
-				return d
-			}
 			return failed
 		}
 		// 部分上游仅发送 done 的完整参数。已发过增量时不要重复拼接。
@@ -406,19 +310,6 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 	case "response.failed", "response.cancelled", "error":
 		failed.ResponseID = e.Response.ID
 		failed.Usage = e.Response.tokens()
-		if s.native && e.Type == "response.failed" {
-			// 保留失败终态和序号，不暴露上游错误正文。
-			failed.ResponseID = e.Response.ID
-			d.EventType = e.Type
-			failed.EventData, _ = json.Marshal(map[string]any{
-				"type": e.Type, "sequence_number": e.Sequence,
-				"response": map[string]any{
-					"id": e.Response.ID, "model": e.Response.Model, "object": "response", "status": "failed",
-					"output": []any{}, "usage": e.Response.Usage,
-					"error": map[string]string{"code": "server_error", "message": "Upstream response failed"},
-				},
-			})
-		}
 		return failed
 	}
 	return d

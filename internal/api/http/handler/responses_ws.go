@@ -130,6 +130,9 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 	if err != nil {
 		return err
 	}
+	// 本轮可能会将历史拼接到 input，不能使用之前的 HTTP 请求字节。
+	req.Inbound.Body = nil
+	setProtocolHeaders(c, req)
 	if req.Background {
 		return errs.New(errs.CodeInvalidRequest, "Use HTTP for background responses")
 	}

@@ -71,10 +71,10 @@ func (h *OpenAIHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
-	req, err := h.converter.DecodeRequest(body)
+	req, err := converter.DecodeMessageRequest(body, h.converter.FormatName())
 	if err != nil {
 		h.logger.Error("failed to decode request", logger.Error(err))
-		writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, err.Error()))
+		writeOpenAIError(c, err)
 		return
 	}
 
@@ -83,6 +83,7 @@ func (h *OpenAIHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
+	setProtocolHeaders(c, req)
 	if req.Stream {
 		h.handleStream(c, req)
 	} else {
@@ -102,6 +103,10 @@ func (h *OpenAIHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest)
 		return
 	}
 
+	if resp.NativeBody != nil {
+		c.Data(http.StatusOK, "application/json", resp.NativeBody)
+		return
+	}
 	respBody, err := h.converter.EncodeResponse(resp)
 	if err != nil {
 		h.logger.Error("failed to encode response", logger.Error(err))
@@ -126,6 +131,9 @@ func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 
 	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 	serveSSE(c, deltaCh, func(w *sseWriter) func(domain.StreamDelta) {
+		if req.IsNative() {
+			return w.native(req.ChannelType)
+		}
 		return func(delta domain.StreamDelta) {
 			if delta.Type == "error" {
 				w.event("", gin.H{"error": gin.H{"type": "api_error", "message": streamError(delta)}})
