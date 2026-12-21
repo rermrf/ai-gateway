@@ -1,9 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { isAxiosError } from 'axios'
+import { Loader2, Zap } from 'lucide-react'
+import { toast } from 'sonner'
+
 import { useAuth } from '@/contexts/AuthContext'
 import apiClient from '@/api/client'
-import { Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
+import type { LoginResponse } from '@/types'
 
 export function OAuthCallback() {
     const [searchParams] = useSearchParams()
@@ -26,11 +29,10 @@ export function OAuthCallback() {
 
         const handleCallback = async () => {
             try {
-                // 直接调用后端回调接口
-                // 注意：这里我们使用 apiClient 手动调用，以便处理响应
-                const res = await apiClient.get('/oauth/linuxdo/callback', {
-                    params: { code, state }
-                })
+                const res = await apiClient.get<{ code: number; data?: LoginResponse; msg?: string }>(
+                    '/oauth/linuxdo/callback',
+                    { params: { code, state } },
+                )
 
                 if (res.data.code === 0 && res.data.data) {
                     login(res.data.data)
@@ -39,9 +41,13 @@ export function OAuthCallback() {
                 } else {
                     throw new Error(res.data.msg || '登录失败')
                 }
-            } catch (error: any) {
+            } catch (error: unknown) {
                 console.error('OAuth callback error:', error)
-                const msg = error.response?.data?.msg || error.message || '登录失败，请重试'
+                const msg = isAxiosError<{ msg?: string; error?: string }>(error)
+                    ? error.response?.data?.msg || error.response?.data?.error || error.message
+                    : error instanceof Error
+                        ? error.message
+                        : '登录失败，请重试'
                 toast.error(msg)
                 navigate('/login')
             }
@@ -51,11 +57,14 @@ export function OAuthCallback() {
     }, [searchParams, navigate, login])
 
     return (
-        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-100 dark:bg-gray-900">
-            <div className="text-center space-y-4">
-                <Loader2 className="h-10 w-10 animate-spin text-primary mx-auto" />
-                <h2 className="text-xl font-semibold">正在登录...</h2>
-                <p className="text-muted-foreground">请稍候，正在验证您的身份</p>
+        <div className="flex min-h-screen items-center justify-center bg-win px-4">
+            <div className="animate-flyme-modal flex w-full max-w-[360px] flex-col items-center rounded-[24px] bg-surface p-8 text-center shadow-modal">
+                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-[15px] bg-acc-soft text-acc">
+                    <Zap className="h-6 w-6" />
+                </div>
+                <Loader2 className="mb-3 h-6 w-6 animate-spin text-acc" />
+                <h1 className="text-[17px] font-semibold text-tx">正在完成授权登录…</h1>
+                <p className="mt-1 text-[13px] text-tx-2">请稍候，正在验证您的身份信息</p>
             </div>
         </div>
     )

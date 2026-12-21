@@ -1,35 +1,90 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { routingRuleApi } from '@/api'
+import { isAxiosError } from 'axios'
+import { GitBranch, Pencil, Plus, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+
+import { providerApi, routingRuleApi } from '@/api'
 import type { RoutingRule, CreateRoutingRuleRequest } from '@/types'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Plus, Trash2, Check, X } from 'lucide-react'
+import { Card } from '@/components/ui/card'
+import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
+import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
+import { Input, SearchInput, Select } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { SegmentedControl } from '@/components/ui/segmented'
+import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+
+const ruleTypeMeta: Record<string, { label: string; variant: 'accent' | 'ok' | 'warn' }> = {
+    exact: { label: '精确匹配', variant: 'accent' },
+    prefix: { label: '前缀匹配', variant: 'ok' },
+    wildcard: { label: '通配符', variant: 'warn' },
+}
+
+const initialForm: CreateRoutingRuleRequest = {
+    ruleType: 'exact',
+    pattern: '',
+    providerName: '',
+    actualModel: '',
+    priority: 0,
+    enabled: true,
+}
 
 export function RoutingRules() {
     const queryClient = useQueryClient()
-    const [showForm, setShowForm] = useState(false)
-    const [formData, setFormData] = useState<CreateRoutingRuleRequest>({
-        ruleType: 'exact',
-        pattern: '',
-        providerName: '',
-        actualModel: '',
-        priority: 0,
-        enabled: true,
-    })
+    const [modalOpen, setModalOpen] = useState(false)
+    const [editingId, setEditingId] = useState<number | null>(null)
+    const [deletingRule, setDeletingRule] = useState<RoutingRule | null>(null)
+    const [typeFilter, setTypeFilter] = useState<'all' | 'exact' | 'prefix' | 'wildcard'>('all')
+    const [search, setSearch] = useState('')
+    const [formData, setFormData] = useState<CreateRoutingRuleRequest>(initialForm)
 
-    const { data: rules, isLoading } = useQuery({
+    const { data: rules = [], isLoading } = useQuery({
         queryKey: ['routing-rules'],
         queryFn: routingRuleApi.list,
     })
+
+    const { data: providers = [] } = useQuery({
+        queryKey: ['providers'],
+        queryFn: providerApi.list,
+    })
+
+    const closeModal = () => {
+        setModalOpen(false)
+        setEditingId(null)
+        setFormData(initialForm)
+    }
 
     const createMutation = useMutation({
         mutationFn: routingRuleApi.create,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['routing-rules'] })
-            setShowForm(false)
-            setFormData({ ruleType: 'exact', pattern: '', providerName: '', actualModel: '', priority: 0, enabled: true })
+            toast.success('路由规则已添加')
+            closeModal()
+        },
+        onError: (err: unknown) => {
+            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
+                ? err.response?.data?.error || err.response?.data?.msg
+                : undefined
+            toast.error(msg || '添加路由规则失败')
+        },
+    })
+
+    const updateMutation = useMutation({
+        mutationFn: ({ id, data }: { id: number; data: CreateRoutingRuleRequest }) =>
+            routingRuleApi.update(id, data),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['routing-rules'] })
+            toast.success('路由规则已更新')
+            closeModal()
+        },
+        onError: (err: unknown) => {
+            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
+                ? err.response?.data?.error || err.response?.data?.msg
+                : undefined
+            toast.error(msg || '更新路由规则失败')
         },
     })
 
@@ -37,169 +92,368 @@ export function RoutingRules() {
         mutationFn: routingRuleApi.delete,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['routing-rules'] })
+            toast.success('路由规则已删除')
+            setDeletingRule(null)
+        },
+        onError: () => {
+            toast.error('删除失败，请稍后重试')
         },
     })
 
+    const openCreate = () => {
+        setEditingId(null)
+        setFormData({
+            ...initialForm,
+            providerName: providers[0]?.name ?? '',
+        })
+        setModalOpen(true)
+    }
+
+    const openEdit = (rule: RoutingRule) => {
+        setEditingId(rule.id)
+        setFormData({
+            ruleType: rule.ruleType,
+            pattern: rule.pattern,
+            providerName: rule.providerName,
+            actualModel: rule.actualModel || '',
+            priority: rule.priority,
+            enabled: rule.enabled,
+        })
+        setModalOpen(true)
+    }
+
+    const filtered = useMemo(() => {
+        const q = search.trim().toLowerCase()
+        return rules.filter((r) => {
+            if (typeFilter !== 'all' && r.ruleType !== typeFilter) return false
+            if (!q) return true
+            return `${r.pattern} ${r.providerName} ${r.actualModel}`.toLowerCase().includes(q)
+        })
+    }, [rules, typeFilter, search])
+
+    const saving = createMutation.isPending || updateMutation.isPending
+    const hasConfiguredProviders = providers.length > 0
+    const providerKnown = providers.some((p) => p.name === formData.providerName)
+
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
-        createMutation.mutate(formData)
+        if (saving) return
+        if (editingId) {
+            updateMutation.mutate({ id: editingId, data: formData })
+        } else {
+            createMutation.mutate(formData)
+        }
     }
 
     return (
-        <div className="space-y-6">
-            <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold">路由规则管理</h2>
-                <Button onClick={() => setShowForm(true)} disabled={showForm}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    添加规则
-                </Button>
-            </div>
+        <div className="space-y-5">
+            <PageHeader
+                title="路由规则"
+                description="按模型名称匹配模式将请求定向路由到指定上游渠道，支持模型别名改写。"
+                actions={
+                    <Button onClick={openCreate}>
+                        <Plus />
+                        添加规则
+                    </Button>
+                }
+            />
 
-            {showForm && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle>添加路由规则</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            <div className="grid gap-4 md:grid-cols-2">
-                                <div>
-                                    <label className="text-sm font-medium">规则类型</label>
-                                    <select
-                                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
-                                        value={formData.ruleType}
-                                        onChange={(e) => setFormData({ ...formData, ruleType: e.target.value })}
-                                    >
-                                        <option value="exact">精确匹配</option>
-                                        <option value="prefix">前缀匹配</option>
-                                        <option value="wildcard">通配符</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium">模式</label>
-                                    <Input
-                                        value={formData.pattern}
-                                        onChange={(e) => setFormData({ ...formData, pattern: e.target.value })}
-                                        placeholder="gpt-4 或 deepseek-*"
-                                        required
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium">提供商名称</label>
-                                    <Input
-                                        value={formData.providerName}
-                                        onChange={(e) => setFormData({ ...formData, providerName: e.target.value })}
-                                        placeholder="openai"
-                                        required
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium">实际模型（可选）</label>
-                                    <Input
-                                        value={formData.actualModel}
-                                        onChange={(e) => setFormData({ ...formData, actualModel: e.target.value })}
-                                        placeholder="gpt-4-turbo"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium">优先级</label>
-                                    <Input
-                                        type="number"
-                                        value={formData.priority}
-                                        onChange={(e) => setFormData({ ...formData, priority: parseInt(e.target.value) })}
-                                    />
-                                </div>
-                                <div className="flex items-center gap-4 pt-6">
-                                    <label className="flex items-center gap-2">
-                                        <input
-                                            type="checkbox"
-                                            checked={formData.enabled}
-                                            onChange={(e) => setFormData({ ...formData, enabled: e.target.checked })}
-                                        />
-                                        <span className="text-sm">启用</span>
-                                    </label>
-                                </div>
-                            </div>
-                            <div className="flex gap-2">
-                                <Button type="submit" disabled={createMutation.isPending}>
-                                    <Check className="mr-2 h-4 w-4" />
-                                    保存
-                                </Button>
-                                <Button type="button" variant="outline" onClick={() => setShowForm(false)}>
-                                    <X className="mr-2 h-4 w-4" />
-                                    取消
-                                </Button>
-                            </div>
-                        </form>
-                    </CardContent>
-                </Card>
-            )}
+            <Card className="overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                    <SegmentedControl
+                        ariaLabel="按匹配类型筛选"
+                        value={typeFilter}
+                        onChange={setTypeFilter}
+                        options={[
+                            { value: 'all', label: '全部', badge: rules.length },
+                            {
+                                value: 'exact',
+                                label: '精确',
+                                badge: rules.filter((r) => r.ruleType === 'exact').length,
+                            },
+                            {
+                                value: 'prefix',
+                                label: '前缀',
+                                badge: rules.filter((r) => r.ruleType === 'prefix').length,
+                            },
+                            {
+                                value: 'wildcard',
+                                label: '通配符',
+                                badge: rules.filter((r) => r.ruleType === 'wildcard').length,
+                            },
+                        ]}
+                    />
+                    <SearchInput
+                        compact
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        onClear={() => setSearch('')}
+                        placeholder="搜索模式、提供商或目标模型…"
+                        wrapperClassName="w-full sm:w-64"
+                    />
+                </div>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle>规则列表</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    {isLoading ? (
-                        <div className="text-center py-8 text-muted-foreground">加载中...</div>
-                    ) : !rules?.length ? (
-                        <div className="text-center py-8 text-muted-foreground">暂无路由规则</div>
-                    ) : (
-                        <div className="overflow-x-auto">
-                            <table className="w-full">
-                                <thead>
-                                    <tr className="border-b text-left text-sm text-muted-foreground">
-                                        <th className="pb-3 font-medium">类型</th>
-                                        <th className="pb-3 font-medium">模式</th>
-                                        <th className="pb-3 font-medium">提供商</th>
-                                        <th className="pb-3 font-medium">实际模型</th>
-                                        <th className="pb-3 font-medium">优先级</th>
-                                        <th className="pb-3 font-medium">状态</th>
-                                        <th className="pb-3 font-medium">操作</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {rules.map((rule: RoutingRule) => (
-                                        <tr key={rule.id} className="border-b last:border-0">
-                                            <td className="py-3">
-                                                <span className="rounded-full bg-secondary px-2 py-1 text-xs">
-                                                    {rule.ruleType}
-                                                </span>
-                                            </td>
-                                            <td className="py-3 font-mono text-sm">{rule.pattern}</td>
-                                            <td className="py-3">{rule.providerName}</td>
-                                            <td className="py-3 text-sm text-muted-foreground">
-                                                {rule.actualModel || '-'}
-                                            </td>
-                                            <td className="py-3">{rule.priority}</td>
-                                            <td className="py-3">
-                                                <span
-                                                    className={`rounded-full px-2 py-1 text-xs ${rule.enabled
-                                                        ? 'bg-green-100 text-green-700'
-                                                        : 'bg-red-100 text-red-700'
-                                                        }`}
-                                                >
-                                                    {rule.enabled ? '启用' : '禁用'}
-                                                </span>
-                                            </td>
-                                            <td className="py-3">
+                {isLoading ? (
+                    <LoadingState />
+                ) : filtered.length === 0 ? (
+                    <EmptyState
+                        icon={<GitBranch className="h-5 w-5" />}
+                        title={rules.length ? '没有匹配的路由规则' : '暂无路由规则'}
+                        description={
+                            rules.length
+                                ? '尝试清空搜索或切换筛选条件。'
+                                : '创建规则将特定模型请求路由至指定上游渠道。'
+                        }
+                        action={
+                            !rules.length && (
+                                <Button onClick={openCreate}>
+                                    <Plus />
+                                    添加规则
+                                </Button>
+                            )
+                        }
+                    />
+                ) : (
+                    <Table className="whitespace-nowrap">
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>规则类型</TableHead>
+                                <TableHead>匹配模式</TableHead>
+                                <TableHead>目标提供商</TableHead>
+                                <TableHead>映射实际模型</TableHead>
+                                <TableHead className="text-right">优先级</TableHead>
+                                <TableHead>状态</TableHead>
+                                <TableHead className="text-right">操作</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {filtered.map((rule) => {
+                                const meta = ruleTypeMeta[rule.ruleType] ?? {
+                                    label: rule.ruleType,
+                                    variant: 'neutral' as const,
+                                }
+                                return (
+                                    <TableRow key={rule.id}>
+                                        <TableCell>
+                                            <Badge variant={meta.variant}>{meta.label}</Badge>
+                                        </TableCell>
+                                        <TableCell className="font-mono text-[13px] font-semibold text-tx">
+                                            {rule.pattern}
+                                        </TableCell>
+                                        <TableCell className="font-medium text-tx">
+                                            {rule.providerName}
+                                        </TableCell>
+                                        <TableCell className="font-mono text-[12.5px] text-tx-2">
+                                            {rule.actualModel || '保持原模型名'}
+                                        </TableCell>
+                                        <TableCell className="text-right font-mono tabular-nums text-tx-2">
+                                            {rule.priority}
+                                        </TableCell>
+                                        <TableCell>
+                                            <Badge variant={rule.enabled ? 'ok' : 'err'} dot>
+                                                {rule.enabled ? '启用' : '禁用'}
+                                            </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            <div className="inline-flex items-center gap-1.5">
                                                 <Button
                                                     size="sm"
-                                                    variant="ghost"
-                                                    onClick={() => deleteMutation.mutate(rule.id)}
+                                                    variant="light"
+                                                    onClick={() => openEdit(rule)}
+                                                >
+                                                    <Pencil />
+                                                    编辑
+                                                </Button>
+                                                <Button
+                                                    size="iconSm"
+                                                    variant="destructiveSoft"
+                                                    aria-label={`删除规则 ${rule.pattern}`}
+                                                    onClick={() => setDeletingRule(rule)}
                                                     disabled={deleteMutation.isPending}
                                                 >
-                                                    <Trash2 className="h-4 w-4 text-destructive" />
+                                                    <Trash2 />
                                                 </Button>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </CardContent>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                )
+                            })}
+                        </TableBody>
+                    </Table>
+                )}
             </Card>
+
+            <Dialog
+                open={modalOpen}
+                onClose={closeModal}
+                closeDisabled={saving}
+                size="md"
+                title={editingId ? '编辑路由规则' : '添加路由规则'}
+                description="匹配命中后将按优先级转发至指定提供商，可选改写上游模型名。"
+                footer={
+                    <>
+                        <Button type="button" variant="plain" onClick={closeModal} disabled={saving}>
+                            取消
+                        </Button>
+                        <Button
+                            type="submit"
+                            form="routing-rule-form"
+                            disabled={
+                                saving ||
+                                !formData.pattern.trim() ||
+                                !formData.providerName.trim()
+                            }
+                        >
+                            {saving ? '保存中…' : editingId ? '保存修改' : '保存规则'}
+                        </Button>
+                    </>
+                }
+            >
+                <form id="routing-rule-form" onSubmit={handleSubmit} className="space-y-4 pb-2">
+                    <div className="space-y-1.5">
+                        <Label>匹配类型</Label>
+                        <SegmentedControl
+                            equal
+                            size="form"
+                            ariaLabel="匹配类型"
+                            value={formData.ruleType}
+                            onChange={(ruleType) =>
+                                setFormData((prev) => ({ ...prev, ruleType }))
+                            }
+                            options={[
+                                { value: 'exact', label: '精确匹配' },
+                                { value: 'prefix', label: '前缀匹配' },
+                                { value: 'wildcard', label: '通配符' },
+                            ]}
+                        />
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="rule-pattern" required>
+                                匹配模式
+                            </Label>
+                            <Input
+                                id="rule-pattern"
+                                className="font-mono"
+                                value={formData.pattern}
+                                onChange={(e) =>
+                                    setFormData((prev) => ({ ...prev, pattern: e.target.value }))
+                                }
+                                placeholder="gpt-4 或 deepseek-*"
+                                required
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="rule-provider" required>
+                                目标提供商
+                            </Label>
+                            {hasConfiguredProviders ? (
+                                <Select
+                                    id="rule-provider"
+                                    value={formData.providerName}
+                                    onChange={(e) =>
+                                        setFormData((prev) => ({
+                                            ...prev,
+                                            providerName: e.target.value,
+                                        }))
+                                    }
+                                    required
+                                >
+                                    <option value="" disabled>
+                                        请选择提供商
+                                    </option>
+                                    {!providerKnown && formData.providerName && (
+                                        <option value={formData.providerName}>
+                                            {formData.providerName}（自定义）
+                                        </option>
+                                    )}
+                                    {providers.map((p) => (
+                                        <option key={p.id} value={p.name}>
+                                            {p.name} ({p.type})
+                                        </option>
+                                    ))}
+                                </Select>
+                            ) : (
+                                <Input
+                                    id="rule-provider"
+                                    value={formData.providerName}
+                                    onChange={(e) =>
+                                        setFormData((prev) => ({
+                                            ...prev,
+                                            providerName: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="请先配置提供商或输入名称"
+                                    required
+                                />
+                            )}
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="rule-model">实际模型（可选）</Label>
+                            <Input
+                                id="rule-model"
+                                className="font-mono"
+                                value={formData.actualModel}
+                                onChange={(e) =>
+                                    setFormData((prev) => ({
+                                        ...prev,
+                                        actualModel: e.target.value,
+                                    }))
+                                }
+                                placeholder="留空则沿用请求模型"
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="rule-priority">优先级</Label>
+                            <Input
+                                id="rule-priority"
+                                type="number"
+                                className="font-mono"
+                                value={formData.priority ?? 0}
+                                onChange={(e) =>
+                                    setFormData((prev) => ({
+                                        ...prev,
+                                        priority: parseInt(e.target.value, 10) || 0,
+                                    }))
+                                }
+                            />
+                        </div>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-[14px] bg-surface-2 px-4 py-3">
+                        <div>
+                            <div className="text-[13px] font-semibold text-tx">启用规则</div>
+                            <div className="text-[11.5px] text-tx-2">
+                                创建后立即生效参与网关路由决策
+                            </div>
+                        </div>
+                        <Switch
+                            checked={formData.enabled ?? true}
+                            onCheckedChange={(enabled) =>
+                                setFormData((prev) => ({ ...prev, enabled }))
+                            }
+                            ariaLabel="启用规则"
+                        />
+                    </div>
+                </form>
+            </Dialog>
+
+            <ConfirmDialog
+                open={!!deletingRule}
+                onClose={() => setDeletingRule(null)}
+                onConfirm={() => deletingRule && deleteMutation.mutate(deletingRule.id)}
+                loading={deleteMutation.isPending}
+                destructive
+                title="删除路由规则"
+                confirmLabel="确认删除"
+                description={
+                    <>
+                        确定删除匹配规则{' '}
+                        <strong className="font-mono text-tx">{deletingRule?.pattern}</strong> 吗？
+                    </>
+                }
+            />
         </div>
     )
 }
