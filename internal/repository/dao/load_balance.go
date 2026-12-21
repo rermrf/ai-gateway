@@ -47,7 +47,7 @@ type LoadBalanceDAO interface {
 	GetGroupByID(ctx context.Context, id int64) (*LoadBalanceGroup, error)
 	GetGroupByPattern(ctx context.Context, pattern string) (*LoadBalanceGroup, error)
 	ListGroups(ctx context.Context) ([]LoadBalanceGroup, error)
-	
+
 	AddMember(ctx context.Context, member *LoadBalanceMember) error
 	RemoveMember(ctx context.Context, id int64) error
 	GetMembers(ctx context.Context, groupID int64) ([]LoadBalanceMember, error)

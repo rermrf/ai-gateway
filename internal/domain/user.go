@@ -49,11 +49,11 @@ type User struct {
 	Role         UserRole   `json:"role"`
 	Status       UserStatus `json:"status"`
 	// OAuth 关联信息
-	LinuxDoID       int64  `json:"linuxdoId,omitempty"`
-	LinuxDoUsername string `json:"linuxdoUsername,omitempty"`
-	AvatarURL       string `json:"avatarUrl,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
+	LinuxDoID       int64     `json:"linuxdoId,omitempty"`
+	LinuxDoUsername string    `json:"linuxdoUsername,omitempty"`
+	AvatarURL       string    `json:"avatarUrl,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 // IsAdmin 判断用户是否为管理员。

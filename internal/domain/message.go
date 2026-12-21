@@ -16,11 +16,11 @@ const (
 type ContentType string
 
 const (
-	ContentTypeText      ContentType = "text"
-	ContentTypeImage     ContentType = "image"
-	ContentTypeToolUse   ContentType = "tool_use"
+	ContentTypeText       ContentType = "text"
+	ContentTypeImage      ContentType = "image"
+	ContentTypeToolUse    ContentType = "tool_use"
 	ContentTypeToolResult ContentType = "tool_result"
-	ContentTypeThinking  ContentType = "thinking"
+	ContentTypeThinking   ContentType = "thinking"
 )
 
 // ContentPart 表示消息内容的单个部分。
