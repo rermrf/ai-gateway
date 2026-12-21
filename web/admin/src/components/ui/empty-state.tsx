@@ -1,0 +1,139 @@
+import type { ReactNode } from 'react'
+import { Loader2 } from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+export type MonogramTone = 'accent' | 'ok' | 'warn' | 'err' | 'neutral'
+
+const toneClasses: Record<MonogramTone, string> = {
+    accent: 'bg-acc-soft text-acc',
+    ok: 'bg-ok-soft text-ok',
+    warn: 'bg-warn-soft text-warn',
+    err: 'bg-err-soft text-err',
+    neutral: 'bg-surface-3 text-tx-2',
+}
+
+export function Monogram({
+    text,
+    tone = 'accent',
+    dot,
+    size = 'md',
+    className,
+}: {
+    text: string
+    tone?: MonogramTone
+    dot?: 'ok' | 'warn' | 'err' | 'neutral'
+    size?: 'sm' | 'md' | 'lg'
+    className?: string
+}) {
+    const initials = text.trim().slice(0, 2).toUpperCase() || '?'
+    const sizeClass =
+        size === 'sm'
+            ? 'h-7 w-7 rounded-[8px] text-[10.5px]'
+            : size === 'lg'
+                ? 'h-10 w-10 rounded-[12px] text-[13px]'
+                : 'h-8 w-8 rounded-[10px] text-[11px]'
+
+    const dotClass =
+        dot === 'ok'
+            ? 'bg-ok'
+            : dot === 'warn'
+                ? 'bg-warn'
+                : dot === 'err'
+                    ? 'bg-err'
+                    : 'bg-tx-3'
+
+    return (
+        <span
+            className={cn(
+                'relative inline-flex shrink-0 items-center justify-center font-bold tracking-tight select-none',
+                sizeClass,
+                toneClasses[tone],
+                className,
+            )}
+        >
+            {initials}
+            {dot && (
+                <span
+                    className={cn(
+                        'absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface',
+                        dotClass,
+                    )}
+                />
+            )}
+        </span>
+    )
+}
+
+export function PageHeader({
+    title,
+    description,
+    actions,
+    className,
+}: {
+    title: string
+    description?: ReactNode
+    actions?: ReactNode
+    className?: string
+}) {
+    return (
+        <header className={cn('flex flex-wrap items-center justify-between gap-3', className)}>
+            <div className="min-w-0">
+                <h1 className="text-[22px] font-bold leading-tight tracking-tight text-tx">
+                    {title}
+                </h1>
+                {description && (
+                    <p className="mt-1 text-[13px] leading-relaxed text-tx-2">{description}</p>
+                )}
+            </div>
+            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </header>
+    )
+}
+
+export function EmptyState({
+    icon,
+    title,
+    description,
+    action,
+    className,
+}: {
+    icon: ReactNode
+    title: string
+    description?: string
+    action?: ReactNode
+    className?: string
+}) {
+    return (
+        <div
+            className={cn(
+                'flex flex-col items-center justify-center px-6 py-12 text-center',
+                className,
+            )}
+        >
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-[13px] bg-surface-2 text-tx-3">
+                {icon}
+            </div>
+            <p className="text-[14px] font-semibold text-tx">{title}</p>
+            {description && (
+                <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-tx-2">
+                    {description}
+                </p>
+            )}
+            {action && <div className="mt-4 flex flex-wrap justify-center gap-2">{action}</div>}
+        </div>
+    )
+}
+
+export function LoadingState({ label = '加载中…', className }: { label?: string; className?: string }) {
+    return (
+        <div
+            className={cn(
+                'flex items-center justify-center gap-2 py-12 text-[13px] text-tx-2',
+                className,
+            )}
+        >
+            <Loader2 className="h-4 w-4 animate-spin text-acc" />
+            <span>{label}</span>
+        </div>
+    )
+}

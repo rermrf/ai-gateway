@@ -1,36 +1,57 @@
-import * as React from "react"
-import { cva, type VariantProps } from "class-variance-authority"
-
-import { cn } from "@/lib/utils"
+import * as React from 'react'
+import { cva, type VariantProps } from 'class-variance-authority'
+import { cn } from '@/lib/utils'
 
 const badgeVariants = cva(
-    "inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+    'inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11.5px] font-medium leading-4 whitespace-nowrap transition-colors',
     {
         variants: {
             variant: {
-                default:
-                    "border-transparent bg-primary text-primary-foreground shadow hover:bg-primary/80",
-                secondary:
-                    "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
-                destructive:
-                    "border-transparent bg-destructive text-destructive-foreground shadow hover:bg-destructive/80",
-                outline: "text-foreground",
+                default: 'bg-surface-3 text-tx-2',
+                neutral: 'bg-surface-3 text-tx-2',
+                secondary: 'bg-surface-2 text-tx-2',
+                accent: 'bg-acc-soft text-acc',
+                ok: 'bg-ok-soft text-ok',
+                warn: 'bg-warn-soft text-warn',
+                err: 'bg-err-soft text-err',
+                destructive: 'bg-err-soft text-err',
+                solid: 'bg-acc text-white',
+                outline: 'border border-line text-tx-2',
             },
         },
         defaultVariants: {
-            variant: "default",
+            variant: 'neutral',
         },
-    }
+    },
 )
 
-export interface BadgeProps
-    extends React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> { }
+const dotColorMap: Record<NonNullable<VariantProps<typeof badgeVariants>['variant']>, string> = {
+    default: 'bg-tx-3',
+    neutral: 'bg-tx-3',
+    secondary: 'bg-tx-3',
+    accent: 'bg-acc',
+    ok: 'bg-ok',
+    warn: 'bg-warn',
+    err: 'bg-err',
+    destructive: 'bg-err',
+    solid: 'bg-white',
+    outline: 'bg-tx-3',
+}
 
-function Badge({ className, variant, ...props }: BadgeProps) {
+export interface BadgeProps
+    extends React.HTMLAttributes<HTMLSpanElement>,
+        VariantProps<typeof badgeVariants> {
+    dot?: boolean
+}
+
+function Badge({ className, variant = 'neutral', dot = false, children, ...props }: BadgeProps) {
+    const tone = variant ?? 'neutral'
     return (
-        <div className={cn(badgeVariants({ variant }), className)} {...props} />
+        <span className={cn(badgeVariants({ variant: tone }), className)} {...props}>
+            {dot && <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', dotColorMap[tone])} />}
+            {children}
+        </span>
     )
 }
 
-export { Badge, badgeVariants }
+export { Badge }

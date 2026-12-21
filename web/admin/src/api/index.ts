@@ -1,6 +1,14 @@
 import apiClient from './client'
 import type {
     Provider,
+    ProviderOAuthStatus,
+    ProviderProxyMode,
+    GlobalProxySettings,
+    ProxyProbeResult,
+    OpenAIPKCEStartResult,
+    OAuthProvidersOverview,
+    BatchRefreshResult,
+    BatchProbeResult,
     CreateProviderRequest,
     RoutingRule,
     CreateRoutingRuleRequest,
@@ -147,13 +155,108 @@ interface UserResponse {
 
 export const providerApi = {
     fetchModels: async (
-        { type, baseURL, apiKey }: Pick<CreateProviderRequest, 'type' | 'baseURL' | 'apiKey'>,
+        {
+            type,
+            baseURL,
+            apiKey,
+            headerPolicy,
+            proxyMode,
+            proxyURL,
+        }: Pick<
+            CreateProviderRequest,
+            'type' | 'baseURL' | 'apiKey' | 'headerPolicy' | 'proxyMode' | 'proxyURL'
+        >,
         signal: AbortSignal,
     ): Promise<string[]> => {
         const res = await apiClient.post<ApiResponse<{ models: string[] }>>(
-            '/admin/providers/fetch-models', { type, baseURL, apiKey }, { signal },
+            '/admin/providers/fetch-models',
+            { type, baseURL, apiKey, headerPolicy, proxyMode, proxyURL },
+            { signal },
         )
         return res.data.data.models
+    },
+
+    fetchModelsById: async (id: number, signal: AbortSignal): Promise<string[]> => {
+        const res = await apiClient.post<ApiResponse<{ models: string[] }>>(
+            `/admin/providers/${id}/fetch-models`,
+            {},
+            { signal },
+        )
+        return res.data.data.models
+    },
+
+    startOpenAIOAuth: async (id: number): Promise<OpenAIPKCEStartResult> => {
+        const res = await apiClient.post<ApiResponse<OpenAIPKCEStartResult>>(
+            `/admin/providers/${id}/oauth/openai/start`,
+        )
+        return res.data.data
+    },
+
+    completeOpenAIOAuth: async (
+        id: number,
+        data: { callbackURL?: string; code?: string; state?: string },
+    ): Promise<ProviderOAuthStatus> => {
+        const res = await apiClient.post<ApiResponse<ProviderOAuthStatus>>(
+            `/admin/providers/${id}/oauth/openai/complete`,
+            data,
+        )
+        return res.data.data
+    },
+
+    importOpenAIAuthJson: async (id: number, authJson: string): Promise<ProviderOAuthStatus> => {
+        const res = await apiClient.post<ApiResponse<ProviderOAuthStatus>>(
+            `/admin/providers/${id}/oauth/openai/import`,
+            { authJson },
+        )
+        return res.data.data
+    },
+
+    refreshOpenAIOAuth: async (id: number): Promise<ProviderOAuthStatus> => {
+        const res = await apiClient.post<ApiResponse<ProviderOAuthStatus>>(
+            `/admin/providers/${id}/oauth/openai/refresh`,
+        )
+        return res.data.data
+    },
+
+    disconnectOpenAIOAuth: async (id: number): Promise<void> => {
+        await apiClient.delete(`/admin/providers/${id}/oauth/openai`)
+    },
+
+    startAnthropicOAuth: async (id: number): Promise<OpenAIPKCEStartResult> => {
+        const res = await apiClient.post<ApiResponse<OpenAIPKCEStartResult>>(
+            `/admin/providers/${id}/oauth/anthropic/start`,
+        )
+        return res.data.data
+    },
+
+    completeAnthropicOAuth: async (
+        id: number,
+        data: { callbackURL?: string; code?: string; state?: string },
+    ): Promise<ProviderOAuthStatus> => {
+        const res = await apiClient.post<ApiResponse<ProviderOAuthStatus>>(
+            `/admin/providers/${id}/oauth/anthropic/complete`,
+            data,
+        )
+        return res.data.data
+    },
+
+    importAnthropicAuth: async (id: number, authInput: string): Promise<ProviderOAuthStatus> => {
+        const res = await apiClient.post<ApiResponse<ProviderOAuthStatus>>(
+            `/admin/providers/${id}/oauth/anthropic/import`,
+            { authInput },
+        )
+        return res.data.data
+    },
+
+    refreshAnthropicOAuth: async (id: number): Promise<ProviderOAuthStatus> => {
+        const res = await apiClient.post<ApiResponse<ProviderOAuthStatus>>(
+            `/admin/providers/${id}/oauth/anthropic/refresh`,
+        )
+        return res.data.data
+    },
+
+    disconnectAnthropicOAuth: async (id: number): Promise<void> => {
+        await apiClient.delete(`/admin/providers/${id}/oauth/anthropic`)
     },
 
     list: async (): Promise<Provider[]> => {
@@ -178,6 +281,50 @@ export const providerApi = {
 
     delete: async (id: number): Promise<void> => {
         await apiClient.delete(`/admin/providers/${id}`)
+    },
+}
+
+// ========== Admin API (OAuth Credentials Center) ==========
+
+export const oauthProvidersApi = {
+    overview: async (): Promise<OAuthProvidersOverview> => {
+        const res = await apiClient.get<ApiResponse<OAuthProvidersOverview>>(
+            '/admin/oauth-providers',
+        )
+        return res.data.data
+    },
+
+    batchRefresh: async (data?: {
+        providerIds?: number[]
+        mode?: 'expiring' | 'force'
+        expiringHours?: number
+    }): Promise<BatchRefreshResult> => {
+        const res = await apiClient.post<ApiResponse<BatchRefreshResult>>(
+            '/admin/oauth-providers/batch-refresh',
+            data ?? {},
+            { timeout: 60000 },
+        )
+        return res.data.data
+    },
+
+    batchProbe: async (providerIds?: number[]): Promise<BatchProbeResult> => {
+        const res = await apiClient.post<ApiResponse<BatchProbeResult>>(
+            '/admin/oauth-providers/batch-probe',
+            providerIds?.length ? { providerIds } : {},
+            { timeout: 60000 },
+        )
+        return res.data.data
+    },
+
+    batchSetEnabled: async (
+        providerIds: number[],
+        enabled: boolean,
+    ): Promise<{ updated: number; enabled: boolean }> => {
+        const res = await apiClient.post<ApiResponse<{ updated: number; enabled: boolean }>>(
+            '/admin/oauth-providers/batch-enabled',
+            { providerIds, enabled },
+        )
+        return res.data.data
     },
 }
 
@@ -298,6 +445,40 @@ export const adminUserApi = {
 export const dashboardApi = {
     getStats: async (): Promise<DashboardStats> => {
         const res = await apiClient.get<ApiResponse<DashboardStats>>('/admin/dashboard/stats')
+        return res.data.data
+    },
+}
+
+// ========== Admin API (Proxy Settings) ==========
+
+export const proxySettingsApi = {
+    get: async (): Promise<GlobalProxySettings> => {
+        const res = await apiClient.get<ApiResponse<GlobalProxySettings>>('/admin/settings/proxy')
+        return res.data.data
+    },
+
+    update: async (data: {
+        enabled: boolean
+        url: string
+        noProxy: string
+    }): Promise<GlobalProxySettings> => {
+        const res = await apiClient.put<ApiResponse<GlobalProxySettings>>(
+            '/admin/settings/proxy',
+            data,
+        )
+        return res.data.data
+    },
+
+    test: async (data: {
+        mode?: ProviderProxyMode
+        proxyURL?: string
+        targetURL?: string
+    }): Promise<ProxyProbeResult> => {
+        const res = await apiClient.post<ApiResponse<ProxyProbeResult>>(
+            '/admin/settings/proxy/test',
+            data,
+            { timeout: 20000 },
+        )
         return res.data.data
     },
 }

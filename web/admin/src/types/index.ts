@@ -1,15 +1,132 @@
 // Provider 类型定义
+export type ProviderAuthType = 'api_key' | 'openai_oauth' | 'anthropic_oauth'
+export type ProviderProxyMode = 'global' | 'direct' | 'custom'
+
+export interface GlobalProxySettings {
+    enabled: boolean
+    url: string
+    noProxy: string
+    envFallback?: string
+}
+
+export interface ProxyProbeResult {
+    ok: boolean
+    statusCode?: number
+    latencyMs: number
+    effectiveProxy: string
+    targetURL: string
+    message: string
+}
+
+export interface ProviderOAuthStatus {
+    connected: boolean
+    hasRefreshToken?: boolean
+    authMethod?: string
+    accountId?: string
+    email?: string
+    planType?: string
+    expiresAt?: string
+    lastRefreshedAt?: string
+    status?: string
+    lastError?: string
+    retryCount?: number
+    nextRefreshAfter?: string
+    isolated?: boolean
+    isolatedReason?: string
+    cooldownUntil?: string
+    cooldownReason?: string
+}
+
+export interface OAuthProvidersSummary {
+    total: number
+    connected: number
+    active: number
+    expiringSoon: number
+    attention: number
+    unbound: number
+}
+
+export interface OAuthRefreshJobSnapshot {
+    enabled: boolean
+    intervalSeconds: number
+    lastRunAt?: string
+    lastChecked: number
+    lastRefreshed: number
+    lastFailed: number
+    lastError?: string
+}
+
+export interface OAuthProvidersOverview {
+    items: Provider[]
+    summary: OAuthProvidersSummary
+    job: OAuthRefreshJobSnapshot
+}
+
+export interface BatchRefreshItem {
+    providerId: number
+    providerName: string
+    providerType: string
+    outcome: 'refreshed' | 'skipped' | 'failed'
+    message?: string
+    status?: ProviderOAuthStatus
+}
+
+export interface BatchRefreshResult {
+    total: number
+    refreshed: number
+    skipped: number
+    failed: number
+    items: BatchRefreshItem[]
+}
+
+export interface BatchProbeItem {
+    providerId: number
+    providerName: string
+    providerType: string
+    outcome: 'ok' | 'skipped' | 'failed'
+    message?: string
+    modelCount: number
+    models?: string[]
+    latencyMs: number
+}
+
+export interface BatchProbeResult {
+    total: number
+    ok: number
+    skipped: number
+    failed: number
+    items: BatchProbeItem[]
+}
+
+export interface OpenAIPKCEStartResult {
+    authorizeURL: string
+    state: string
+    redirectURI: string
+    expiresIn: number
+}
+
+export interface HeaderPolicy {
+    mode: 'auto' | 'minimal' | 'codex' | 'claude_code' | 'custom'
+    pass?: string[]
+    set?: { name: string; value: string }[]
+}
+
 export interface Provider {
     id: number
     name: string
     type: string // openai, anthropic
+    authType?: ProviderAuthType
     openaiProtocol?: 'auto' | 'chat_completions' | 'responses'
+    headerPolicy?: HeaderPolicy
     apiKey: string
     baseURL: string
+    proxyMode?: ProviderProxyMode
+    proxyURL?: string
     models?: string[] // Optional list of models
     timeoutMs: number
     isDefault: boolean
     enabled: boolean
+    oauth?: ProviderOAuthStatus
     createdAt: number
     updatedAt: number
 }
@@ -17,9 +134,13 @@ export interface Provider {
 export interface CreateProviderRequest {
     name: string
     type: string
+    authType?: ProviderAuthType
     openaiProtocol?: 'auto' | 'chat_completions' | 'responses'
+    headerPolicy?: HeaderPolicy
     apiKey: string
     baseURL: string
+    proxyMode?: ProviderProxyMode
+    proxyURL?: string
     models?: string[]
     timeoutMs: number
     isDefault: boolean
@@ -71,6 +192,7 @@ export interface APIKey {
     allowedIps?: string[] | null
     allowedModels?: string[] | null
     id: number
+    userId?: number
     key: string
     name: string
     enabled: boolean

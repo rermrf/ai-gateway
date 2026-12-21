@@ -1,22 +1,23 @@
-import * as React from "react"
-import { cva, type VariantProps } from "class-variance-authority"
-
-import { cn } from "@/lib/utils"
+import * as React from 'react'
+import { cva, type VariantProps } from 'class-variance-authority'
+import { cn } from '@/lib/utils'
 
 const alertVariants = cva(
-    "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground",
+    'flex w-full items-start gap-2.5 rounded-[12px] px-3.5 py-2.5 text-[13px] leading-relaxed [&>svg]:mt-0.5 [&>svg]:h-4 [&>svg]:w-4 [&>svg]:shrink-0',
     {
         variants: {
             variant: {
-                default: "bg-background text-foreground",
-                destructive:
-                    "border-destructive/50 text-destructive dark:border-destructive [&>svg]:text-destructive",
+                default: 'bg-acc-soft text-tx [&>svg]:text-acc',
+                info: 'bg-acc-soft text-tx [&>svg]:text-acc',
+                success: 'bg-ok-soft text-tx [&>svg]:text-ok',
+                warn: 'bg-warn-soft text-tx [&>svg]:text-warn',
+                destructive: 'bg-err-soft text-tx [&>svg]:text-err',
             },
         },
         defaultVariants: {
-            variant: "default",
+            variant: 'default',
         },
-    }
+    },
 )
 
 const Alert = React.forwardRef<
@@ -30,7 +31,7 @@ const Alert = React.forwardRef<
         {...props}
     />
 ))
-Alert.displayName = "Alert"
+Alert.displayName = 'Alert'
 
 const AlertTitle = React.forwardRef<
     HTMLParagraphElement,
@@ -38,22 +39,22 @@ const AlertTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
     <h5
         ref={ref}
-        className={cn("mb-1 font-medium leading-none tracking-tight", className)}
+        className={cn('mb-0.5 text-[13.5px] font-semibold leading-snug', className)}
         {...props}
     />
 ))
-AlertTitle.displayName = "AlertTitle"
+AlertTitle.displayName = 'AlertTitle'
 
 const AlertDescription = React.forwardRef<
-    HTMLParagraphElement,
-    React.HTMLAttributes<HTMLParagraphElement>
+    HTMLDivElement,
+    React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
     <div
         ref={ref}
-        className={cn("text-sm [&_p]:leading-relaxed", className)}
+        className={cn('min-w-0 flex-1 text-[12.5px] leading-relaxed [&_p]:leading-relaxed', className)}
         {...props}
     />
 ))
-AlertDescription.displayName = "AlertDescription"
+AlertDescription.displayName = 'AlertDescription'
 
 export { Alert, AlertTitle, AlertDescription }
