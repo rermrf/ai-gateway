@@ -5,37 +5,50 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/api/http/middleware"
 	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/chat"
 	gatewaysvc "ai-gateway/internal/service/gateway"
 )
 
 // OpenAIHandler 处理 OpenAI 兼容的 API 请求。
 type OpenAIHandler struct {
-	gw        gatewaysvc.GatewayService
-	chatSvc   chat.Service
-	converter *converter.OpenAIConverter
-	logger    logger.Logger
+	apiKeyAuth gin.HandlerFunc
+	gw         gatewaysvc.GatewayService
+	chatSvc    chat.Service
+	converter  *converter.OpenAIConverter
+	logger     logger.Logger
 }
 
 // NewOpenAIHandler 创建一个新的 OpenAI 处理器。
 func NewOpenAIHandler(
 	gatewayService gatewaysvc.GatewayService,
 	chatSvc chat.Service,
+	apiKeySvc apikey.Service,
 	l logger.Logger,
 ) *OpenAIHandler {
 	return &OpenAIHandler{
-		gw:        gatewayService,
-		chatSvc:   chatSvc,
-		converter: converter.NewOpenAIConverter(),
-		logger:    l.With(logger.String("handler", "openai")),
+		apiKeyAuth: middleware.APIKeyAuth(apiKeySvc, l),
+		gw:         gatewayService,
+		chatSvc:    chatSvc,
+		converter:  converter.NewOpenAIConverter(),
+		logger:     l.With(logger.String("handler", "openai")),
 	}
+}
+
+// RegisterRoutes 注册 OpenAI 兼容接口路由。
+func (h *OpenAIHandler) RegisterRoutes(server *gin.Engine) {
+	g := server.Group("/v1", h.apiKeyAuth)
+	g.POST("/chat/completions", h.ChatCompletions)
+	g.GET("/models", h.ListModels)
 }
 
 // ChatCompletions 处理 POST /v1/chat/completions
@@ -54,6 +67,11 @@ func (h *OpenAIHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
+	if !middleware.ModelAllowed(c, req.Model) {
+		writeOpenAIError(c, errs.New(errs.CodeForbidden, "此密钥不允许调用该模型"))
+		return
+	}
+
 	if req.Stream {
 		h.handleStream(c, req)
 	} else {
@@ -62,13 +80,7 @@ func (h *OpenAIHandler) ChatCompletions(c *gin.Context) {
 }
 
 func (h *OpenAIHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest) {
-	meta := chat.RequestMeta{
-		UserID:    ctxGetInt64(c, "user_id"),
-		APIKeyID:  ctxGetInt64Ptr(c, "api_key_id"),
-		RequestID: c.GetString("request_id"),
-		ClientIP:  c.ClientIP(),
-		UserAgent: c.Request.UserAgent(),
-	}
+	meta := chatRequestMeta(c, h.converter.FormatName())
 
 	resp, err := h.chatSvc.Chat(c.Request.Context(), req, meta)
 	if err != nil {
@@ -88,13 +100,7 @@ func (h *OpenAIHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest)
 }
 
 func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
-	meta := chat.RequestMeta{
-		UserID:    ctxGetInt64(c, "user_id"),
-		APIKeyID:  ctxGetInt64Ptr(c, "api_key_id"),
-		RequestID: c.GetString("request_id"),
-		ClientIP:  c.ClientIP(),
-		UserAgent: c.Request.UserAgent(),
-	}
+	meta := chatRequestMeta(c, h.converter.FormatName())
 
 	deltaCh, _, err := h.chatSvc.ChatStream(c.Request.Context(), req, meta)
 	if err != nil {
@@ -108,6 +114,7 @@ func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 	c.Header("Connection", "keep-alive")
 	c.Header("Transfer-Encoding", "chunked")
 
+	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 	c.Stream(func(w io.Writer) bool {
 		select {
 		case delta, ok := <-deltaCh:
@@ -117,7 +124,7 @@ func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 				return false
 			}
 
-			chunk, err := h.converter.EncodeStreamDelta(&delta)
+			chunk, err := h.converter.EncodeStreamChunk(&delta, streamID, req.Model)
 			if err != nil {
 				h.logger.Warn("failed to encode delta", logger.Error(err))
 				return true
@@ -153,14 +160,17 @@ func (h *OpenAIHandler) ListModels(c *gin.Context) {
 		return
 	}
 
-	data := make([]gin.H, len(models))
-	for i, model := range models {
-		data[i] = gin.H{
+	data := make([]gin.H, 0, len(models))
+	for _, model := range models {
+		if !middleware.ModelAllowed(c, model) {
+			continue
+		}
+		data = append(data, gin.H{
 			"id":       model,
 			"object":   "model",
 			"created":  0,
 			"owned_by": "ai-gateway",
-		}
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{

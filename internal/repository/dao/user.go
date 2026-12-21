@@ -34,11 +34,11 @@ type User struct {
 	Role         UserRole   `gorm:"type:enum('user','admin');default:'user'" json:"role"`
 	Status       UserStatus `gorm:"type:enum('active','pending','disabled');default:'pending';index" json:"status"`
 	// OAuth 关联
-	LinuxDoID       int64  `gorm:"uniqueIndex;default:null" json:"linuxdoId"`
-	LinuxDoUsername string `gorm:"size:64;default:null" json:"linuxdoUsername"`
-	AvatarURL       string `gorm:"size:512;default:null" json:"avatarUrl"`
-	CreatedAt       time.Time  `gorm:"autoCreateTime" json:"createdAt"`
-	UpdatedAt    time.Time  `gorm:"autoUpdateTime" json:"updatedAt"`
+	LinuxDoID       *int64    `gorm:"uniqueIndex;default:null" json:"linuxdoId"`
+	LinuxDoUsername string    `gorm:"size:64;default:null" json:"linuxdoUsername"`
+	AvatarURL       string    `gorm:"size:512;default:null" json:"avatarUrl"`
+	CreatedAt       time.Time `gorm:"autoCreateTime" json:"createdAt"`
+	UpdatedAt       time.Time `gorm:"autoUpdateTime" json:"updatedAt"`
 }
 
 // TableName 返回 User 的表名。
@@ -73,7 +73,8 @@ func (d *GormUserDAO) Create(ctx context.Context, user *User) error {
 }
 
 func (d *GormUserDAO) Update(ctx context.Context, user *User) error {
-	return d.db.WithContext(ctx).Save(user).Error
+	// 仅更新本次传入的非零字段。未绑定的 LinuxDo ID 保持 NULL。
+	return d.db.WithContext(ctx).Model(user).Omit("Username", "CreatedAt").Updates(user).Error
 }
 
 func (d *GormUserDAO) Delete(ctx context.Context, id int64) error {

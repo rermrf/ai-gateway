@@ -57,37 +57,36 @@ func InitApp(cfg *config.Config) (*App, error) {
 	gatewayService := gateway.NewGatewayService(providerRepository, routingRuleRepository, loadBalanceRepository, logger)
 	walletDAO := dao.NewGormWalletDAO(db)
 	walletRepository := repository.NewWalletRepository(walletDAO)
+	service := wallet.NewService(walletRepository, logger)
+	usageLogDAO := dao.NewGormUsageLogDAO(db)
+	usageLogRepository := repository.NewUsageLogRepository(usageLogDAO)
 	modelRateDAO := dao.NewGormModelRateDAO(db)
 	modelRateCache := provideModelRateCache(cmdable)
 	modelRateRepository := repository.NewModelRateRepository(modelRateDAO, modelRateCache)
-	service := modelrate.NewService(modelRateRepository, logger)
-	walletService := wallet.NewService(walletRepository, service, logger)
-	usageLogDAO := dao.NewGormUsageLogDAO(db)
-	usageLogRepository := repository.NewUsageLogRepository(usageLogDAO)
-	usageService := usage.NewService(usageLogRepository, walletService, logger)
+	modelrateService := modelrate.NewService(modelRateRepository, logger)
 	apiKeyDAO := dao.NewGormAPIKeyDAO(db)
 	apiKeyCache := provideAPIKeyCache(cmdable)
 	apiKeyRepository := repository.NewAPIKeyRepository(apiKeyDAO, apiKeyCache)
 	apikeyService := apikey.NewService(apiKeyRepository, logger)
-	chatService := chat.NewService(gatewayService, walletService, usageService, apikeyService, service, logger)
-	openAIHandler := handler.NewOpenAIHandler(gatewayService, chatService, logger)
-	anthropicHandler := handler.NewAnthropicHandler(chatService, logger)
+	usageService := usage.NewService(usageLogRepository, service, modelrateService, apikeyService, logger)
+	chatService := chat.NewService(gatewayService, service, usageService, logger)
+	openAIHandler := handler.NewOpenAIHandler(gatewayService, chatService, apikeyService, logger)
+	anthropicHandler := handler.NewAnthropicHandler(chatService, apikeyService, logger)
 	providerService := provider.NewService(providerRepository, logger)
 	routingruleService := routingrule.NewService(routingRuleRepository, logger)
 	loadbalanceService := loadbalance.NewService(loadBalanceRepository, logger)
 	userDAO := dao.NewGormUserDAO(db)
 	userRepository := repository.NewUserRepository(userDAO)
 	userService := user.NewService(userRepository, usageLogRepository, logger)
-	adminHandler := handler.NewAdminHandler(providerService, routingruleService, loadbalanceService, apikeyService, userService, usageService, gatewayService, service, walletService, logger)
 	authService := provideAuthService(cfg)
+	adminHandler := handler.NewAdminHandler(providerService, routingruleService, loadbalanceService, apikeyService, userService, usageService, gatewayService, modelrateService, service, authService, logger)
 	authHandler := handler.NewAuthHandler(userService, authService, logger)
-	userHandler := handler.NewUserHandler(userService, apikeyService, walletService, gatewayService, service, logger)
+	userHandler := handler.NewUserHandler(userService, apikeyService, service, gatewayService, modelrateService, usageService, authService, logger)
 	healthHandler := handler.NewHealthHandler(db, cmdable, logger)
 	linuxdoService := provideLinuxDoService(cfg, logger)
 	oAuthHandler := provideOAuthHandler(linuxdoService, userService, authService, cfg, logger)
 	limiter := provideLimiter(cfg, cmdable)
-	authConfig := provideAuthConfig(cfg)
-	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, authService, apikeyService, limiter, authConfig, logger)
+	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, limiter, logger)
 	app := &App{
 		Logger:     logger,
 		HTTPServer: server,
@@ -128,10 +127,6 @@ func provideLimiter(cfg *config.Config, rdb redis.Cmdable) ratelimit.Limiter {
 		rate = 100
 	}
 	return ratelimit.NewRedisSlidingWindowLimiter(rdb, window, rate)
-}
-
-func provideAuthConfig(cfg *config.Config) config.AuthConfig {
-	return cfg.Auth
 }
 
 func provideAuthService(cfg *config.Config) *auth.AuthService {

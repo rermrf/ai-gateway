@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"ai-gateway/internal/domain"
 )
 
 // Wallet 钱包数据库模型
@@ -37,8 +39,14 @@ func (WalletTransaction) TableName() string {
 	return "wallet_transactions"
 }
 
+type WalletSummary struct {
+	Balance     float64
+	UsedBalance float64
+}
+
 // WalletDAO 钱包 DAO 接口
 type WalletDAO interface {
+	Summary(ctx context.Context, userID *int64) (*WalletSummary, error)
 	GetByUserID(ctx context.Context, userID int64) (*Wallet, error)
 	Create(ctx context.Context, wallet *Wallet) error
 	UpdateBalance(ctx context.Context, walletID int64, amount float64) error
@@ -55,6 +63,27 @@ type GormWalletDAO struct {
 
 func NewGormWalletDAO(db *gorm.DB) WalletDAO {
 	return &GormWalletDAO{db: db}
+}
+
+// Summary 在同一条 SQL 中分别汇总余额与流水，避免一对多关联重复计算余额。
+// userID 为 nil 时汇总全平台，否则只查询对应用户的钱包。
+func (d *GormWalletDAO) Summary(ctx context.Context, userID *int64) (*WalletSummary, error) {
+	db := d.db.WithContext(ctx)
+	balances := db.Model(&Wallet{}).Select("COALESCE(SUM(balance), 0)")
+	// 扣费为负，退款为正，充值不计入消费。
+	spending := db.Model(&WalletTransaction{}).Select("COALESCE(-SUM(amount), 0)").
+		Where("type IN ?", []domain.TransactionType{domain.TransactionTypeDeduct, domain.TransactionTypeRefund})
+	if userID != nil {
+		balances = balances.Where("user_id = ?", *userID)
+		walletIDs := db.Model(&Wallet{}).Select("id").Where("user_id = ?", *userID)
+		spending = spending.Where("wallet_id IN (?)", walletIDs)
+	}
+	var result WalletSummary
+	err := db.Raw("SELECT (?) AS balance, (?) AS used_balance", balances, spending).Scan(&result).Error
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (d *GormWalletDAO) GetByUserID(ctx context.Context, userID int64) (*Wallet, error) {

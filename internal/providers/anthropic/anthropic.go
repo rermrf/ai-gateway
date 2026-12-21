@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"strings"
 
-	"ai-gateway/internal/pkg/logger"
-
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/modellist"
 )
 
 // Provider implements the Provider interface for Anthropic API.
@@ -35,7 +35,7 @@ func NewProvider(apiKey, baseURL string, client *http.Client, l logger.Logger) *
 	}
 	return &Provider{
 		apiKey:  apiKey,
-		baseURL: baseURL,
+		baseURL: strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1"),
 		client:  client,
 		logger:  l.With(logger.String("provider", "anthropic")),
 	}
@@ -49,6 +49,7 @@ func (p *Provider) SupportsVision() bool    { return true }
 
 // Anthropic API types
 type messagesRequest struct {
+	OutputConfig  map[string]string `json:"output_config,omitempty"`
 	Model         string            `json:"model"`
 	Messages      []claudeMessage   `json:"messages"`
 	System        string            `json:"system,omitempty"`
@@ -117,8 +118,15 @@ type messagesResponse struct {
 }
 
 type claudeUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	CachedTokens     *int `json:"cache_read_input_tokens"`
+	CacheWriteTokens *int `json:"cache_creation_input_tokens"`
+	InputTokens      int  `json:"input_tokens"`
+	OutputTokens     int  `json:"output_tokens"`
+}
+
+func (u claudeUsage) tokens() *domain.TokenUsage {
+	return &domain.TokenUsage{PromptTokens: u.InputTokens, CompletionTokens: u.OutputTokens, TotalTokens: u.InputTokens + u.OutputTokens,
+		CachedTokens: u.CachedTokens, CacheWriteTokens: u.CacheWriteTokens}
 }
 
 // Streaming event types
@@ -221,6 +229,8 @@ func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) 
 
 	scanner := bufio.NewScanner(body)
 	var currentToolID, currentToolName string
+	toolIndex := 0
+	var initialUsage *claudeUsage
 	var toolInputJSON strings.Builder
 
 	for scanner.Scan() {
@@ -237,6 +247,10 @@ func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) 
 		}
 
 		switch event.Type {
+		case "message_start":
+			if event.Message != nil {
+				initialUsage = event.Message.Usage
+			}
 		case "content_block_start":
 			if event.ContentBlock != nil {
 				switch event.ContentBlock.Type {
@@ -280,19 +294,17 @@ func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) 
 		case "content_block_stop":
 			// If we were accumulating tool input, emit the tool use
 			if currentToolID != "" {
-				var input map[string]any
-				if toolInputJSON.Len() > 0 {
-					json.Unmarshal([]byte(toolInputJSON.String()), &input)
+				args := toolInputJSON.String()
+				if args == "" {
+					args = "{}"
 				}
 				ch <- domain.StreamDelta{
 					Type: "tool_use",
-					Content: &domain.ContentPart{
-						Type:      domain.ContentTypeToolUse,
-						ToolID:    currentToolID,
-						ToolName:  currentToolName,
-						ToolInput: input,
-					},
+					ToolCalls: []domain.ToolCallDelta{{
+						Index: toolIndex, ID: currentToolID, Name: currentToolName, Arguments: args,
+					}},
 				}
+				toolIndex++
 				currentToolID = ""
 				currentToolName = ""
 				toolInputJSON.Reset()
@@ -304,12 +316,23 @@ func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) 
 					Type:         "done",
 					FinishReason: mapStopReason(event.Delta.StopReason),
 				}
-				if event.Usage != nil {
-					delta.Usage = &domain.TokenUsage{
-						PromptTokens:     event.Usage.InputTokens,
-						CompletionTokens: event.Usage.OutputTokens,
-						TotalTokens:      event.Usage.InputTokens + event.Usage.OutputTokens,
+				// 输入和缓存数据通常来自 message_start，输出来自最后的 message_delta。
+				if initialUsage != nil {
+					delta.Usage = initialUsage.tokens()
+				}
+				if u := event.Usage; u != nil {
+					if initialUsage != nil {
+						if u.InputTokens == 0 {
+							u.InputTokens = initialUsage.InputTokens
+						}
+						if u.CachedTokens == nil {
+							u.CachedTokens = initialUsage.CachedTokens
+						}
+						if u.CacheWriteTokens == nil {
+							u.CacheWriteTokens = initialUsage.CacheWriteTokens
+						}
 					}
+					delta.Usage = u.tokens()
 				}
 				ch <- delta
 			}
@@ -350,6 +373,9 @@ func (p *Provider) toClaudeRequest(req *domain.ChatRequest) *messagesRequest {
 		StopSequences: req.StopSequences,
 	}
 
+	if req.ReasoningEffort != "" {
+		claudeReq.OutputConfig = map[string]string{"effort": req.ReasoningEffort}
+	}
 	if claudeReq.MaxTokens == 0 {
 		claudeReq.MaxTokens = 4096 // Default
 	}
@@ -548,24 +574,13 @@ func (p *Provider) fromClaudeResponse(resp *messagesResponse) *domain.ChatRespon
 	}
 
 	if resp.Usage != nil {
-		result.Usage = &domain.TokenUsage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-		}
+		result.Usage = resp.Usage.tokens()
 	}
 
 	return result
 }
 
-// ListModels returns a list of available Claude models.
+// ListModels 获取当前 API Key 对应的模型列表。
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
-	// Anthropic doesn't have a public models API, return known models
-	return []string{
-		"claude-3-5-sonnet-20241022",
-		"claude-3-5-haiku-20241022",
-		"claude-3-opus-20240229",
-		"claude-3-sonnet-20240229",
-		"claude-3-haiku-20240307",
-	}, nil
+	return modellist.Fetch(ctx, p.client, p.baseURL+"/v1/models", p.setHeaders)
 }

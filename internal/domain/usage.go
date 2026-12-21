@@ -7,19 +7,34 @@ import (
 
 // UsageLog 使用记录领域实体。
 type UsageLog struct {
-	ID           int64     `json:"id"`
-	UserID       int64     `json:"userId"`
-	APIKeyID     *int64    `json:"apiKeyId,omitempty"`
-	Model        string    `json:"model"`
-	Provider     string    `json:"provider"`
-	InputTokens  int       `json:"inputTokens"`
-	OutputTokens int       `json:"outputTokens"`
-	LatencyMs    int       `json:"latencyMs"`
-	StatusCode   int       `json:"statusCode"`
-	ClientIP     string    `json:"clientIp,omitempty"`
-	UserAgent    string    `json:"userAgent,omitempty"`
-	RequestID    string    `json:"requestId,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
+	TierAboveTokens  *int      `json:"tierAboveTokens,omitempty"`
+	Cost             *float64  `json:"cost,omitempty"`
+	ID               int64     `json:"id"`
+	UserID           int64     `json:"userId"`
+	APIKeyID         *int64    `json:"apiKeyId,omitempty"`
+	APIKeyName       string    `json:"apiKeyName,omitempty"`
+	APIKeyMasked     string    `json:"apiKeyMasked,omitempty"`
+	ChannelID        int64     `json:"channelId,omitempty"`
+	ChannelName      string    `json:"channelName,omitempty"`
+	ReasoningEffort  string    `json:"reasoningEffort,omitempty"`
+	ThinkingMode     string    `json:"thinkingMode,omitempty"`
+	ThinkingBudget   int       `json:"thinkingBudget,omitempty"`
+	CachedTokens     *int      `json:"cachedTokens,omitempty"`
+	CacheWriteTokens *int      `json:"cacheWriteTokens,omitempty"`
+	FirstTokenMs     *int      `json:"firstTokenMs,omitempty"`
+	IsStream         *bool     `json:"isStream,omitempty"`
+	ErrorMessage     string    `json:"errorMessage,omitempty"`
+	Model            string    `json:"model"`
+	ClientProtocol   string    `json:"clientProtocol,omitempty"`
+	Provider         string    `json:"provider"`
+	InputTokens      int       `json:"inputTokens"`
+	OutputTokens     int       `json:"outputTokens"`
+	LatencyMs        int       `json:"latencyMs"`
+	StatusCode       int       `json:"statusCode"`
+	ClientIP         string    `json:"clientIp,omitempty"`
+	UserAgent        string    `json:"userAgent,omitempty"`
+	RequestID        string    `json:"requestId,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
 }
 
 // TotalTokens 返回总 Token 数。

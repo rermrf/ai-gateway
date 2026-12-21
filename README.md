@@ -83,10 +83,10 @@ cd ai-gateway
 ```bash
 # 1. 初始化数据库
 mysql -u root -p -e "CREATE DATABASE ai_gateway CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-mysql -u root -p ai_gateway < scripts/migrations/001_init.sql
 
 # 2. 配置环境变量
 cp .env.example .env
+# 编辑 .env，设置数据库连接信息和 JWT_SECRET
 # 编辑 .env 文件，设置 DB_PASSWORD 和 JWT_SECRET
 
 # 3. 启动服务
@@ -94,6 +94,18 @@ cp .env.example .env
 ```
 
 服务将在 `http://localhost:8081` 启动。访问管理后台进行配置。
+
+### 首次登录管理员
+
+网关首次连接空用户库时自动创建已激活的 `admin`。初始密码随机生成，数据库仅保存 bcrypt 哈希。请在**网关首次启动日志**中查找 `initial_admin_password`。本机运行 Go 时查看终端或 IDE 控制台。网关也在 Compose 中运行时，可执行：
+
+```bash
+docker compose logs ai-gateway | grep initial_admin_password
+```
+
+用 `admin` 和该密码登录，在「设置 → 修改密码」中立即改密。初始密码在改密前有效。请限制日志访问权限，避免将含有密码的日志转发到共享系统。
+
+密码仅在创建成功时输出一次。重启、升级已有用户的数据库或删除管理员都不会重置密码或重新创建管理员。多实例部署时请查看执行初始化的实例日志。
 
 ---
 
@@ -105,8 +117,7 @@ cp .env.example .env
 # 创建数据库
 mysql -u root -p -e "CREATE DATABASE ai_gateway CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 
-# 运行迁移脚本
-mysql -u root -p ai_gateway < scripts/migrations/001_init.sql
+# 网关启动时自动建表，无需执行历史 SQL 脚本
 ```
 
 ### 3. 配置服务
@@ -203,7 +214,7 @@ export JWT_SECRET="your_jwt_secret"
 go run cmd/server/main.go --config=./config/config.yaml
 
 # 方式二：使用 Makefile
-make run
+make run-config
 
 # 方式三：构建后运行
 make build
@@ -215,7 +226,7 @@ make build
 ### 6. 创建用户和 API Key
 
 ```bash
-# 注册用户
+# 注册普通用户，等待管理员审核通过后再登录
 curl -X POST http://localhost:8081/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{
@@ -468,6 +479,7 @@ ai-gateway/
 ### 核心表
 
 - **users**: 用户表
+- **bootstrap_steps**: 一次性初始化记录
 - **api_keys**: API 密钥表
 - **wallets**: 钱包余额表
 - **wallet_transactions**: 钱包交易记录
@@ -478,7 +490,7 @@ ai-gateway/
 - **load_balance_members**: 负载均衡成员
 - **model_rates**: 模型费率配置
 
-详细的表结构请参考 `scripts/migrations/001_init.sql`。
+详细的表结构请参考 `internal/repository/dao` 中的模型和 `internal/ioc/db.go` 中的迁移列表。
 
 ## 🔧 开发
 

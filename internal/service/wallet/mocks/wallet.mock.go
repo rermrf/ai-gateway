@@ -36,17 +36,17 @@ func (m *MockService) EXPECT() *MockServiceMockRecorder {
 }
 
 // Deduct mocks base method.
-func (m *MockService) Deduct(ctx context.Context, userID int64, inputTokens, outputTokens int, modelName string) error {
+func (m *MockService) Deduct(ctx context.Context, log *domain.UsageLog, totalCost float64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Deduct", ctx, userID, inputTokens, outputTokens, modelName)
+	ret := m.ctrl.Call(m, "Deduct", ctx, log, totalCost)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // Deduct indicates an expected call of Deduct.
-func (mr *MockServiceMockRecorder) Deduct(ctx, userID, inputTokens, outputTokens, modelName interface{}) *gomock.Call {
+func (mr *MockServiceMockRecorder) Deduct(ctx, log, totalCost interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Deduct", reflect.TypeOf((*MockService)(nil).Deduct), ctx, userID, inputTokens, outputTokens, modelName)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Deduct", reflect.TypeOf((*MockService)(nil).Deduct), ctx, log, totalCost)
 }
 
 // GetBalance mocks base method.
@@ -64,6 +64,21 @@ func (mr *MockServiceMockRecorder) GetBalance(ctx, userID interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBalance", reflect.TypeOf((*MockService)(nil).GetBalance), ctx, userID)
 }
 
+// GetPlatformSummary mocks base method.
+func (m *MockService) GetPlatformSummary(ctx context.Context) (*domain.WalletSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetPlatformSummary", ctx)
+	ret0, _ := ret[0].(*domain.WalletSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetPlatformSummary indicates an expected call of GetPlatformSummary.
+func (mr *MockServiceMockRecorder) GetPlatformSummary(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPlatformSummary", reflect.TypeOf((*MockService)(nil).GetPlatformSummary), ctx)
+}
+
 // GetTransactions mocks base method.
 func (m *MockService) GetTransactions(ctx context.Context, userID int64, page, size int) ([]domain.WalletTransaction, int64, error) {
 	m.ctrl.T.Helper()
@@ -78,6 +93,21 @@ func (m *MockService) GetTransactions(ctx context.Context, userID int64, page, s
 func (mr *MockServiceMockRecorder) GetTransactions(ctx, userID, page, size interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTransactions", reflect.TypeOf((*MockService)(nil).GetTransactions), ctx, userID, page, size)
+}
+
+// GetUserSummary mocks base method.
+func (m *MockService) GetUserSummary(ctx context.Context, userID int64) (*domain.WalletSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserSummary", ctx, userID)
+	ret0, _ := ret[0].(*domain.WalletSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserSummary indicates an expected call of GetUserSummary.
+func (mr *MockServiceMockRecorder) GetUserSummary(ctx, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserSummary", reflect.TypeOf((*MockService)(nil).GetUserSummary), ctx, userID)
 }
 
 // HasBalance mocks base method.

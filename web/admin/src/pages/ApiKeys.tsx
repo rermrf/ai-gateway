@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { apiKeyApi, adminApiKeyApi } from '@/api' // Import adminApiKeyApi
-import type { CreateAPIKeyRequest } from '@/types'
+import { Plus, Trash2, Pencil, Copy } from 'lucide-react'
+import { toast } from 'sonner'
+
+import { apiKeyApi, adminApiKeyApi } from '@/api'
+import type { APIKey } from '@/types'
+import { ApiKeyEditor } from '@/components/ApiKeyEditor'
+import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Plus, Trash2, Check, X, Copy } from 'lucide-react'
 
 interface ApiKeysProps {
     mode?: 'user' | 'admin'
@@ -14,43 +17,41 @@ interface ApiKeysProps {
 export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
     const isAdmin = mode === 'admin'
     const queryClient = useQueryClient()
-    const [showForm, setShowForm] = useState(false)
+    const { user } = useAuth()
+    const [editor, setEditor] = useState<APIKey | 'new' | null>(null)
     const [newKey, setNewKey] = useState<string | null>(null)
-    const [formData, setFormData] = useState<CreateAPIKeyRequest>({
-        name: '',
-        enabled: true,
-        quota: undefined,
-        expiresAt: undefined
-    })
-
-    const { data: keys, isLoading } = useQuery({
-        queryKey: ['api-keys', mode],
+    const { data: keys, isLoading, isError } = useQuery({
+        queryKey: ['api-keys', mode, user?.id],
         queryFn: isAdmin ? adminApiKeyApi.list : apiKeyApi.list,
-    })
-
-    const createMutation = useMutation({
-        mutationFn: apiKeyApi.create,
-        onSuccess: (data) => {
-            queryClient.invalidateQueries({ queryKey: ['api-keys', mode] })
-            setNewKey(data.key)
-            setFormData({ name: '', enabled: true, quota: undefined, expiresAt: undefined })
-        },
+        staleTime: 0,
     })
 
     const deleteMutation = useMutation({
         mutationFn: isAdmin ? adminApiKeyApi.delete : apiKeyApi.delete,
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['api-keys', mode] })
+            queryClient.invalidateQueries({ queryKey: ['api-keys'] })
         },
     })
 
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault()
-        createMutation.mutate(formData)
-    }
-
-    const copyToClipboard = (text: string) => {
-        navigator.clipboard.writeText(text)
+    const copyKey = async (keyOrId: string | number) => {
+        if (!navigator.clipboard) {
+            toast.error('浏览器无法访问剪贴板，请使用 HTTPS 或 localhost')
+            return
+        }
+        try {
+            if (typeof keyOrId === 'string') {
+                await navigator.clipboard.writeText(keyOrId)
+            } else if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+                // 在点击事件中立即发起写入，避免等待接口时丢失浏览器的用户手势权限。
+                const text = apiKeyApi.reveal(keyOrId).then(key => new Blob([key], { type: 'text/plain' }))
+                await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })])
+            } else {
+                await navigator.clipboard.writeText(await apiKeyApi.reveal(keyOrId))
+            }
+            toast.success('完整密钥已复制')
+        } catch {
+            toast.error('复制失败，请检查网络和剪贴板权限后重试')
+        }
     }
 
     return (
@@ -58,7 +59,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
             <div className="flex items-center justify-between">
                 <h2 className="text-2xl font-bold">{isAdmin ? '系统密钥管理' : 'API 密钥管理'}</h2>
                 {!isAdmin && (
-                    <Button onClick={() => { setShowForm(true); setNewKey(null) }} disabled={showForm}>
+                    <Button onClick={() => { setEditor('new'); setNewKey(null) }}>
                         <Plus className="mr-2 h-4 w-4" />
                         创建密钥
                     </Button>
@@ -73,18 +74,21 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                     </CardHeader>
                     <CardContent>
                         <p className="text-sm text-green-600 mb-2">
-                            请立即复制此密钥，它将不会再次显示：
+                            完整密钥仅在此处显示，之后可点击列表中的密钥复制。
                         </p>
                         <div className="flex items-center gap-2 p-3 bg-white rounded-md border">
-                            <code className="flex-1 font-mono text-sm">{newKey}</code>
-                            <Button size="sm" variant="outline" onClick={() => copyToClipboard(newKey)}>
+                            <button type="button" className="flex-1 cursor-pointer break-all text-left font-mono text-sm"
+                                onClick={() => copyKey(newKey)} title="复制完整密钥">
+                                {newKey}
+                            </button>
+                            <Button size="sm" variant="outline" aria-label="复制新密钥" onClick={() => copyKey(newKey)}>
                                 <Copy className="h-4 w-4" />
                             </Button>
                         </div>
                         <Button
                             className="mt-4"
                             variant="outline"
-                            onClick={() => { setNewKey(null); setShowForm(false) }}
+                            onClick={() => setNewKey(null)}
                         >
                             完成
                         </Button>
@@ -92,76 +96,16 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                 </Card>
             )}
 
-            {showForm && !newKey && !isAdmin && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle>创建 API 密钥</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={handleSubmit} className="space-y-4">
-                            <div>
-                                <label className="text-sm font-medium">名称</label>
-                                <Input
-                                    value={formData.name}
-                                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                    placeholder="my-api-key"
-                                    required
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="text-sm font-medium">额度限制 (留空为无限)</label>
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        value={formData.quota || ''}
-                                        onChange={(e) => setFormData({
-                                            ...formData,
-                                            quota: e.target.value ? parseFloat(e.target.value) : undefined
-                                        })}
-                                        placeholder="例如: 100.00"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium">过期时间</label>
-                                    <Input
-                                        type="datetime-local"
-                                        value={formData.expiresAt ? new Date(formData.expiresAt).toISOString().slice(0, 16) : ''}
-                                        onChange={(e) => setFormData({
-                                            ...formData,
-                                            expiresAt: e.target.value ? new Date(e.target.value).toISOString() : undefined
-                                        })}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                                <label className="text-sm font-medium">启用状态</label>
-                                <input
-                                    type="checkbox"
-                                    checked={formData.enabled ?? true}
-                                    onChange={(e) => setFormData({ ...formData, enabled: e.target.checked })}
-                                    className="h-4 w-4"
-                                />
-                                <span className="text-sm text-muted-foreground">
-                                    {(formData.enabled ?? true) ? '启用' : '禁用'}
-                                </span>
-                            </div>
-                            <div className="flex gap-2">
-                                <Button type="submit" disabled={createMutation.isPending}>
-                                    <Check className="mr-2 h-4 w-4" />
-                                    创建
-                                </Button>
-                                <Button type="button" variant="outline" onClick={() => setShowForm(false)}>
-                                    <X className="mr-2 h-4 w-4" />
-                                    取消
-                                </Button>
-                            </div>
-                        </form>
-                    </CardContent>
-                </Card>
+            {editor && !isAdmin && (
+                <ApiKeyEditor
+                    apiKey={editor === 'new' ? undefined : editor}
+                    onClose={() => setEditor(null)}
+                    onSaved={value => {
+                        setEditor(null)
+                        setNewKey(value ?? null)
+                        queryClient.invalidateQueries({ queryKey: ['api-keys'] })
+                    }}
+                />
             )}
 
             <Card>
@@ -171,17 +115,20 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                 <CardContent>
                     {isLoading ? (
                         <div className="text-center py-8 text-muted-foreground">加载中...</div>
+                    ) : isError ? (
+                        <div className="py-8 text-center text-destructive">密钥加载失败，请刷新重试</div>
                     ) : !keys?.length ? (
                         <div className="text-center py-8 text-muted-foreground">暂无 API 密钥</div>
                     ) : (
                         <div className="overflow-x-auto">
-                            <table className="w-full">
+                            <table className="w-full whitespace-nowrap text-sm [&_td]:pr-5 [&_th]:pr-5">
                                 <thead>
                                     <tr className="border-b text-left text-sm text-muted-foreground">
                                         <th className="pb-3 font-medium">名称</th>
                                         <th className="pb-3 font-medium">密钥</th>
                                         <th className="pb-3 font-medium">状态</th>
                                         <th className="pb-3 font-medium">额度使用 (已用 / 总额)</th>
+                                        <th className="pb-3 font-medium">访问限制</th>
                                         <th className="pb-3 font-medium">有效期</th>
                                         <th className="pb-3 font-medium">创建时间</th>
                                         <th className="pb-3 font-medium">操作</th>
@@ -192,7 +139,18 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                         <tr key={key.id} className="border-b last:border-0">
                                             <td className="py-3 font-medium">{key.name}</td>
                                             <td className="py-3 font-mono text-sm text-muted-foreground">
-                                                {key.key}
+                                                {isAdmin ? key.key : (
+                                                    <button
+                                                        type="button"
+                                                        className="inline-flex cursor-pointer items-center gap-2 rounded py-1 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                                                        title="点击复制完整密钥"
+                                                        aria-label={`复制 ${key.name} 的完整密钥`}
+                                                        onClick={() => copyKey(key.id)}
+                                                    >
+                                                        {key.key}
+                                                        <Copy className="h-3.5 w-3.5" />
+                                                    </button>
+                                                )}
                                             </td>
                                             <td className="py-3">
                                                 <span
@@ -206,7 +164,16 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                             </td>
                                             <td className="py-3 text-sm">
                                                 {key.quota === null ? (
-                                                    <span className="text-green-600">无限</span>
+                                                    <span className="group relative inline-flex items-center">
+                                                        <button type="button" aria-describedby={`used-${key.id}`}
+                                                            className="cursor-help text-green-700 underline decoration-dotted underline-offset-4 dark:text-green-400">
+                                                            无限
+                                                        </button>
+                                                        <span id={`used-${key.id}`} role="tooltip"
+                                                            className="pointer-events-none invisible absolute left-full z-10 ml-2 rounded-md bg-foreground px-2.5 py-1.5 text-xs tabular-nums text-background shadow-md group-hover:visible group-focus-within:visible">
+                                                            已用额度 {key.usedAmount.toFixed(4)}
+                                                        </span>
+                                                    </span>
                                                 ) : (
                                                     <span>
                                                         {key.usedAmount.toFixed(4)} / {key.quota.toFixed(2)}
@@ -216,6 +183,10 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                                     </span>
                                                 )}
                                             </td>
+                                            <td className="py-3 text-xs text-muted-foreground">
+                                                <div title={key.allowedIps?.join('、')}>IP · {key.allowedIps?.length ? `${key.allowedIps.length} 条` : '不限'}</div>
+                                                <div title={key.allowedModels?.join('、')}>模型 · {key.allowedModels?.length ? `${key.allowedModels.length} 个` : '不限'}</div>
+                                            </td>
                                             <td className="py-3 text-sm text-muted-foreground">
                                                 {key.expiresAt ? new Date(key.expiresAt).toLocaleString() : '永久有效'}
                                             </td>
@@ -223,8 +194,15 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                                 {new Date(key.createdAt).toLocaleString()}
                                             </td>
                                             <td className="py-3">
+                                                {!isAdmin && (
+                                                    <Button size="sm" variant="ghost" aria-label={`编辑 ${key.name}`}
+                                                        onClick={() => { setNewKey(null); setEditor(key) }}>
+                                                        <Pencil className="mr-1.5 h-4 w-4" />编辑
+                                                    </Button>
+                                                )}
                                                 <Button
                                                     size="sm"
+                                                    aria-label={`删除 ${key.name}`}
                                                     variant="ghost"
                                                     onClick={() => {
                                                         if (confirm('确定要删除此密钥吗？')) {

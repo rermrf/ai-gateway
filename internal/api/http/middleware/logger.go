@@ -13,6 +13,7 @@ import (
 func Logger(l logger.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
+		c.Set("request_started_at", start)
 		path := c.Request.URL.Path
 		query := c.Request.URL.RawQuery
 

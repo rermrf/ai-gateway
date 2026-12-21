@@ -35,6 +35,13 @@ func NewAuthHandler(
 	}
 }
 
+// RegisterRoutes 注册注册和登录路由。
+func (h *AuthHandler) RegisterRoutes(server *gin.Engine) {
+	g := server.Group("/api/auth")
+	g.POST("/register", h.Register)
+	g.POST("/login", h.Login)
+}
+
 // RegisterRequest 注册请求。
 type RegisterRequest struct {
 	Username string `json:"username" binding:"required,min=3,max=32"`

@@ -10,17 +10,19 @@ import (
 
 // APIKey 是网关 API 密钥的数据库模型。
 type APIKey struct {
-	ID         int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID     int64      `gorm:"index;not null" json:"userId"`
-	Key        string     `gorm:"uniqueIndex;size:128;not null" json:"key"` // 原始 Key (通常不存，但此处为了展示暂存)
-	KeyHash    string     `gorm:"uniqueIndex;size:128;not null" json:"-"`   // Key 的哈希值，用于验证
-	Name       string     `gorm:"size:64;not null" json:"name"`
-	Enabled    bool       `gorm:"default:true;index" json:"enabled"`
-	Quota      *float64   `gorm:"default:null" json:"quota"`   // 额度限制
-	UsedAmount float64    `gorm:"default:0" json:"usedAmount"` // 已使用额度
-	ExpiresAt  *time.Time `gorm:"default:null" json:"expiresAt,omitempty"`
-	LastUsedAt *time.Time `gorm:"default:null" json:"lastUsedAt,omitempty"`
-	CreatedAt  time.Time  `gorm:"autoCreateTime" json:"createdAt"`
+	ID            int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID        int64      `gorm:"index;not null" json:"userId"`
+	Key           string     `gorm:"uniqueIndex;size:128;not null" json:"key"` // 原始 Key (通常不存，但此处为了展示暂存)
+	KeyHash       string     `gorm:"uniqueIndex;size:128;not null" json:"-"`   // Key 的哈希值，用于验证
+	Name          string     `gorm:"size:64;not null" json:"name"`
+	Enabled       *bool      `gorm:"default:true;index" json:"enabled"`
+	Quota         *float64   `gorm:"default:null" json:"quota"` // 额度限制
+	AllowedIPs    []string   `gorm:"column:allowed_ips;type:json;serializer:json" json:"allowedIps"`
+	AllowedModels []string   `gorm:"column:allowed_models;type:json;serializer:json" json:"allowedModels"`
+	UsedAmount    float64    `gorm:"default:0" json:"usedAmount"` // 已使用额度
+	ExpiresAt     *time.Time `gorm:"default:null" json:"expiresAt,omitempty"`
+	LastUsedAt    *time.Time `gorm:"default:null" json:"lastUsedAt,omitempty"`
+	CreatedAt     time.Time  `gorm:"autoCreateTime" json:"createdAt"`
 }
 
 // TableName 返回 APIKey 的表名。
@@ -56,7 +58,9 @@ func (d *GormAPIKeyDAO) Create(ctx context.Context, k *APIKey) error {
 }
 
 func (d *GormAPIKeyDAO) Update(ctx context.Context, k *APIKey) error {
-	return d.db.WithContext(ctx).Save(k).Error
+	// 不写回密钥、归属或累计用量，避免覆盖并发扣费。
+	return d.db.WithContext(ctx).Model(&APIKey{}).Where("id = ? AND user_id = ?", k.ID, k.UserID).
+		Select("Name", "Enabled", "Quota", "ExpiresAt", "AllowedIPs", "AllowedModels").Updates(k).Error
 }
 
 func (d *GormAPIKeyDAO) Delete(ctx context.Context, id int64) error {

@@ -6,6 +6,7 @@ package modelratemocks
 
 import (
 	domain "ai-gateway/internal/domain"
+	modelrate "ai-gateway/internal/service/modelrate"
 	context "context"
 	reflect "reflect"
 
@@ -33,6 +34,21 @@ func NewMockService(ctrl *gomock.Controller) *MockService {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockService) EXPECT() *MockServiceMockRecorder {
 	return m.recorder
+}
+
+// Catalog mocks base method.
+func (m *MockService) Catalog(ctx context.Context) ([]modelrate.CatalogPrice, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Catalog", ctx)
+	ret0, _ := ret[0].([]modelrate.CatalogPrice)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Catalog indicates an expected call of Catalog.
+func (mr *MockServiceMockRecorder) Catalog(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Catalog", reflect.TypeOf((*MockService)(nil).Catalog), ctx)
 }
 
 // Create mocks base method.
@@ -107,6 +123,21 @@ func (m *MockService) List(ctx context.Context) ([]domain.ModelRate, error) {
 func (mr *MockServiceMockRecorder) List(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockService)(nil).List), ctx)
+}
+
+// Resolve mocks base method.
+func (m *MockService) Resolve(ctx context.Context, modelName string) (domain.ModelRate, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Resolve", ctx, modelName)
+	ret0, _ := ret[0].(domain.ModelRate)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Resolve indicates an expected call of Resolve.
+func (mr *MockServiceMockRecorder) Resolve(ctx, modelName interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Resolve", reflect.TypeOf((*MockService)(nil).Resolve), ctx, modelName)
 }
 
 // Update mocks base method.

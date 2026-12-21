@@ -41,17 +41,19 @@ func NewAPIKeyRepository(apiKeyDAO dao.APIKeyDAO, cache cache.APIKeyCache) APIKe
 // toDAO 将 domain.APIKey 转换为 dao.APIKey。
 func (r *apiKeyRepository) toDAO(key *domain.APIKey) *dao.APIKey {
 	return &dao.APIKey{
-		ID:         key.ID,
-		UserID:     key.UserID,
-		Key:        key.Key,
-		KeyHash:    key.KeyHash,
-		Name:       key.Name,
-		Enabled:    key.Enabled,
-		Quota:      key.Quota,
-		UsedAmount: key.UsedAmount,
-		ExpiresAt:  key.ExpiresAt,
-		LastUsedAt: key.LastUsedAt,
-		CreatedAt:  key.CreatedAt,
+		ID:            key.ID,
+		UserID:        key.UserID,
+		Key:           key.Key,
+		KeyHash:       key.KeyHash,
+		Name:          key.Name,
+		Enabled:       &key.Enabled,
+		Quota:         key.Quota,
+		AllowedIPs:    key.AllowedIPs,
+		AllowedModels: key.AllowedModels,
+		UsedAmount:    key.UsedAmount,
+		ExpiresAt:     key.ExpiresAt,
+		LastUsedAt:    key.LastUsedAt,
+		CreatedAt:     key.CreatedAt,
 	}
 }
 
@@ -61,17 +63,19 @@ func (r *apiKeyRepository) toDomain(key *dao.APIKey) *domain.APIKey {
 		return nil
 	}
 	return &domain.APIKey{
-		ID:         key.ID,
-		UserID:     key.UserID,
-		Key:        key.Key,
-		KeyHash:    key.KeyHash,
-		Name:       key.Name,
-		Enabled:    key.Enabled,
-		Quota:      key.Quota,
-		UsedAmount: key.UsedAmount,
-		ExpiresAt:  key.ExpiresAt,
-		LastUsedAt: key.LastUsedAt,
-		CreatedAt:  key.CreatedAt,
+		ID:            key.ID,
+		UserID:        key.UserID,
+		Key:           key.Key,
+		KeyHash:       key.KeyHash,
+		Name:          key.Name,
+		Enabled:       key.Enabled != nil && *key.Enabled,
+		Quota:         key.Quota,
+		AllowedIPs:    key.AllowedIPs,
+		AllowedModels: key.AllowedModels,
+		UsedAmount:    key.UsedAmount,
+		ExpiresAt:     key.ExpiresAt,
+		LastUsedAt:    key.LastUsedAt,
+		CreatedAt:     key.CreatedAt,
 	}
 }
 
@@ -117,28 +121,12 @@ func (r *apiKeyRepository) GetByID(ctx context.Context, id int64) (*domain.APIKe
 }
 
 func (r *apiKeyRepository) GetByKey(ctx context.Context, key string) (*domain.APIKey, error) {
-	// 1. 尝试从缓存获取
-	if r.cache != nil {
-		cached, err := r.cache.Get(ctx, key)
-		if err == nil && cached != nil {
-			return cached, nil
-		}
-	}
-
-	// 2. 从数据库获取
+	// IP、模型权限和累计用量可随时变更，鉴权使用数据库的当前值，避免旧缓存放行。
 	daoKey, err := r.dao.GetByKey(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	domainKey := r.toDomain(daoKey)
-
-	// 3. 写入缓存
-	if r.cache != nil && domainKey != nil {
-		// 忽略缓存设置错误
-		_ = r.cache.Set(ctx, domainKey)
-	}
-
-	return domainKey, nil
+	return r.toDomain(daoKey), nil
 }
 
 func (r *apiKeyRepository) List(ctx context.Context) ([]domain.APIKey, error) {
@@ -170,7 +158,7 @@ func (r *apiKeyRepository) Validate(ctx context.Context, key string) (bool, *dom
 	if err != nil {
 		return false, nil, err
 	}
-	if daoKey == nil || !daoKey.Enabled {
+	if daoKey == nil || daoKey.Enabled == nil || !*daoKey.Enabled {
 		return false, nil, nil
 	}
 	if daoKey.ExpiresAt != nil && daoKey.ExpiresAt.Before(time.Now()) {

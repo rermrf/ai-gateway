@@ -89,7 +89,8 @@ type ChatRequest struct {
 	Tools []ToolDefinition `json:"tools,omitempty"`
 
 	// 工具选择策略
-	ToolChoice *ToolChoice `json:"tool_choice,omitempty"`
+	ToolChoice        *ToolChoice `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool       `json:"parallel_tool_calls,omitempty"`
 
 	// 是否流式传输响应
 	Stream bool `json:"stream"`
@@ -109,6 +110,12 @@ type ChatRequest struct {
 	// 扩展思考配置（Anthropic 特有）
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// 网关选定的实际渠道，仅用于内部统计。
+	ChannelID   int64  `json:"-"`
+	ChannelName string `json:"-"`
+	ChannelType string `json:"-"`
+
 	// 提供商特定的元数据（用于透传）
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
@@ -125,9 +132,11 @@ const (
 
 // TokenUsage 表示令牌消耗统计数据。
 type TokenUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	CachedTokens     *int `json:"cached_tokens,omitempty"`
+	CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
 }
 
 // ChatResponse 表示统一的聊天补全响应。
@@ -151,13 +160,22 @@ type ChatResponse struct {
 	Provider string `json:"-"`
 }
 
+// ToolCallDelta 中的参数是原始增量，只有同一索引的全部分片拼接后才是完整 JSON。
+type ToolCallDelta struct {
+	Index     int    `json:"index"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments"`
+}
+
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
 	// 增量类型
 	Type string `json:"type"` // "content", "tool_use", "thinking", "done"
 
 	// 内容增量
-	Content *ContentPart `json:"content,omitempty"`
+	Content   *ContentPart    `json:"content,omitempty"`
+	ToolCalls []ToolCallDelta `json:"tool_calls,omitempty"`
 
 	// 最终分块
 	FinishReason FinishReason `json:"finish_reason,omitempty"`

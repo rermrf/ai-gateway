@@ -106,6 +106,14 @@ function App() {
               </RequireAuth>
             } />
 
+            <Route path="/usage-logs" element={
+              <RequireAuth>
+                <Layout>
+                  <AuditLogs key="user" scope="user" />
+                </Layout>
+              </RequireAuth>
+            } />
+
             <Route path="/admin/api-keys" element={
               <RequireAuth roles={['admin']}>
                 <Layout>
@@ -125,7 +133,7 @@ function App() {
             <Route path="/admin/audit-logs" element={
               <RequireAuth roles={['admin']}>
                 <Layout>
-                  <AuditLogs />
+                  <AuditLogs key="admin" scope="admin" />
                 </Layout>
               </RequireAuth>
             } />

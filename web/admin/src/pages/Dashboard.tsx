@@ -1,153 +1,145 @@
 import { useQuery } from '@tanstack/react-query'
+import { Activity, Building2, Clock, Database, Key, RefreshCw, Users, Wallet } from 'lucide-react'
+
+import { dashboardApi, modelApi, userApi } from '@/api'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { dashboardApi, userApi, modelApi } from '@/api'
-import { Users, Key, Activity, DollarSign, Database } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
+import type { WalletSummary } from '@/types'
+
+const dollars = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 8,
+})
+
+interface BalancePanelProps {
+    platform?: boolean
+    summary?: WalletSummary
+    loading: boolean
+    failed: boolean
+}
+
+function BalancePanel({ platform = false, summary, loading, failed }: BalancePanelProps) {
+    const Icon = platform ? Building2 : Wallet
+    const title = platform ? '平台汇总' : '我的钱包'
+    return (
+        <Card aria-label={title} className="min-w-0">
+            <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
+                <CardTitle className="flex items-center gap-2 text-base">
+                    <Icon className={platform ? 'h-5 w-5 text-blue-600' : 'h-5 w-5 text-emerald-600'} />
+                    {title}
+                </CardTitle>
+                <span className="text-xs text-muted-foreground">USD</span>
+            </CardHeader>
+            <CardContent>
+                {loading ? (
+                    <div className="h-14 animate-pulse rounded bg-muted" />
+                ) : failed || !summary ? (
+                    <p role="alert" className="text-sm text-destructive">余额加载失败，请刷新重试</p>
+                ) : (
+                    <dl className="grid gap-4 sm:grid-cols-2">
+                        <div className="min-w-0">
+                            <dt className="text-sm text-muted-foreground">{platform ? '平台总余额' : '当前余额'}</dt>
+                            <dd className="mt-1 break-all text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {dollars.format(summary.balance)}
+                            </dd>
+                        </div>
+                        <div className="min-w-0 sm:border-l sm:pl-5">
+                            <dt className="text-sm text-muted-foreground">{platform ? '所有用户累计已用' : '累计已用余额'}</dt>
+                            <dd className="mt-1 break-all text-2xl font-semibold tabular-nums">
+                                {dollars.format(summary.usedBalance)}
+                            </dd>
+                        </div>
+                    </dl>
+                )}
+            </CardContent>
+        </Card>
+    )
+}
 
 export function Dashboard() {
     const { user } = useAuth()
     const isAdmin = user?.role === 'admin'
-
-    // Admin query
-    const { data: adminStats, isLoading: isAdminLoading, error: adminError } = useQuery({
-        queryKey: ['admin-stats'],
+    const wallet = useQuery({
+        queryKey: ['wallet-summary', user?.id],
+        queryFn: userApi.getWalletSummary,
+        enabled: !!user?.id,
+        staleTime: 0,
+    })
+    const adminStats = useQuery({
+        queryKey: ['admin-stats', user?.id],
         queryFn: dashboardApi.getStats,
         enabled: isAdmin,
+        staleTime: 0,
     })
-
-    // User query
-    const { data: userStats, isLoading: isUserLoading, error: userError } = useQuery({
-        queryKey: ['user-stats'],
+    const userStats = useQuery({
+        queryKey: ['user-stats', user?.id],
         queryFn: userApi.getUsage,
-        enabled: !isAdmin,
+        enabled: !!user?.id && !isAdmin,
+        staleTime: 0,
     })
 
-    const isLoading = isAdmin ? isAdminLoading : isUserLoading
-    const error = isAdmin ? adminError : userError
-
-    if (isLoading) {
-        return (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                {[1, 2, 3, 4].map((i) => (
-                    <Card key={i} className="animate-pulse">
-                        <CardHeader className="flex flex-row items-center justify-between pb-2">
-                            <div className="h-4 w-20 rounded bg-muted" />
-                            <div className="h-8 w-8 rounded bg-muted" />
-                        </CardHeader>
-                        <CardContent>
-                            <div className="h-8 w-16 rounded bg-muted" />
-                        </CardContent>
-                    </Card>
-                ))}
-            </div>
-        )
-    }
-
-    if (error) {
-        return (
-            <div className="p-4 text-red-500 bg-red-50 border border-red-200 rounded-md">
-                加载统计数据失败: {(error as Error).message}
-            </div>
-        )
-    }
-
-    const cards = isAdmin ? [
+    const stats = isAdmin ? adminStats : userStats
+    const usage = isAdmin ? adminStats.data?.usage : userStats.data
+    const refreshing = wallet.isFetching || stats.isFetching
+    const cards = [
+        ...(isAdmin ? [
+            { title: '总用户数', value: adminStats.data?.userCount, icon: Users, color: 'text-blue-500 bg-blue-500/10' },
+            { title: 'API 密钥数', value: adminStats.data?.apiKeyCount, icon: Key, color: 'text-orange-500 bg-orange-500/10' },
+        ] : []),
+        { title: '总请求数', value: usage?.totalRequests, icon: Activity, color: 'text-green-500 bg-green-500/10' },
         {
-            title: '总用户数',
-            value: adminStats?.userCount ?? 0,
-            icon: Users,
-            color: 'text-blue-500',
-            bgColor: 'bg-blue-500/10',
+            title: isAdmin ? '总消耗 Token' : '消耗 Token',
+            value: usage && usage.totalInputTokens + usage.totalOutputTokens,
+            icon: Database, color: 'text-purple-500 bg-purple-500/10',
         },
-        {
-            title: 'API 密钥数',
-            value: adminStats?.apiKeyCount ?? 0,
-            icon: Key,
-            color: 'text-orange-500',
-            bgColor: 'bg-orange-500/10',
-        },
-        {
-            title: '总请求数',
-            value: adminStats?.usage?.totalRequests ?? 0,
-            icon: Activity,
-            color: 'text-green-500',
-            bgColor: 'bg-green-500/10',
-        },
-        {
-            title: '总消耗 Token',
-            value: ((adminStats?.usage?.totalInputTokens ?? 0) + (adminStats?.usage?.totalOutputTokens ?? 0)).toLocaleString(),
-            icon: Database,
-            color: 'text-purple-500',
-            bgColor: 'bg-purple-500/10',
-        },
-    ] : [
-        {
-            title: '总请求数',
-            value: userStats?.totalRequests ?? 0,
-            icon: Activity,
-            color: 'text-green-500',
-            bgColor: 'bg-green-500/10',
-        },
-        {
-            title: '消耗 Token',
-            value: ((userStats?.totalInputTokens ?? 0) + (userStats?.totalOutputTokens ?? 0)).toLocaleString(),
-            icon: Database,
-            color: 'text-purple-500',
-            bgColor: 'bg-purple-500/10',
-        },
-        {
-            title: '平均延迟',
-            value: `${userStats?.avgLatencyMs ?? 0}ms`,
-            icon: Activity,
-            color: 'text-yellow-500', // Changed icon/color since cost isn't ready
-            bgColor: 'bg-yellow-500/10',
-        },
+        ...(!isAdmin ? [
+            { title: '平均延迟', value: usage && `${usage.avgLatencyMs} ms`, icon: Clock, color: 'text-yellow-600 bg-yellow-500/10' },
+        ] : []),
     ]
 
     return (
         <div className="space-y-6">
-            <h2 className="text-3xl font-bold tracking-tight">仪表盘</h2>
-
-            {/* 统计卡片 */}
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                {cards.map((card) => {
-                    const Icon = card.icon
-                    return (
-                        <Card key={card.title}>
-                            <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">
-                                    {card.title}
-                                </CardTitle>
-                                <div className={`rounded-full p-2 ${card.bgColor}`}>
-                                    <Icon className={`h-4 w-4 ${card.color}`} />
-                                </div>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-2xl font-bold">{card.value}</div>
-                            </CardContent>
-                        </Card>
-                    )
-                })}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 className="text-2xl font-bold tracking-tight">欢迎回来，{user?.username}</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">累计已用为钱包扣费减去退款，不含充值。</p>
+                </div>
+                <Button variant="outline" size="sm" disabled={refreshing} onClick={() => {
+                    wallet.refetch()
+                    stats.refetch()
+                }}>
+                    <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />刷新
+                </Button>
             </div>
 
-            {/* 欢迎信息 */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>欢迎回来, {user?.username}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <p className="text-muted-foreground">
-                        {isAdmin
-                            ? "作为管理员，您可以管理系统用户、配置 AI 提供商和路由规则，并查看全局使用情况。"
-                            : "在这里您可以查看 API 使用情况，管理您的 API 密钥。"}
-                    </p>
-                </CardContent>
-            </Card>
+            <div className={isAdmin ? 'grid gap-4 xl:grid-cols-2' : 'grid gap-4'}>
+                {isAdmin && <BalancePanel platform summary={adminStats.data?.platformWallet} loading={adminStats.isLoading} failed={adminStats.isError} />}
+                <BalancePanel summary={wallet.data} loading={wallet.isLoading} failed={wallet.isError} />
+            </div>
 
-            {/* 用户可用模型列表 (仅限普通用户) */}
-            {!isAdmin && (
-                <AvailableModels />
-            )}
+            <section className="space-y-3">
+                <h3 className="text-lg font-semibold">{isAdmin ? '平台使用统计' : '我的使用统计'}</h3>
+                {stats.isError ? (
+                    <p role="alert" className="text-sm text-destructive">统计数据加载失败，请刷新重试</p>
+                ) : (
+                    <div className={`grid gap-4 md:grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+                        {cards.map(({ title, value, icon: Icon, color }) => (
+                            <Card key={title}>
+                                <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
+                                    <CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle>
+                                    <span className={`rounded-full p-2 ${color}`}><Icon className="h-4 w-4" /></span>
+                                </CardHeader>
+                                <CardContent className="text-2xl font-bold tabular-nums">
+                                    {stats.isLoading ? <div className="h-8 w-16 animate-pulse rounded bg-muted" /> : value?.toLocaleString() ?? '—'}
+                                </CardContent>
+                            </Card>
+                        ))}
+                    </div>
+                )}
+            </section>
+            {!isAdmin && <AvailableModels />}
         </div>
     )
 }
@@ -158,49 +150,23 @@ function AvailableModels() {
         queryFn: modelApi.listAvailable,
     })
 
-    const { data: wallet } = useQuery({
-        queryKey: ['my-wallet'],
-        queryFn: userApi.getWallet,
-    })
-
     if (isLoading) return <div className="text-muted-foreground">加载模型中...</div>
     if (error) return <div className="text-red-500">加载模型失败</div>
 
     return (
-        <div className="grid gap-6 md:grid-cols-2">
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <DollarSign className="h-5 w-5 text-green-600" />
-                        当前余额
-                    </CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="text-3xl font-bold text-green-700">
-                        ${wallet?.balance?.toFixed(4) || '0.0000'}
-                    </div>
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <Database className="h-5 w-5 text-blue-600" />
-                        可用模型列表
-                    </CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap gap-2">
-                        {models?.map(model => (
-                            <div key={model} className="px-3 py-1 bg-secondary rounded-full text-sm font-medium">
-                                {model}
-                            </div>
-                        ))}
-                        {!models?.length && <div className="text-muted-foreground">暂无可用模型</div>}
-                    </div>
-                </CardContent>
-            </Card>
-        </div>
+        <Card>
+            <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                    <Database className="h-5 w-5 text-blue-600" />
+                    可用模型列表
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-2">
+                {models?.map(model => (
+                    <span key={model} className="rounded-full bg-secondary px-3 py-1 text-sm font-medium">{model}</span>
+                ))}
+                {!models?.length && <div className="text-muted-foreground">暂无可用模型</div>}
+            </CardContent>
+        </Card>
     )
 }
-

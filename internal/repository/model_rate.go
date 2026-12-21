@@ -35,11 +35,12 @@ func (r *modelRateRepository) toDomain(daoRate *dao.ModelRate) *domain.ModelRate
 		return nil
 	}
 	return &domain.ModelRate{
+		Tiers:           daoRate.Tiers,
 		ID:              daoRate.ID,
 		ModelPattern:    daoRate.ModelPattern,
 		PromptPrice:     daoRate.PromptPrice,
 		CompletionPrice: daoRate.CompletionPrice,
-		Enabled:         daoRate.Enabled,
+		Enabled:         daoRate.Enabled != nil && *daoRate.Enabled,
 		CreatedAt:       daoRate.CreatedAt,
 		UpdatedAt:       daoRate.UpdatedAt,
 	}
@@ -50,11 +51,12 @@ func (r *modelRateRepository) toDAO(domainRate *domain.ModelRate) *dao.ModelRate
 		return nil
 	}
 	return &dao.ModelRate{
+		Tiers:           domainRate.Tiers,
 		ID:              domainRate.ID,
 		ModelPattern:    domainRate.ModelPattern,
 		PromptPrice:     domainRate.PromptPrice,
 		CompletionPrice: domainRate.CompletionPrice,
-		Enabled:         domainRate.Enabled,
+		Enabled:         &domainRate.Enabled,
 		CreatedAt:       domainRate.CreatedAt,
 		UpdatedAt:       domainRate.UpdatedAt,
 	}
@@ -67,7 +69,6 @@ func (r *modelRateRepository) Create(ctx context.Context, rate *domain.ModelRate
 	}
 	rate.ID = daoRate.ID
 	rate.CreatedAt = daoRate.CreatedAt
-	rate.UpdatedAt = daoRate.UpdatedAt
 	rate.UpdatedAt = daoRate.UpdatedAt
 
 	if r.cache != nil {

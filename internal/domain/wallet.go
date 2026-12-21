@@ -2,6 +2,12 @@ package domain
 
 import "time"
 
+// WalletSummary 汇总当前余额和累计净消费（扣费减退款）。
+type WalletSummary struct {
+	Balance     float64 `json:"balance"`
+	UsedBalance float64 `json:"usedBalance"`
+}
+
 // Wallet 用户钱包
 type Wallet struct {
 	ID        int64     `json:"id"`

@@ -12,6 +12,7 @@ import {
     LogOut,
     User,
     Shield,
+    History,
     Trophy
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -29,6 +30,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         { path: '/load-balance', label: '负载均衡', icon: Scale, roles: ['admin'] },
         { path: '/model-rates', label: '模型费率', icon: Coins, roles: ['admin'] },
         { path: '/api-keys', label: '我的密钥', icon: Key, roles: ['admin', 'user'] },
+        { path: '/usage-logs', label: '使用记录', icon: History, roles: ['admin', 'user'] },
         { path: '/admin/api-keys', label: '系统密钥', icon: Key, roles: ['admin'] },
         { path: '/admin/users', label: '用户管理', icon: Users, roles: ['admin'] },
         { path: '/admin/audit-logs', label: '审计日志', icon: Shield, roles: ['admin'] },

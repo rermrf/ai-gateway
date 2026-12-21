@@ -17,9 +17,11 @@ import type {
     ChangePasswordRequest,
     UsageStats,
     DailyUsage,
+    CatalogPrice,
     ModelRate,
     CreateModelRateRequest,
     Wallet,
+    WalletSummary,
     WalletTransaction,
     ModelWithPricing,
 
@@ -81,8 +83,17 @@ export const userApi = {
     },
 
     createKey: async (data: CreateAPIKeyRequest): Promise<{ data: APIKey; key: string }> => {
-        const res = await apiClient.post<{ data: APIKey; key: string }>('/user/api-keys', data)
-        return res.data
+        const res = await apiClient.post<ApiResponse<{ data: APIKey; key: string }>>('/user/api-keys', data)
+        return res.data.data
+    },
+
+    updateKey: async (id: number, data: CreateAPIKeyRequest): Promise<void> => {
+        await apiClient.put(`/user/api-keys/${id}`, data)
+    },
+
+    revealKey: async (id: number): Promise<string> => {
+        const res = await apiClient.post<ApiResponse<{ key: string }>>(`/user/api-keys/${id}/reveal`)
+        return res.data.data.key
     },
 
     deleteKey: async (id: number): Promise<void> => {
@@ -91,6 +102,11 @@ export const userApi = {
 
     getWallet: async (): Promise<Wallet> => {
         const res = await apiClient.get<ApiResponse<Wallet>>('/user/wallet')
+        return res.data.data
+    },
+
+    getWalletSummary: async (): Promise<WalletSummary> => {
+        const res = await apiClient.get<ApiResponse<WalletSummary>>('/user/wallet/summary')
         return res.data.data
     },
 
@@ -113,6 +129,8 @@ export const userApi = {
 export const apiKeyApi = {
     list: userApi.listKeys,
     create: userApi.createKey,
+    update: userApi.updateKey,
+    reveal: userApi.revealKey,
     delete: userApi.deleteKey,
 }
 
@@ -128,6 +146,16 @@ interface UserResponse {
 // ========== Admin API (Providers) ==========
 
 export const providerApi = {
+    fetchModels: async (
+        { type, baseURL, apiKey }: Pick<CreateProviderRequest, 'type' | 'baseURL' | 'apiKey'>,
+        signal: AbortSignal,
+    ): Promise<string[]> => {
+        const res = await apiClient.post<ApiResponse<{ models: string[] }>>(
+            '/admin/providers/fetch-models', { type, baseURL, apiKey }, { signal },
+        )
+        return res.data.data.models
+    },
+
     list: async (): Promise<Provider[]> => {
         const res = await apiClient.get<ApiResponse<Provider[]>>('/admin/providers')
         return res.data.data
@@ -202,6 +230,13 @@ export const loadBalanceApi = {
 // ========== Admin API (Model Rates) ==========
 
 export const modelRateApi = {
+    catalog: async (signal: AbortSignal): Promise<CatalogPrice[]> => {
+        const res = await apiClient.get<ApiResponse<CatalogPrice[]>>('/admin/model-rates/catalog', {
+            signal, timeout: 20000,
+        })
+        return res.data.data
+    },
+
     list: async (): Promise<ModelRate[]> => {
         const res = await apiClient.get<ApiResponse<ModelRate[]>>('/admin/model-rates')
         return res.data.data

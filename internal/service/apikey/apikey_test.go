@@ -32,7 +32,7 @@ func TestService_Create(t *testing.T) {
 			return nil
 		})
 
-		apiKey, fullKey, err := svc.Create(ctx, 1, "test-key", nil, nil, nil)
+		apiKey, fullKey, err := svc.Create(ctx, 1, domain.APIKeySettings{Name: "test-key"})
 		assert.NoError(t, err)
 		assert.NotNil(t, apiKey)
 		assert.NotEmpty(t, fullKey)
@@ -146,4 +146,50 @@ func TestService_Delete(t *testing.T) {
 		assert.Error(t, err)
 		assert.True(t, errors.Is(err, errs.ErrAPIKeyNotFound))
 	})
+}
+
+func TestRevealMyKey(t *testing.T) {
+	repo := mocks.NewMockAPIKeyRepository(gomock.NewController(t))
+	svc := NewService(repo, logger.NewNopLogger())
+	ctx := t.Context()
+	key := domain.APIKey{ID: 1, UserID: 100, Key: "sample-test-value"}
+
+	repo.EXPECT().ListByUserID(ctx, key.UserID).Return([]domain.APIKey{key}, nil)
+	listed, err := svc.ListByUserID(ctx, key.UserID)
+	assert.NoError(t, err)
+	assert.Equal(t, key.MaskKey(), listed[0].Key)
+
+	repo.EXPECT().GetByID(ctx, key.ID).Return(&key, nil).Times(2)
+	full, err := svc.Reveal(ctx, key.UserID, key.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, key.Key, full)
+
+	full, err = svc.Reveal(ctx, 200, key.ID)
+	assert.ErrorIs(t, err, errs.ErrAPIKeyNotOwned)
+	assert.Empty(t, full)
+
+	repo.EXPECT().GetByID(ctx, key.ID).Return(nil, nil)
+	full, err = svc.Reveal(ctx, key.UserID, key.ID)
+	assert.ErrorIs(t, err, errs.ErrAPIKeyNotFound)
+	assert.Empty(t, full)
+}
+
+func TestUpdateKeySettings(t *testing.T) {
+	repo := mocks.NewMockAPIKeyRepository(gomock.NewController(t))
+	svc := NewService(repo, logger.NewNopLogger())
+	ctx := t.Context()
+	key := &domain.APIKey{ID: 9, UserID: 21, Key: "example", Name: "before", Enabled: true, UsedAmount: 5}
+	repo.EXPECT().GetByID(ctx, key.ID).Return(key, nil).Times(3)
+	settings := domain.APIKeySettings{Name: "after", AllowedModels: []string{"test"}}
+	assert.ErrorIs(t, svc.Update(ctx, 22, key.ID, settings), errs.ErrAPIKeyNotOwned)
+	assert.ErrorIs(t, svc.Update(ctx, 21, key.ID, domain.APIKeySettings{Name: "after", AllowedIPs: []string{"bad"}}), errs.ErrInvalidParameter)
+	repo.EXPECT().Update(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, saved *domain.APIKey) error {
+		assert.Equal(t, "example", saved.Key)
+		assert.Equal(t, 5.0, saved.UsedAmount)
+		assert.Equal(t, "after", saved.Name)
+		assert.True(t, saved.Enabled)
+		assert.Equal(t, []string{"test"}, saved.AllowedModels)
+		return nil
+	})
+	assert.NoError(t, svc.Update(ctx, 21, key.ID, settings))
 }

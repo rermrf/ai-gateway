@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -79,11 +80,18 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 			return
 		}
 
-		// 将 API key 信息存储到上下文中，供后续处理器使用
-		c.Set("api_key", key)
+		if !apiKey.AllowsIP(c.ClientIP()) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{
+				"message": "此密钥不允许当前 IP 访问", "type": "permission_error",
+			}})
+			return
+		}
+		// 只保留调用所需的信息，不在上下文中传递密钥明文。
+		c.Set("api_key_models", apiKey.AllowedModels)
 		c.Set("api_key_id", apiKey.ID)
 		c.Set("user_id", apiKey.UserID)
 		c.Set("api_key_name", apiKey.Name)
+		c.Set("api_key_masked", apiKey.MaskKey())
 
 		// 异步记录使用情况（不阻塞请求）
 		go func() {
@@ -98,4 +106,10 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// ModelAllowed 对客户端请求的模型 ID 精确匹配，先于路由别名转换和上游请求。
+func ModelAllowed(c *gin.Context, model string) bool {
+	allowed := c.GetStringSlice("api_key_models")
+	return len(allowed) == 0 || slices.Contains(allowed, model)
 }

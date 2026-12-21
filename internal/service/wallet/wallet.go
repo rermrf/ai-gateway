@@ -11,13 +11,14 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
-	"ai-gateway/internal/service/modelrate"
 )
 
 // Service 钱包服务接口
 //
 //go:generate mockgen -source=./wallet.go -destination=./mocks/wallet.mock.go -package=walletmocks Service
 type Service interface {
+	GetUserSummary(ctx context.Context, userID int64) (*domain.WalletSummary, error)
+	GetPlatformSummary(ctx context.Context) (*domain.WalletSummary, error)
 	GetBalance(ctx context.Context, userID int64) (*domain.Wallet, error)
 	GetTransactions(ctx context.Context, userID int64, page, size int) ([]domain.WalletTransaction, int64, error)
 
@@ -25,28 +26,36 @@ type Service interface {
 	TopUp(ctx context.Context, userID int64, amount float64, referenceID string) error
 
 	// Deduct 扣费
-	Deduct(ctx context.Context, userID int64, inputTokens, outputTokens int, modelName string) error
+	Deduct(ctx context.Context, log *domain.UsageLog, totalCost float64) error
 
 	// HasBalance 检查用户是否有充足余额
 	HasBalance(ctx context.Context, userID int64) (bool, error)
 }
 
 type service struct {
-	walletRepo   repository.WalletRepository
-	modelRateSvc modelrate.Service
-	logger       logger.Logger
+	walletRepo repository.WalletRepository
+	logger     logger.Logger
 }
 
 func NewService(
 	walletRepo repository.WalletRepository,
-	modelRateSvc modelrate.Service,
 	l logger.Logger,
 ) Service {
 	return &service{
-		walletRepo:   walletRepo,
-		modelRateSvc: modelRateSvc,
-		logger:       l.With(logger.String("service", "wallet")),
+		walletRepo: walletRepo,
+		logger:     l.With(logger.String("service", "wallet")),
 	}
+}
+
+func (s *service) GetUserSummary(ctx context.Context, userID int64) (*domain.WalletSummary, error) {
+	if userID <= 0 {
+		return nil, errs.ErrUnauthorized
+	}
+	return s.walletRepo.Summary(ctx, &userID)
+}
+
+func (s *service) GetPlatformSummary(ctx context.Context) (*domain.WalletSummary, error) {
+	return s.walletRepo.Summary(ctx, nil)
 }
 
 func (s *service) GetBalance(ctx context.Context, userID int64) (*domain.Wallet, error) {
@@ -120,22 +129,8 @@ func (s *service) TopUp(ctx context.Context, userID int64, amount float64, refer
 	return s.walletRepo.CreateTransaction(ctx, tx)
 }
 
-func (s *service) Deduct(ctx context.Context, userID int64, inputTokens, outputTokens int, modelName string) error {
-	// 1. 获取费率 (Price Per 1M tokens)
-	promptPrice, completionPrice, err := s.modelRateSvc.GetRateForModel(ctx, modelName)
-	if err != nil {
-		s.logger.Error("failed to get model rate", logger.Error(err))
-		// Fail open or closed? Here we fail open with 0 cost if error, but typically we want to charge.
-		// Given defaults are handled in service, err here is db error.
-		promptPrice = 0
-		completionPrice = 0
-	}
-
-	// Cost formula: (input / 1M * promptPrice) + (output / 1M * completionPrice)
-	inputCost := (float64(inputTokens) / 1_000_000.0) * promptPrice
-	outputCost := (float64(outputTokens) / 1_000_000.0) * completionPrice
-	totalCost := inputCost + outputCost
-
+func (s *service) Deduct(ctx context.Context, log *domain.UsageLog, totalCost float64) error {
+	userID := log.UserID
 	if totalCost <= 0 {
 		return nil
 	}
@@ -149,17 +144,7 @@ func (s *service) Deduct(ctx context.Context, userID int64, inputTokens, outputT
 		return errs.ErrWalletNotFound
 	}
 
-	// 3. 扣费
-	// 3. 扣费
-	s.logger.Info("deducting wallet",
-		logger.Int64("userID", userID),
-		logger.Float64("cost", totalCost), // Any? Go logger.Float64 doesn't exist yet? No, fields.go usually has Int64. Let's check if Float64 exists. User didn't ask to add Float64. I should use Any or add Float64. Let's use Any for now or add Float64. I'll use Any for safety as I didn't verify Float64 exists in fields.go previous read. Wait, fields.go read showed Int64 but not Float64. I added Int, Duration, Time. So Float64 is missing. I will use Any.
-		logger.String("model", modelName),
-		logger.Int("inputTokens", inputTokens),
-		logger.Int("outputTokens", outputTokens),
-		logger.Any("promptPrice", promptPrice),
-		logger.Any("completionPrice", completionPrice),
-	)
+	s.logger.Info("deducting wallet", logger.Int64("userID", userID), logger.Float64("cost", totalCost), logger.String("model", log.Model))
 
 	balanceBefore := wallet.Balance
 	if err := s.walletRepo.UpdateBalance(ctx, wallet.ID, -totalCost); err != nil {
@@ -172,8 +157,8 @@ func (s *service) Deduct(ctx context.Context, userID int64, inputTokens, outputT
 		Amount:        -totalCost,
 		BalanceBefore: balanceBefore,
 		BalanceAfter:  balanceBefore - totalCost,
-		ReferenceID:   "", // Could pass RequestID
-		Description:   fmt.Sprintf("Usage: %s (In:%d, Out:%d)", modelName, inputTokens, outputTokens),
+		ReferenceID:   log.RequestID,
+		Description:   fmt.Sprintf("Usage: %s (In:%d, Out:%d)", log.Model, log.InputTokens, log.OutputTokens),
 	}
 
 	return s.walletRepo.CreateTransaction(ctx, tx)

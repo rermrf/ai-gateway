@@ -66,6 +66,8 @@ export interface CreateLoadBalanceGroupRequest {
 
 // API Key 类型定义
 export interface APIKey {
+    allowedIps?: string[] | null
+    allowedModels?: string[] | null
     id: number
     key: string
     name: string
@@ -77,6 +79,8 @@ export interface APIKey {
 }
 
 export interface CreateAPIKeyRequest {
+    allowedIps?: string[]
+    allowedModels?: string[]
     name: string
     enabled?: boolean
     quota?: number
@@ -88,6 +92,7 @@ export interface DashboardStats {
     userCount: number
     apiKeyCount: number
     usage: UsageStats
+    platformWallet: WalletSummary
 }
 
 // API 响应类型
@@ -152,7 +157,26 @@ export interface DailyUsage {
 }
 // ========== Model Rate ==========
 
+export interface RateTier {
+    aboveTokens: number
+    promptPrice: number
+    completionPrice: number
+}
+
+export interface CatalogPrice {
+    tiers?: RateTier[] | null
+    providerId: string
+    provider: string
+    modelId: string
+    name: string
+    input: number
+    output: number
+    tiered?: boolean
+    deprecated?: boolean
+}
+
 export interface ModelRate {
+    tiers?: RateTier[] | null
     id: number
     modelPattern: string
     promptPrice: number
@@ -163,6 +187,7 @@ export interface ModelRate {
 }
 
 export interface CreateModelRateRequest {
+    tiers?: RateTier[] | null
     modelPattern: string
     promptPrice: number
     completionPrice: number
@@ -170,12 +195,18 @@ export interface CreateModelRateRequest {
 }
 
 export interface ModelWithPricing {
+    tiers?: RateTier[] | null
     modelName: string
     promptPrice: number
     completionPrice: number
 }
 
 // ========== Wallet ==========
+
+export interface WalletSummary {
+    balance: number
+    usedBalance: number
+}
 
 export interface Wallet {
     id: number
@@ -203,9 +234,24 @@ export interface TopUpRequest {
 // ========== Audit Logs ==========
 
 export interface UsageLog {
+    tierAboveTokens?: number
+    cost?: number
     id: number
     userId: number
     apiKeyId?: number
+    apiKeyName?: string
+    apiKeyMasked?: string
+    channelId?: number
+    channelName?: string
+    clientProtocol?: string
+    reasoningEffort?: string
+    thinkingMode?: string
+    thinkingBudget?: number
+    cachedTokens?: number
+    cacheWriteTokens?: number
+    firstTokenMs?: number
+    isStream?: boolean
+    errorMessage?: string
     model: string
     provider: string
     inputTokens: number

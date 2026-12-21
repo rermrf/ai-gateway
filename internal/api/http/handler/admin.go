@@ -15,6 +15,7 @@ import (
 	"ai-gateway/internal/pkg/ginx"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/apikey"
+	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
@@ -27,6 +28,7 @@ import (
 
 // AdminHandler 处理管理后台 API 请求。
 type AdminHandler struct {
+	jwtAuth        gin.HandlerFunc
 	providerSvc    provider.Service
 	routingRuleSvc routingrule.Service
 	loadBalanceSvc loadbalance.Service
@@ -50,9 +52,11 @@ func NewAdminHandler(
 	gatewaySvc gateway.GatewayService,
 	modelRateSvc modelrate.Service,
 	walletSvc wallet.Service,
+	authService *auth.AuthService,
 	l logger.Logger,
 ) *AdminHandler {
 	return &AdminHandler{
+		jwtAuth:        middleware.JWTAuth(authService),
 		providerSvc:    providerSvc,
 		routingRuleSvc: routingRuleSvc,
 		loadBalanceSvc: loadBalanceSvc,
@@ -66,7 +70,83 @@ func NewAdminHandler(
 	}
 }
 
+// RegisterRoutes 注册管理员接口路由。
+func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
+	g := server.Group("/api/admin", h.jwtAuth, middleware.RequireAdmin())
+
+	// Provider 管理
+	g.GET("/providers", h.ListProviders)
+	g.POST("/providers", h.CreateProvider)
+	g.POST("/providers/fetch-models", h.FetchProviderModels)
+	g.GET("/providers/:id", h.GetProvider)
+	g.PUT("/providers/:id", h.UpdateProvider)
+	g.DELETE("/providers/:id", h.DeleteProvider)
+
+	// 路由规则管理
+	g.GET("/routing-rules", h.ListRoutingRules)
+	g.POST("/routing-rules", h.CreateRoutingRule)
+	g.PUT("/routing-rules/:id", h.UpdateRoutingRule)
+	g.DELETE("/routing-rules/:id", h.DeleteRoutingRule)
+
+	// 负载均衡管理
+	g.GET("/load-balance-groups", h.ListLoadBalanceGroups)
+	g.POST("/load-balance-groups", h.CreateLoadBalanceGroup)
+	g.PUT("/load-balance-groups/:id", h.UpdateLoadBalanceGroup)
+	g.DELETE("/load-balance-groups/:id", h.DeleteLoadBalanceGroup)
+
+	// 模型费率管理
+	g.GET("/model-rates", h.ListModelRates)
+	g.GET("/model-rates/catalog", h.ModelRateCatalog)
+	g.POST("/model-rates", h.CreateModelRate)
+	g.PUT("/model-rates/:id", h.UpdateModelRate)
+	g.DELETE("/model-rates/:id", h.DeleteModelRate)
+
+	// 钱包管理 (管理员充值)
+	g.POST("/users/:id/top-up", h.TopUpUserWallet)
+	g.GET("/users/:id/wallet", h.GetUserWallet)
+
+	// API Key 管理（全局）
+	g.GET("/api-keys", h.ListAPIKeys)
+	g.DELETE("/api-keys/:id", h.DeleteAPIKey)
+
+	// 用户管理
+	g.GET("/users", h.ListUsers)
+	g.GET("/users/:id", h.GetUser)
+	g.PUT("/users/:id", h.UpdateUser)
+	g.DELETE("/users/:id", h.DeleteUser)
+
+	// 仪表盘统计
+	g.GET("/dashboard/stats", h.DashboardStats)
+
+	// 全局使用统计
+	g.GET("/usage/global", h.GetGlobalUsage)
+
+	// 审计日志列表
+	g.GET("/usage-logs", h.ListUsageLogs)
+
+	// 使用量排行榜
+	g.GET("/usage/leaderboard", h.GetUsageLeaderboard)
+}
+
 // --- Provider 管理 API ---
+
+func (h *AdminHandler) FetchProviderModels(c *gin.Context) {
+	var req struct {
+		Type    string `json:"type" binding:"required,oneof=openai anthropic"`
+		BaseURL string `json:"baseURL" binding:"required,max=256"`
+		APIKey  string `json:"apiKey" binding:"required,max=512"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "请检查供应商类型、Base URL 和 API Key")
+		return
+	}
+	models, err := h.providerSvc.FetchModels(c.Request.Context(), req.Type, req.BaseURL, req.APIKey)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	ginx.OK(c, gin.H{"models": models, "total": len(models)})
+}
 
 // ListProviders 获取所有提供商列表。
 func (h *AdminHandler) ListProviders(c *gin.Context) {
@@ -566,10 +646,18 @@ func (h *AdminHandler) DashboardStats(c *gin.Context) {
 		h.logger.Error("failed to get global stats", logger.Error(err))
 	}
 
+	platformWallet, err := h.walletSvc.GetPlatformSummary(c.Request.Context())
+	if err != nil {
+		h.logger.Error("failed to get platform wallet summary", logger.Error(err))
+		ginx.FromErr(c, err)
+		return
+	}
+
 	ginx.OK(c, gin.H{
-		"userCount":   userCount,
-		"apiKeyCount": keyCount,
-		"usage":       stats,
+		"platformWallet": platformWallet,
+		"userCount":      userCount,
+		"apiKeyCount":    keyCount,
+		"usage":          stats,
 	})
 }
 
@@ -597,12 +685,43 @@ func (h *AdminHandler) GetGlobalUsage(c *gin.Context) {
 	ginx.OK(c, stats)
 }
 
-// --- Mode Rate 管理 API ---
+// ModelRateCatalog 获取可选的 models.dev 参考定价，不修改本地费率。
+func (h *AdminHandler) ModelRateCatalog(c *gin.Context) {
+	prices, err := h.modelRateSvc.Catalog(c.Request.Context())
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	ginx.OK(c, prices)
+}
+
+// --- 模型费率管理 API ---
+type rateTierRequest struct {
+	AboveTokens     int      `json:"aboveTokens" binding:"gt=0"`
+	PromptPrice     *float64 `json:"promptPrice" binding:"required,gte=0"`
+	CompletionPrice *float64 `json:"completionPrice" binding:"required,gte=0"`
+}
+
 type CreateModelRateRequest struct {
-	ModelPattern    string  `json:"modelPattern" binding:"required"`
-	PromptPrice     float64 `json:"promptPrice"`
-	CompletionPrice float64 `json:"completionPrice"`
-	Enabled         bool    `json:"enabled"`
+	Tiers           []rateTierRequest `json:"tiers" binding:"dive"`
+	ModelPattern    string            `json:"modelPattern" binding:"required"`
+	PromptPrice     *float64          `json:"promptPrice" binding:"required,gte=0"`
+	CompletionPrice *float64          `json:"completionPrice" binding:"required,gte=0"`
+	Enabled         bool              `json:"enabled"`
+}
+
+func (req CreateModelRateRequest) apply(rate *domain.ModelRate) {
+	rate.ModelPattern = req.ModelPattern
+	rate.PromptPrice = *req.PromptPrice
+	rate.CompletionPrice = *req.CompletionPrice
+	rate.Enabled = req.Enabled
+	// 旧版客户端省略 tiers 时保留原配置，显式提交 [] 才清空。
+	if req.Tiers != nil {
+		rate.Tiers = make([]domain.RateTier, len(req.Tiers))
+		for i, t := range req.Tiers {
+			rate.Tiers[i] = domain.RateTier{AboveTokens: t.AboveTokens, PromptPrice: *t.PromptPrice, CompletionPrice: *t.CompletionPrice}
+		}
+	}
 }
 
 // ListModelRates 获取所有模型费率。
@@ -624,13 +743,8 @@ func (h *AdminHandler) CreateModelRate(c *gin.Context) {
 		return
 	}
 
-	rate := &domain.ModelRate{
-		ModelPattern:    req.ModelPattern,
-		PromptPrice:     req.PromptPrice,
-		CompletionPrice: req.CompletionPrice,
-		Enabled:         req.Enabled,
-	}
-
+	rate := &domain.ModelRate{}
+	req.apply(rate)
 	if err := h.modelRateSvc.Create(c.Request.Context(), rate); err != nil {
 		h.logger.Error("failed to create model rate", logger.Error(err))
 		ginx.FromErr(c, err)
@@ -665,11 +779,7 @@ func (h *AdminHandler) UpdateModelRate(c *gin.Context) {
 		return
 	}
 
-	rate.ModelPattern = req.ModelPattern
-	rate.PromptPrice = req.PromptPrice
-	rate.CompletionPrice = req.CompletionPrice
-	rate.Enabled = req.Enabled
-
+	req.apply(rate)
 	if err := h.modelRateSvc.Update(c.Request.Context(), rate); err != nil {
 		h.logger.Error("failed to update model rate", logger.Error(err))
 		ginx.FromErr(c, err)
@@ -751,43 +861,6 @@ func (h *AdminHandler) GetUserWallet(c *gin.Context) {
 }
 
 // --- 审计日志 API ---
-
-// ListUsageLogs 获取审计日志列表。
-func (h *AdminHandler) ListUsageLogs(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	if pageSize > 100 {
-		pageSize = 100
-	}
-
-	filters := make(map[string]interface{})
-	if str := c.Query("userId"); str != "" {
-		if id, err := strconv.ParseInt(str, 10, 64); err == nil {
-			filters["user_id"] = id
-		}
-	}
-	if str := c.Query("apiKeyId"); str != "" {
-		if id, err := strconv.ParseInt(str, 10, 64); err == nil {
-			filters["api_key_id"] = id
-		}
-	}
-	if ip := c.Query("clientIp"); ip != "" {
-		filters["client_ip"] = ip
-	}
-
-	logs, total, err := h.usageSvc.ListLogs(c.Request.Context(), page, pageSize, filters)
-	if err != nil {
-		h.logger.Error("failed to list usage logs", logger.Error(err))
-		ginx.FromErr(c, err)
-		return
-	}
-	ginx.OK(c, gin.H{
-		"data":  logs,
-		"total": total,
-		"page":  page,
-		"size":  pageSize,
-	})
-}
 
 // GetUsageLeaderboard 获取使用量排行榜。
 func (h *AdminHandler) GetUsageLeaderboard(c *gin.Context) {

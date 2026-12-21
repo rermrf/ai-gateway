@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"strings"
 
-	"ai-gateway/internal/pkg/logger"
-
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers/modellist"
 )
 
 // Provider 为 OpenAI API 实现 Provider 接口。
@@ -35,7 +35,7 @@ func NewProvider(apiKey, baseURL string, client *http.Client, l logger.Logger) *
 	}
 	return &Provider{
 		apiKey:  apiKey,
-		baseURL: baseURL,
+		baseURL: strings.TrimRight(baseURL, "/"),
 		client:  client,
 		logger:  l.With(logger.String("provider", "openai")),
 	}
@@ -49,6 +49,7 @@ func (p *Provider) SupportsVision() bool    { return true }
 
 // OpenAI API 类型
 type chatRequest struct {
+	ReasoningEffort   string          `json:"reasoning_effort,omitempty"`
 	Model             string          `json:"model"`
 	Messages          []message       `json:"messages"`
 	Stream            bool            `json:"stream,omitempty"`
@@ -113,6 +114,7 @@ type function struct {
 }
 
 type toolCall struct {
+	Index    *int         `json:"index,omitempty"`
 	ID       string       `json:"id"`
 	Type     string       `json:"type"`
 	Function functionCall `json:"function"`
@@ -139,9 +141,21 @@ type choice struct {
 }
 
 type usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	PromptCacheHitTokens *int `json:"prompt_cache_hit_tokens"`
+	PromptTokens         int  `json:"prompt_tokens"`
+	CompletionTokens     int  `json:"completion_tokens"`
+	TotalTokens          int  `json:"total_tokens"`
+}
+
+func (u *usage) tokens() *domain.TokenUsage {
+	cached := u.PromptTokensDetails.CachedTokens
+	if cached == nil {
+		cached = u.PromptCacheHitTokens
+	}
+	return &domain.TokenUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens, CachedTokens: cached}
 }
 
 // Chat 发送非流式聊天请求。
@@ -216,23 +230,30 @@ func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-c
 	}
 
 	ch := make(chan domain.StreamDelta, 100)
-	go p.readStream(resp.Body, ch)
+	go p.readStream(ctx, resp.Body, ch)
 
 	return ch, nil
 }
 
-func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) {
+func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<- domain.StreamDelta) {
 	defer close(ch)
 	defer body.Close()
 
 	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 4096), 4<<20)
+	// 上游可能在 finish_reason 之后单独发送 usage，最后只发一次 done。
+	done := domain.StreamDelta{Type: "done"}
+	hasTools := false
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		line, ok := strings.CutPrefix(scanner.Text(), "data:")
+		if !ok {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(line)
 		if data == "[DONE]" {
+			if hasTools && done.FinishReason == "" {
+				done.FinishReason = domain.FinishReasonToolCalls
+			}
 			break
 		}
 
@@ -241,71 +262,66 @@ func (p *Provider) readStream(body io.ReadCloser, ch chan<- domain.StreamDelta) 
 			p.logger.Warn("failed to parse SSE chunk", logger.Error(err))
 			continue
 		}
-
-		if len(chunk.Choices) > 0 {
-			delta := p.deltaFromChoice(&chunk.Choices[0], chunk.Usage)
-			ch <- delta
+		if u := chunk.Usage; u != nil {
+			done.Usage = u.tokens()
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		choice := chunk.Choices[0]
+		// 一个分块可能同时包含文本、多个调用及结束标记，必须先转发所有内容。
+		for _, delta := range streamDeltas(choice.Delta) {
+			hasTools = hasTools || len(delta.ToolCalls) > 0
+			select {
+			case ch <- delta:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if choice.FinishReason != "" {
+			done.FinishReason = domain.FinishReason(choice.FinishReason)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		p.logger.Warn("failed to read SSE stream", logger.Error(err))
+	}
+	if done.FinishReason != "" || done.Usage != nil {
+		select {
+		case ch <- done:
+		case <-ctx.Done():
 		}
 	}
 }
 
-func (p *Provider) deltaFromChoice(c *choice, u *usage) domain.StreamDelta {
-	delta := domain.StreamDelta{Type: "content"}
-
-	if c.Delta != nil {
-		// 处理思考内容 (DeepSeek R1 等模型)
-		if c.Delta.ReasoningContent != "" {
-			delta.Type = "thinking"
-			delta.Content = &domain.ContentPart{
-				Type:     domain.ContentTypeThinking,
-				Thinking: c.Delta.ReasoningContent,
-			}
-			return delta
-		}
-
-		// 处理常规文本内容
-		switch content := c.Delta.Content.(type) {
-		case string:
-			if content != "" {
-				delta.Content = &domain.ContentPart{
-					Type: domain.ContentTypeText,
-					Text: content,
-				}
-			}
-		}
-
-		// 处理工具调用
-		if len(c.Delta.ToolCalls) > 0 {
-			tc := c.Delta.ToolCalls[0]
-			delta.Type = "tool_use"
-			delta.Content = &domain.ContentPart{
-				Type:     domain.ContentTypeToolUse,
-				ToolID:   tc.ID,
-				ToolName: tc.Function.Name,
-			}
-			if tc.Function.Arguments != "" {
-				var args map[string]any
-				if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err == nil {
-					delta.Content.ToolInput = args
-				}
-			}
-		}
+func streamDeltas(m *message) []domain.StreamDelta {
+	if m == nil {
+		return nil
 	}
-
-	if c.FinishReason != "" {
-		delta.Type = "done"
-		delta.FinishReason = domain.FinishReason(c.FinishReason)
+	var deltas []domain.StreamDelta
+	if m.ReasoningContent != "" {
+		deltas = append(deltas, domain.StreamDelta{Type: "thinking", Content: &domain.ContentPart{
+			Type: domain.ContentTypeThinking, Thinking: m.ReasoningContent,
+		}})
 	}
-
-	if u != nil {
-		delta.Usage = &domain.TokenUsage{
-			PromptTokens:     u.PromptTokens,
-			CompletionTokens: u.CompletionTokens,
-			TotalTokens:      u.TotalTokens,
+	if text, _ := m.Content.(string); text != "" {
+		deltas = append(deltas, domain.StreamDelta{Type: "content", Content: &domain.ContentPart{
+			Type: domain.ContentTypeText, Text: text,
+		}})
+	}
+	if len(m.ToolCalls) > 0 {
+		calls := make([]domain.ToolCallDelta, 0, len(m.ToolCalls))
+		for i, tc := range m.ToolCalls {
+			index := i
+			if tc.Index != nil {
+				index = *tc.Index
+			}
+			calls = append(calls, domain.ToolCallDelta{
+				Index: index, ID: tc.ID, Name: tc.Function.Name, Arguments: tc.Function.Arguments,
+			})
 		}
+		deltas = append(deltas, domain.StreamDelta{Type: "tool_use", ToolCalls: calls})
 	}
-
-	return delta
+	return deltas
 }
 
 func (p *Provider) setHeaders(req *http.Request) {
@@ -315,17 +331,36 @@ func (p *Provider) setHeaders(req *http.Request) {
 
 func (p *Provider) toOpenAIRequest(req *domain.ChatRequest) *chatRequest {
 	oaiReq := &chatRequest{
-		Model:            req.Model,
-		MaxTokens:        req.MaxTokens,
-		Temperature:      req.Temperature,
-		TopP:             req.TopP,
-		Stop:             req.StopSequences,
-		PresencePenalty:  req.PresencePenalty,
-		FrequencyPenalty: req.FrequencyPenalty,
+		ReasoningEffort:   req.ReasoningEffort,
+		Model:             req.Model,
+		MaxTokens:         req.MaxTokens,
+		Temperature:       req.Temperature,
+		TopP:              req.TopP,
+		Stop:              req.StopSequences,
+		PresencePenalty:   req.PresencePenalty,
+		FrequencyPenalty:  req.FrequencyPenalty,
+		ParallelToolCalls: req.ParallelToolCalls,
 	}
 
 	// 转换消息
 	for _, m := range req.Messages {
+		// Anthropic 的一条 user 消息可能包含多个工具结果，OpenAI 需要逐条关联调用 ID。
+		if len(m.Content) > 1 && m.Role == domain.RoleUser {
+			var remaining []domain.ContentPart
+			for _, part := range m.Content {
+				if part.Type == domain.ContentTypeToolResult {
+					oaiReq.Messages = append(oaiReq.Messages, message{
+						Role: "tool", ToolCallID: part.ToolUseID, Content: part.Text,
+					})
+				} else {
+					remaining = append(remaining, part)
+				}
+			}
+			if len(remaining) == 0 {
+				continue
+			}
+			m.Content = remaining
+		}
 		oaiReq.Messages = append(oaiReq.Messages, p.toOpenAIMessage(m))
 	}
 
@@ -446,6 +481,10 @@ func (p *Provider) toOpenAIMessage(m domain.Message) message {
 					Type:     "image_url",
 					ImageURL: &imageURL{URL: url},
 				})
+			case domain.ContentTypeToolResult:
+				msg.Role = "tool"
+				msg.ToolCallID = part.ToolUseID
+				msg.Content = part.Text
 			case domain.ContentTypeToolUse:
 				// OpenAI 在 assistant 消息中使用 tool_calls
 				args, _ := json.Marshal(part.ToolInput)
@@ -457,10 +496,6 @@ func (p *Provider) toOpenAIMessage(m domain.Message) message {
 						Arguments: string(args),
 					},
 				})
-			case domain.ContentTypeToolResult:
-				msg.Role = "tool"
-				msg.ToolCallID = part.ToolUseID
-				msg.Content = part.Text
 			}
 		}
 		if len(parts) > 0 {
@@ -504,42 +539,13 @@ func (p *Provider) fromOpenAIResponse(resp *chatResponse) *domain.ChatResponse {
 	}
 
 	if resp.Usage != nil {
-		result.Usage = &domain.TokenUsage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		}
+		result.Usage = resp.Usage.tokens()
 	}
 
 	return result
 }
 
-// ListModels 返回可用模型列表。
+// ListModels 获取当前 API Key 对应的模型列表。
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", p.baseURL+"/models", nil)
-	if err != nil {
-		return nil, err
-	}
-	p.setHeaders(req)
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	var result struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-
-	models := make([]string, len(result.Data))
-	for i, m := range result.Data {
-		models[i] = m.ID
-	}
-	return models, nil
+	return modellist.Fetch(ctx, p.client, p.baseURL+"/models", p.setHeaders)
 }

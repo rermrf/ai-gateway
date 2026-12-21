@@ -26,6 +26,14 @@ func NewHealthHandler(db *gorm.DB, redis redis.Cmdable, l logger.Logger) *Health
 	}
 }
 
+// RegisterRoutes 注册健康检查路由。
+func (h *HealthHandler) RegisterRoutes(server *gin.Engine) {
+	g := server.Group("/health")
+	g.GET("", h.LivenessCheck)
+	g.GET("/live", h.LivenessCheck)
+	g.GET("/ready", h.ReadinessCheck)
+}
+
 // LivenessCheck godoc
 // @Summary SVG 存活检查
 // @Description 检查服务是否存活

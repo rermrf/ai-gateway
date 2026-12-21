@@ -43,6 +43,13 @@ func NewOAuthHandler(
 	}
 }
 
+// RegisterRoutes 注册 LinuxDo OAuth 路由。
+func (h *OAuthHandler) RegisterRoutes(server *gin.Engine) {
+	g := server.Group("/api/oauth/linuxdo")
+	g.GET("/login", h.LinuxDoLogin)
+	g.GET("/callback", h.LinuxDoCallback)
+}
+
 // LinuxDoLogin 发起 LinuxDo OAuth 登录。
 // @Summary 发起 LinuxDo OAuth 登录
 // @Tags OAuth

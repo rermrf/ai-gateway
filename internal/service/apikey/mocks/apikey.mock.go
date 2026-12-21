@@ -8,7 +8,6 @@ import (
 	domain "ai-gateway/internal/domain"
 	context "context"
 	reflect "reflect"
-	time "time"
 
 	gomock "github.com/golang/mock/gomock"
 )
@@ -37,9 +36,9 @@ func (m *MockService) EXPECT() *MockServiceMockRecorder {
 }
 
 // Create mocks base method.
-func (m *MockService) Create(ctx context.Context, userID int64, name string, enabled *bool, quota *float64, expiresAt *time.Time) (*domain.APIKey, string, error) {
+func (m *MockService) Create(ctx context.Context, userID int64, settings domain.APIKeySettings) (*domain.APIKey, string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Create", ctx, userID, name, enabled, quota, expiresAt)
+	ret := m.ctrl.Call(m, "Create", ctx, userID, settings)
 	ret0, _ := ret[0].(*domain.APIKey)
 	ret1, _ := ret[1].(string)
 	ret2, _ := ret[2].(error)
@@ -47,9 +46,9 @@ func (m *MockService) Create(ctx context.Context, userID int64, name string, ena
 }
 
 // Create indicates an expected call of Create.
-func (mr *MockServiceMockRecorder) Create(ctx, userID, name, enabled, quota, expiresAt interface{}) *gomock.Call {
+func (mr *MockServiceMockRecorder) Create(ctx, userID, settings interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockService)(nil).Create), ctx, userID, name, enabled, quota, expiresAt)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockService)(nil).Create), ctx, userID, settings)
 }
 
 // Delete mocks base method.
@@ -136,6 +135,35 @@ func (m *MockService) RecordUsage(ctx context.Context, apiKeyID int64) error {
 func (mr *MockServiceMockRecorder) RecordUsage(ctx, apiKeyID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordUsage", reflect.TypeOf((*MockService)(nil).RecordUsage), ctx, apiKeyID)
+}
+
+// Reveal mocks base method.
+func (m *MockService) Reveal(ctx context.Context, userID, keyID int64) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Reveal", ctx, userID, keyID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Reveal indicates an expected call of Reveal.
+func (mr *MockServiceMockRecorder) Reveal(ctx, userID, keyID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reveal", reflect.TypeOf((*MockService)(nil).Reveal), ctx, userID, keyID)
+}
+
+// Update mocks base method.
+func (m *MockService) Update(ctx context.Context, userID, keyID int64, settings domain.APIKeySettings) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Update", ctx, userID, keyID, settings)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Update indicates an expected call of Update.
+func (mr *MockServiceMockRecorder) Update(ctx, userID, keyID, settings interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockService)(nil).Update), ctx, userID, keyID, settings)
 }
 
 // ValidateAPIKey mocks base method.

@@ -3,11 +3,14 @@ package usage
 
 import (
 	"context"
+	"math"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
+	"ai-gateway/internal/service/apikey"
+	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/wallet"
 )
 
@@ -29,6 +32,8 @@ type Service interface {
 
 // service 使用统计服务实现。
 type service struct {
+	rates        modelrate.Service
+	keys         apikey.Service
 	usageLogRepo repository.UsageLogRepository
 	walletSvc    wallet.Service
 	logger       logger.Logger
@@ -38,9 +43,13 @@ type service struct {
 func NewService(
 	usageLogRepo repository.UsageLogRepository,
 	walletSvc wallet.Service,
+	rates modelrate.Service,
+	keys apikey.Service,
 	l logger.Logger,
 ) Service {
 	return &service{
+		rates:        rates,
+		keys:         keys,
 		usageLogRepo: usageLogRepo,
 		walletSvc:    walletSvc,
 		logger:       l.With(logger.String("service", "usage")),
@@ -71,38 +80,57 @@ func (s *service) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.D
 
 // LogRequest 记录请求使用情况。
 func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
-	// 异步记录，避免阻塞
-	// 注意：这里我们使用传入的 ctx，但在调用方应该传入一个独立的 context 或者
-	// 我们在这里创建一个新的 context，但这取决于调用方是否已经处理了。
-	// 简单起见，我们直接调用 repo，假设调用方已经处理了异步逻辑或者就在同步链路中记录
-	// 为了不影响主请求延迟，建议调用方 go func() 调用，或者最好在这里 go func
-	// 但在这里 go func 需要 context 不被 cancel。
-
-	// 1. 尝试扣费 (同步执行，确保有余额)
-	// 注意：如果 LogRequest 是异步调用的，这里也会异步执行。
-	// 1. 尝试扣费 (同步执行，确保有余额)
-	// 注意：如果 LogRequest 是异步调用的，这里也会异步执行。
-
-	totalTokens := log.InputTokens + log.OutputTokens
-	if log.UserID > 0 && totalTokens > 0 {
-		if err := s.walletSvc.Deduct(ctx, log.UserID, log.InputTokens, log.OutputTokens, log.Model); err != nil {
-			// 扣费失败仅记录日志，暂不阻断（取决于策略，如果是预付费严格校验，应该在网关入口检查余额）
-			// 但这里是 LogRequest，请求已经完成了。
-			s.logger.Error("failed to deduct wallet balance",
-				logger.Int64("userID", log.UserID),
-				logger.String("model", log.Model),
-				logger.Int("tokens", totalTokens),
-				logger.Error(err),
-			)
-		}
+	if log.UserID > 0 && (log.InputTokens > 0 || log.OutputTokens > 0) {
+		s.bill(ctx, log)
 	}
-
-	// 暂时同步写入，在这个阶段确保数据一致性优先
 	if err := s.usageLogRepo.Create(ctx, log); err != nil {
 		s.logger.Error("failed to log request usage", logger.Error(err))
 		return err
 	}
 	return nil
+}
+
+// 每次调用只取一次价格，钱包、密钥和日志使用同一金额。
+func (s *service) bill(ctx context.Context, log *domain.UsageLog) {
+	rate, err := s.rates.Resolve(ctx, log.Model)
+	if err != nil {
+		s.logger.Error("failed to resolve usage rate", logger.Error(err))
+		return
+	}
+	price := rate.PriceFor(contextLength(log))
+	cost := charge(price, log.InputTokens, log.OutputTokens)
+	log.Cost = &cost
+	log.TierAboveTokens = &price.AboveTokens
+	if cost <= 0 {
+		return
+	}
+	if err := s.walletSvc.Deduct(ctx, log, cost); err != nil {
+		s.logger.Error("failed to deduct wallet balance", logger.Int64("userID", log.UserID), logger.Error(err))
+	}
+	if log.APIKeyID != nil {
+		if err := s.keys.IncrementUsage(ctx, *log.APIKeyID, cost); err != nil {
+			s.logger.Error("failed to increment api key usage", logger.Int64("keyID", *log.APIKeyID), logger.Error(err))
+		}
+	}
+}
+
+// 上游为 Anthropic 时，缓存读写与普通输入分开上报。它们只参与选档，沿用原有输入计费口径。
+func contextLength(log *domain.UsageLog) int {
+	n := log.InputTokens
+	if log.Provider == "anthropic" {
+		if log.CachedTokens != nil {
+			n += *log.CachedTokens
+		}
+		if log.CacheWriteTokens != nil {
+			n += *log.CacheWriteTokens
+		}
+	}
+	return n
+}
+
+func charge(price domain.RateTier, input, output int) float64 {
+	// 与钱包的 DECIMAL(20,8) 一致，对整次请求的合计费用取整。
+	return math.Round((float64(input)*price.PromptPrice+float64(output)*price.CompletionPrice)*100) / 1e8
 }
 
 // ListLogs 获取日志列表。

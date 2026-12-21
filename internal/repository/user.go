@@ -11,6 +11,7 @@ import (
 // UserRepository 定义用户的存储库接口。
 type UserRepository interface {
 	Create(ctx context.Context, user *domain.User) error
+	// Update 按 ID 局部更新，调用方只传需要修改的非零字段。
 	Update(ctx context.Context, user *domain.User) error
 	Delete(ctx context.Context, id int64) error
 	GetByID(ctx context.Context, id int64) (*domain.User, error)
@@ -32,18 +33,22 @@ func NewUserRepository(userDAO dao.UserDAO) UserRepository {
 
 // toDAO 将 domain.User 转换为 dao.User。
 func (r *userRepository) toDAO(user *domain.User) *dao.User {
+	var linuxDoID *int64
+	if user.LinuxDoID > 0 {
+		linuxDoID = &user.LinuxDoID
+	}
 	return &dao.User{
-		ID:           user.ID,
-		Username:     user.Username,
-		Email:        user.Email,
-		PasswordHash: user.PasswordHash,
-		Role:         dao.UserRole(user.Role),
-		Status:       dao.UserStatus(user.Status),
-		LinuxDoID:       user.LinuxDoID,
+		ID:              user.ID,
+		Username:        user.Username,
+		Email:           user.Email,
+		PasswordHash:    user.PasswordHash,
+		Role:            dao.UserRole(user.Role),
+		Status:          dao.UserStatus(user.Status),
+		LinuxDoID:       linuxDoID,
 		LinuxDoUsername: user.LinuxDoUsername,
 		AvatarURL:       user.AvatarURL,
-		CreatedAt:    user.CreatedAt,
-		UpdatedAt:    user.UpdatedAt,
+		CreatedAt:       user.CreatedAt,
+		UpdatedAt:       user.UpdatedAt,
 	}
 }
 
@@ -52,18 +57,22 @@ func (r *userRepository) toDomain(user *dao.User) *domain.User {
 	if user == nil {
 		return nil
 	}
+	var linuxDoID int64
+	if user.LinuxDoID != nil {
+		linuxDoID = *user.LinuxDoID
+	}
 	return &domain.User{
-		ID:           user.ID,
-		Username:     user.Username,
-		Email:        user.Email,
-		PasswordHash: user.PasswordHash,
-		Role:         domain.UserRole(user.Role),
-		Status:       domain.UserStatus(user.Status),
-		LinuxDoID:       user.LinuxDoID,
+		ID:              user.ID,
+		Username:        user.Username,
+		Email:           user.Email,
+		PasswordHash:    user.PasswordHash,
+		Role:            domain.UserRole(user.Role),
+		Status:          domain.UserStatus(user.Status),
+		LinuxDoID:       linuxDoID,
 		LinuxDoUsername: user.LinuxDoUsername,
 		AvatarURL:       user.AvatarURL,
-		CreatedAt:    user.CreatedAt,
-		UpdatedAt:    user.UpdatedAt,
+		CreatedAt:       user.CreatedAt,
+		UpdatedAt:       user.UpdatedAt,
 	}
 }
 

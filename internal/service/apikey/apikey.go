@@ -28,8 +28,11 @@ type Service interface {
 	// --- 用户级 API Key 管理 ---
 	// ListByUserID 获取指定用户的 API Key 列表
 	ListByUserID(ctx context.Context, userID int64) ([]domain.APIKey, error)
+	// Reveal 仅向密钥所有者返回完整密钥。
+	Reveal(ctx context.Context, userID, keyID int64) (string, error)
 	// Create 创建 API Key（返回完整密钥）
-	Create(ctx context.Context, userID int64, name string, enabled *bool, quota *float64, expiresAt *time.Time) (*domain.APIKey, string, error)
+	Create(ctx context.Context, userID int64, settings domain.APIKeySettings) (*domain.APIKey, string, error)
+	Update(ctx context.Context, userID, keyID int64, settings domain.APIKeySettings) error
 	// Delete 删除用户的 API Key（需验证所有权）
 	Delete(ctx context.Context, userID int64, keyID int64) error
 
@@ -167,7 +170,7 @@ func (s *service) ListByUserID(ctx context.Context, userID int64) ([]domain.APIK
 }
 
 // Create 创建 API Key。
-func (s *service) Create(ctx context.Context, userID int64, name string, enabled *bool, quota *float64, expiresAt *time.Time) (*domain.APIKey, string, error) {
+func (s *service) Create(ctx context.Context, userID int64, settings domain.APIKeySettings) (*domain.APIKey, string, error) {
 	// 生成随机 Key
 	bytes := make([]byte, 32)
 	rand.Read(bytes)
@@ -177,19 +180,9 @@ func (s *service) Create(ctx context.Context, userID int64, name string, enabled
 	hash := sha256.Sum256([]byte(key))
 	keyHash := hex.EncodeToString(hash[:])
 
-	isEnabled := true
-	if enabled != nil {
-		isEnabled = *enabled
-	}
-
-	apiKey := &domain.APIKey{
-		UserID:    userID,
-		Key:       key,
-		KeyHash:   keyHash,
-		Name:      name,
-		Enabled:   isEnabled,
-		Quota:     quota,
-		ExpiresAt: expiresAt,
+	apiKey := &domain.APIKey{UserID: userID, Key: key, KeyHash: keyHash, Enabled: true}
+	if err := apiKey.ApplySettings(settings); err != nil {
+		return nil, "", err
 	}
 
 	if err := s.repo.Create(ctx, apiKey); err != nil {
@@ -197,23 +190,48 @@ func (s *service) Create(ctx context.Context, userID int64, name string, enabled
 		return nil, "", err
 	}
 
-	s.logger.Info("api key created", logger.Int64("userId", userID), logger.String("name", name))
+	s.logger.Info("api key created", logger.Int64("userId", userID), logger.String("name", apiKey.Name))
 	return apiKey, key, nil
+}
+
+func (s *service) Update(ctx context.Context, userID, keyID int64, settings domain.APIKeySettings) error {
+	key, err := s.ownedKey(ctx, userID, keyID)
+	if err != nil {
+		return err
+	}
+	if err := key.ApplySettings(settings); err != nil {
+		return err
+	}
+	return s.repo.Update(ctx, key)
+}
+
+func (s *service) ownedKey(ctx context.Context, userID, keyID int64) (*domain.APIKey, error) {
+	apiKey, err := s.repo.GetByID(ctx, keyID)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey == nil {
+		return nil, errs.ErrAPIKeyNotFound
+	}
+	if userID <= 0 || apiKey.UserID != userID {
+		return nil, errs.ErrAPIKeyNotOwned
+	}
+	return apiKey, nil
+}
+
+func (s *service) Reveal(ctx context.Context, userID, keyID int64) (string, error) {
+	apiKey, err := s.ownedKey(ctx, userID, keyID)
+	if err != nil {
+		return "", err
+	}
+	return apiKey.Key, nil
 }
 
 // Delete 删除用户的 API Key（需验证所有权）。
 func (s *service) Delete(ctx context.Context, userID int64, keyID int64) error {
-	apiKey, err := s.repo.GetByID(ctx, keyID)
-	if err != nil {
+	if _, err := s.ownedKey(ctx, userID, keyID); err != nil {
 		return err
 	}
-	if apiKey == nil {
-		return errs.ErrAPIKeyNotFound
-	}
-	if apiKey.UserID != userID {
-		return errs.ErrAPIKeyNotOwned
-	}
-
 	return s.repo.Delete(ctx, keyID)
 }
 

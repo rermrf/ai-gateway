@@ -36,8 +36,9 @@ type GatewayService interface {
 
 // providerNode 包装了一个 Provider 以实现 loadbalancer.Node 接口。
 type providerNode struct {
-	provider providers.Provider
-	name     string
+	providers.Provider
+	name      string
+	channelID int64
 }
 
 func (n *providerNode) ID() string {
@@ -50,7 +51,7 @@ type gatewayService struct {
 	loadBalanceRepo repository.LoadBalanceRepository
 
 	mu               sync.RWMutex                                        // 保护配置数据的读写锁
-	providers        map[string]providers.Provider                       // 名称 -> 供应商
+	providers        map[string]*providerNode                            // 名称 -> 供应商
 	configuredModels map[string][]string                                 // 供应商名称 -> 模型列表
 	typeDefaults     map[string]string                                   // 类型 -> 默认供应商名称
 	routes           map[string]config.ModelRoute                        // 精确的模型路由
@@ -79,7 +80,7 @@ func NewGatewayService(
 		providerRepo:     providerRepo,
 		routingRuleRepo:  routingRuleRepo,
 		loadBalanceRepo:  loadBalanceRepo,
-		providers:        make(map[string]providers.Provider),
+		providers:        make(map[string]*providerNode),
 		configuredModels: make(map[string][]string),
 		typeDefaults:     make(map[string]string),
 		routes:           make(map[string]config.ModelRoute),
@@ -105,7 +106,7 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 	}
 
 	// 初始化供应商
-	newProviders := make(map[string]providers.Provider)
+	newProviders := make(map[string]*providerNode)
 	newConfiguredModels := make(map[string][]string)
 	newTypeDefaults := make(map[string]string)
 
@@ -135,7 +136,7 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 			continue
 		}
 
-		newProviders[p.Name] = provider
+		newProviders[p.Name] = &providerNode{Provider: provider, name: p.Name, channelID: p.ID}
 		// 存储配置的模型列表
 		if len(p.Models) > 0 {
 			newConfiguredModels[p.Name] = p.Models
@@ -210,7 +211,7 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 
 		for _, member := range members {
 			if p, ok := newProviders[member.ProviderName]; ok {
-				nodes = append(nodes, &providerNode{provider: p, name: member.ProviderName})
+				nodes = append(nodes, p)
 				weights = append(weights, member.Weight)
 			}
 		}
@@ -264,6 +265,24 @@ func (g *gatewayService) Reload(ctx context.Context) error {
 // GetProvider 返回给定模型的供应商。
 // 优先级：精确匹配 -> 负载均衡 -> 前缀匹配 -> 类型默认
 func (g *gatewayService) GetProvider(model string) (providers.Provider, string, error) {
+	node, actualModel, err := g.selectProvider(model)
+	if err != nil {
+		return nil, "", err
+	}
+	return node, actualModel, nil
+}
+
+func (g *gatewayService) route(req *domain.ChatRequest) (*providerNode, error) {
+	node, model, err := g.selectProvider(req.Model)
+	if err != nil {
+		return nil, err
+	}
+	req.Model = model
+	req.ChannelID, req.ChannelName, req.ChannelType = node.channelID, node.name, node.Name()
+	return node, nil
+}
+
+func (g *gatewayService) selectProvider(model string) (*providerNode, string, error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
@@ -286,7 +305,7 @@ func (g *gatewayService) GetProvider(model string) (providers.Provider, string, 
 		node, err := lb.Select()
 		if err == nil && node != nil {
 			g.logger.Debug("using load balancer", logger.String("model", model), logger.String("provider", node.ID()))
-			return node.provider, model, nil
+			return node, model, nil
 		}
 	}
 
@@ -339,12 +358,10 @@ func (g *gatewayService) detectProviderType(model string) string {
 
 // Chat 处理非流式聊天请求。
 func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*domain.ChatResponse, error) {
-	provider, actualModel, err := g.GetProvider(req.Model)
+	provider, err := g.route(req)
 	if err != nil {
 		return nil, err
 	}
-
-	req.Model = actualModel
 
 	g.logger.Info("routing chat request",
 		logger.String("model", req.Model),
@@ -370,12 +387,10 @@ func (g *gatewayService) Chat(ctx context.Context, req *domain.ChatRequest) (*do
 // ChatStream 处理流式聊天请求。
 // 注意：流式请求不使用重试，因为一旦开始流式传输，重试会导致数据丢失或重复。
 func (g *gatewayService) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-chan domain.StreamDelta, string, error) {
-	provider, actualModel, err := g.GetProvider(req.Model)
+	provider, err := g.route(req)
 	if err != nil {
 		return nil, "", err
 	}
-
-	req.Model = actualModel
 
 	g.logger.Info("routing streaming chat request",
 		logger.String("model", req.Model),
@@ -401,7 +416,7 @@ func (g *gatewayService) ListModels(ctx context.Context) ([]string, error) {
 	for k, v := range g.configuredModels {
 		configuredModels[k] = v
 	}
-	providersCopy := make(map[string]providers.Provider)
+	providersCopy := make(map[string]*providerNode)
 	for k, v := range g.providers {
 		providersCopy[k] = v
 	}

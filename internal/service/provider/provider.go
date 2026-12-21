@@ -3,9 +3,15 @@ package provider
 
 import (
 	"context"
+	"net/url"
+	"strings"
 
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/providers"
+	"ai-gateway/internal/providers/anthropic"
+	"ai-gateway/internal/providers/openai"
 	"ai-gateway/internal/repository"
 )
 
@@ -13,6 +19,7 @@ import (
 //
 //go:generate mockgen -source=./provider.go -destination=./mocks/provider.mock.go -package=providermocks Service
 type Service interface {
+	FetchModels(ctx context.Context, providerType, baseURL, apiKey string) ([]string, error)
 	// List 获取所有 Provider
 	List(ctx context.Context) ([]domain.Provider, error)
 	// GetByID 根据ID获取 Provider
@@ -40,6 +47,29 @@ func NewService(
 		providerRepo: providerRepo,
 		logger:       l.With(logger.String("service", "provider")),
 	}
+}
+
+// FetchModels 预览上游模型，无需先保存供应商。
+func (s *service) FetchModels(ctx context.Context, providerType, baseURL, apiKey string) ([]string, error) {
+	baseURL, apiKey = strings.TrimSpace(baseURL), strings.TrimSpace(apiKey)
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errs.New(errs.CodeInvalidParameter, "请填写有效的 HTTP(S) Base URL，不含账号、查询参数或片段")
+	}
+	if apiKey == "" {
+		return nil, errs.New(errs.CodeInvalidParameter, "请填写 API Key")
+	}
+	var p providers.Provider
+	switch providerType {
+	case "openai":
+		p = openai.NewProvider(apiKey, baseURL, nil, s.logger)
+	case "anthropic":
+		p = anthropic.NewProvider(apiKey, baseURL, nil, s.logger)
+	default:
+		return nil, errs.New(errs.CodeInvalidParameter, "不支持该供应商类型")
+	}
+	return p.ListModels(ctx)
 }
 
 // List 获取所有 Provider。

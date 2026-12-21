@@ -107,6 +107,9 @@ type claudeThinking struct {
 
 // Anthropic 请求类型
 type anthropicRequest struct {
+	OutputConfig struct {
+		Effort string `json:"effort"`
+	} `json:"output_config"`
 	Model         string            `json:"model"`
 	Messages      []claudeMessage   `json:"messages"`
 	System        *flexibleSystem   `json:"system,omitempty"`
@@ -225,7 +228,7 @@ type claudeUsage struct {
 type streamEvent struct {
 	Type         string             `json:"type"`
 	Message      *anthropicResponse `json:"message,omitempty"`
-	Index        int                `json:"index,omitempty"`
+	Index        *int               `json:"index,omitempty"`
 	ContentBlock *contentBlock      `json:"content_block,omitempty"`
 	Delta        *streamDelta       `json:"delta,omitempty"`
 	Usage        *claudeUsage       `json:"usage,omitempty"`
@@ -253,14 +256,15 @@ func (c *AnthropicConverter) DecodeRequest(data []byte) (*domain.ChatRequest, er
 	}
 
 	unified := &domain.ChatRequest{
-		Model:         req.Model,
-		System:        systemText,
-		Stream:        req.Stream,
-		MaxTokens:     req.MaxTokens,
-		Temperature:   req.Temperature,
-		TopP:          req.TopP,
-		TopK:          req.TopK,
-		StopSequences: req.StopSequences,
+		ReasoningEffort: req.OutputConfig.Effort,
+		Model:           req.Model,
+		System:          systemText,
+		Stream:          req.Stream,
+		MaxTokens:       req.MaxTokens,
+		Temperature:     req.Temperature,
+		TopP:            req.TopP,
+		TopK:            req.TopK,
+		StopSequences:   req.StopSequences,
 	}
 
 	// 转换 tool_choice
@@ -431,59 +435,36 @@ func (c *AnthropicConverter) mapFinishReason(reason domain.FinishReason) string 
 	}
 }
 
-// EncodeStreamDelta 将流式增量转换为 Anthropic SSE 格式。
+// EncodeStreamDelta 将单条内容增量转换为 Anthropic SSE 事件数据。
 func (c *AnthropicConverter) EncodeStreamDelta(delta *domain.StreamDelta) ([]byte, error) {
-	var event streamEvent
+	return json.Marshal(c.deltaEvent(delta, 0))
+}
 
+func (c *AnthropicConverter) deltaEvent(delta *domain.StreamDelta, index int) streamEvent {
+	event := streamEvent{Type: "content_block_delta", Index: &index}
 	switch delta.Type {
 	case "content":
-		if delta.Content != nil && delta.Content.Text != "" {
-			event = streamEvent{
-				Type: "content_block_delta",
-				Delta: &streamDelta{
-					Type: "text_delta",
-					Text: delta.Content.Text,
-				},
-			}
+		if delta.Content != nil {
+			event.Delta = &streamDelta{Type: "text_delta", Text: delta.Content.Text}
 		}
 	case "thinking":
 		if delta.Content != nil {
-			event = streamEvent{
-				Type: "content_block_delta",
-				Delta: &streamDelta{
-					Type:     "thinking_delta",
-					Thinking: delta.Content.Thinking,
-				},
-			}
+			event.Delta = &streamDelta{Type: "thinking_delta", Thinking: delta.Content.Thinking}
 		}
 	case "tool_use":
-		if delta.Content != nil {
-			inputJSON, _ := json.Marshal(delta.Content.ToolInput)
-			event = streamEvent{
-				Type: "content_block_delta",
-				Delta: &streamDelta{
-					Type:        "input_json_delta",
-					PartialJSON: string(inputJSON),
-				},
-			}
+		if len(delta.ToolCalls) == 1 {
+			event.Delta = &streamDelta{Type: "input_json_delta", PartialJSON: delta.ToolCalls[0].Arguments}
 		}
 	case "done":
 		event = streamEvent{
-			Type: "message_delta",
-			Delta: &streamDelta{
-				Type:       "message_delta",
-				StopReason: c.mapFinishReason(delta.FinishReason),
-			},
+			Type:  "message_delta",
+			Delta: &streamDelta{Type: "message_delta", StopReason: c.mapFinishReason(delta.FinishReason)},
 		}
 		if delta.Usage != nil {
-			event.Usage = &claudeUsage{
-				InputTokens:  delta.Usage.PromptTokens,
-				OutputTokens: delta.Usage.CompletionTokens,
-			}
+			event.Usage = &claudeUsage{InputTokens: delta.Usage.PromptTokens, OutputTokens: delta.Usage.CompletionTokens}
 		}
 	}
-
-	return json.Marshal(event)
+	return event
 }
 
 // GenerateID 生成唯一的消息 ID。

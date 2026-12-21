@@ -50,7 +50,6 @@ func InitApp(cfg *config.Config) (*App, error) {
 		provideRedis,
 		provideLimiter,
 		provideAuthService,
-		provideAuthConfig,
 
 		// 缓存
 		provideAPIKeyCache,
@@ -134,10 +133,6 @@ func provideLimiter(cfg *config.Config, rdb redis.Cmdable) ratelimit.Limiter {
 		rate = 100
 	}
 	return ratelimit.NewRedisSlidingWindowLimiter(rdb, window, rate)
-}
-
-func provideAuthConfig(cfg *config.Config) config.AuthConfig {
-	return cfg.Auth
 }
 
 func provideAuthService(cfg *config.Config) *auth.AuthService {

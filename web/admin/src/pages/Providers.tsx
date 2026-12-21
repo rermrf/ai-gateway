@@ -1,14 +1,19 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Plus, Trash2, Edit, Check, X } from 'lucide-react'
+
+import { ModelSelector } from '@/components/ModelSelector'
 import { providerApi } from '@/api'
 import type { Provider, CreateProviderRequest } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Plus, Trash2, Edit, Check, X } from 'lucide-react'
 
 export function Providers() {
     const queryClient = useQueryClient()
+    const [connectionVersion, setConnectionVersion] = useState(0)
+    const [editingURL, setEditingURL] = useState(false)
+    const [useDynamicModels, setUseDynamicModels] = useState(false)
     const [showForm, setShowForm] = useState(false)
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formData, setFormData] = useState<CreateProviderRequest>({
@@ -54,6 +59,8 @@ export function Providers() {
     })
 
     const resetForm = () => {
+        setEditingURL(false)
+        setUseDynamicModels(false)
         setFormData({
             name: '',
             type: 'openai',
@@ -67,6 +74,9 @@ export function Providers() {
     }
 
     const startEdit = (provider: Provider) => {
+        setEditingURL(false)
+        setUseDynamicModels(!provider.models?.length)
+        setConnectionVersion(v => v + 1)
         setEditingId(provider.id)
         setFormData({
             name: provider.name,
@@ -80,8 +90,23 @@ export function Providers() {
         })
     }
 
+    const changeConnection = (field: 'type' | 'baseURL' | 'apiKey', value: string) => {
+        // 连接变更时取消旧请求，避免向新地址自动发送已有密钥。
+        setConnectionVersion(v => v + 1)
+        setFormData(prev => ({
+            ...prev,
+            ...(field === 'type' ? { baseURL: '', apiKey: '', models: [] } : {}),
+            ...(field === 'baseURL' && prev.baseURL && !editingURL ? { apiKey: '' } : {}),
+            [field]: value.trim(),
+        }))
+        if (field === 'baseURL') setEditingURL(true)
+    }
+
+    const hasModels = Boolean(formData.models?.length)
+    const canSave = hasModels || useDynamicModels
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
+        if (!canSave) return
         if (editingId) {
             updateMutation.mutate({ id: editingId, data: formData })
         } else {
@@ -93,7 +118,7 @@ export function Providers() {
         <div className="space-y-6">
             <div className="flex items-center justify-between">
                 <h2 className="text-2xl font-bold">提供商管理</h2>
-                <Button onClick={() => setShowForm(true)} disabled={showForm}>
+                <Button onClick={() => setShowForm(true)} disabled={showForm || editingId !== null}>
                     <Plus className="mr-2 h-4 w-4" />
                     添加提供商
                 </Button>
@@ -122,39 +147,34 @@ export function Providers() {
                                     <select
                                         className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
                                         value={formData.type}
-                                        onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                                        onChange={(e) => changeConnection('type', e.target.value)}
                                     >
                                         <option value="openai">OpenAI</option>
                                         <option value="anthropic">Anthropic</option>
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="text-sm font-medium">API Key</label>
+                                    <label htmlFor="provider-url" className="text-sm font-medium">Base URL</label>
                                     <Input
-                                        type="password"
-                                        value={formData.apiKey}
-                                        onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
-                                        placeholder="sk-..."
-                                        required
-                                    />
-                                </div>
-                                <div>
-                                    <Input
+                                        id="provider-url"
+                                        type="url"
                                         value={formData.baseURL}
-                                        onChange={(e) => setFormData({ ...formData, baseURL: e.target.value })}
-                                        placeholder="https://api.openai.com/v1"
+                                        onChange={e => changeConnection('baseURL', e.target.value)}
+                                        onBlur={() => setEditingURL(false)}
+                                        placeholder={formData.type === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'}
                                         required
                                     />
                                 </div>
                                 <div>
-                                    <label className="text-sm font-medium">支持的模型 (逗号分隔)</label>
+                                    <label htmlFor="provider-key" className="text-sm font-medium">API Key</label>
                                     <Input
-                                        value={formData.models?.join(', ') || ''}
-                                        onChange={(e) => setFormData({
-                                            ...formData,
-                                            models: e.target.value.split(',').map(s => s.trim()).filter(Boolean)
-                                        })}
-                                        placeholder="gpt-4, gpt-3.5-turbo"
+                                        id="provider-key"
+                                        type="password"
+                                        autoComplete="new-password"
+                                        value={formData.apiKey}
+                                        onChange={e => changeConnection('apiKey', e.target.value)}
+                                        placeholder="请输入 API Key"
+                                        required
                                     />
                                 </div>
                                 <div>
@@ -184,8 +204,23 @@ export function Providers() {
                                     </label>
                                 </div>
                             </div>
+                            <ModelSelector
+                                key={`${connectionVersion}-${editingURL}`}
+                                provider={editingURL ? { ...formData, baseURL: '' } : formData}
+                                onChange={models => {
+                                    setUseDynamicModels(false)
+                                    setFormData(prev => ({ ...prev, models }))
+                                }}
+                            />
+                            {!hasModels && (
+                                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                                    <input type="checkbox" checked={useDynamicModels}
+                                        onChange={e => setUseDynamicModels(e.target.checked)} />
+                                    不指定模型，查询时动态获取上游全部模型
+                                </label>
+                            )}
                             <div className="flex gap-2">
-                                <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending}>
+                                <Button type="submit" disabled={!canSave || createMutation.isPending || updateMutation.isPending}>
                                     <Check className="mr-2 h-4 w-4" />
                                     保存
                                 </Button>

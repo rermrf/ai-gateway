@@ -7,17 +7,19 @@ import (
 
 // APIKey API 密钥领域实体。
 type APIKey struct {
-	ID         int64      `json:"id"`
-	UserID     int64      `json:"userId"`
-	Key        string     `json:"key"`
-	KeyHash    string     `json:"-"`
-	Name       string     `json:"name"`
-	Enabled    bool       `json:"enabled"`
-	Quota      *float64   `json:"quota"` // 额度限制(nil=无限)
-	UsedAmount float64    `json:"usedAmount"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
+	ID            int64      `json:"id"`
+	UserID        int64      `json:"userId"`
+	Key           string     `json:"key"`
+	KeyHash       string     `json:"-"`
+	Name          string     `json:"name"`
+	Enabled       bool       `json:"enabled"`
+	Quota         *float64   `json:"quota"` // 额度限制(nil=无限)
+	AllowedIPs    []string   `json:"allowedIps"`
+	AllowedModels []string   `json:"allowedModels"`
+	UsedAmount    float64    `json:"usedAmount"`
+	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
 }
 
 // IsValid 判断 API Key 是否有效。

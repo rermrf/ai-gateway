@@ -3,25 +3,29 @@ package chat
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
-	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/gateway"
-	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/wallet"
 )
 
 // RequestMeta 表示本次请求的上下文信息（由 API 层采集）。
 type RequestMeta struct {
-	UserID    int64
-	APIKeyID  *int64
-	RequestID string
-	ClientIP  string
-	UserAgent string
+	ClientProtocol string
+	StartedAt      time.Time
+	APIKeyName     string
+	APIKeyMasked   string
+	UserID         int64
+	APIKeyID       *int64
+	RequestID      string
+	ClientIP       string
+	UserAgent      string
 }
 
 // Service 统一封装 Chat + 计费/用量记录。
@@ -33,118 +37,147 @@ type Service interface {
 }
 
 type service struct {
-	gw           gateway.GatewayService
-	walletSvc    wallet.Service
-	usageSvc     usage.Service
-	apiKeySvc    apikey.Service
-	modelRateSvc modelrate.Service
-	logger       logger.Logger
+	gw        gateway.GatewayService
+	walletSvc wallet.Service
+	usageSvc  usage.Service
+	logger    logger.Logger
 }
 
 func NewService(
 	gw gateway.GatewayService,
 	walletSvc wallet.Service,
 	usageSvc usage.Service,
-	apiKeySvc apikey.Service,
-	modelRateSvc modelrate.Service,
 	l logger.Logger,
 ) Service {
 	return &service{
-		gw:           gw,
-		walletSvc:    walletSvc,
-		usageSvc:     usageSvc,
-		apiKeySvc:    apiKeySvc,
-		modelRateSvc: modelRateSvc,
-		logger:       l.With(logger.String("service", "chat")),
+		gw:        gw,
+		walletSvc: walletSvc,
+		usageSvc:  usageSvc,
+		logger:    l.With(logger.String("service", "chat")),
 	}
 }
 
+func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.UsageLog {
+	if meta.StartedAt.IsZero() {
+		meta.StartedAt = time.Now()
+	}
+	log := &domain.UsageLog{
+		ClientProtocol: meta.ClientProtocol,
+		CreatedAt:      meta.StartedAt, UserID: meta.UserID, APIKeyID: meta.APIKeyID,
+		APIKeyName: meta.APIKeyName, APIKeyMasked: meta.APIKeyMasked,
+		RequestID: meta.RequestID, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent,
+		Model: req.Model, IsStream: &stream, StatusCode: http.StatusOK,
+	}
+	// 只记录请求指定的档位和预算，绝不从思考正文推断。
+	if len(req.ReasoningEffort) <= 32 {
+		log.ReasoningEffort = req.ReasoningEffort
+	}
+	if req.Thinking != nil {
+		if len(req.Thinking.Type) <= 16 {
+			log.ThinkingMode = req.Thinking.Type
+		}
+		log.ThinkingBudget = req.Thinking.BudgetTokens
+	}
+	return log
+}
+
+func setRoute(log *domain.UsageLog, req *domain.ChatRequest) {
+	log.Model, log.Provider = req.Model, req.ChannelType
+	log.ChannelID, log.ChannelName = req.ChannelID, req.ChannelName
+}
+
+func setUsage(log *domain.UsageLog, u *domain.TokenUsage) {
+	log.InputTokens, log.OutputTokens = u.PromptTokens, u.CompletionTokens
+	log.CachedTokens, log.CacheWriteTokens = u.CachedTokens, u.CacheWriteTokens
+}
+
+func (s *service) recordFailure(log *domain.UsageLog, err error) {
+	status := http.StatusInternalServerError
+	var appErr *errs.AppError
+	if errors.Is(err, context.Canceled) {
+		status = httpStatusClientClosed
+	} else if errors.As(err, &appErr) {
+		status = appErr.HTTPStatus()
+	}
+	log.StatusCode = status
+	log.ErrorMessage = http.StatusText(status)
+	if status == httpStatusClientClosed {
+		log.ErrorMessage = "客户端断开连接"
+	}
+	s.recordAsync(log)
+}
+
 func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error) {
+	log := meta.newLog(req, false)
 	if err := s.preflight(ctx, meta.UserID); err != nil {
+		s.recordFailure(log, err)
 		return nil, err
 	}
-
-	start := time.Now()
 	resp, err := s.gw.Chat(ctx, req)
+	setRoute(log, req)
 	if err != nil {
+		s.recordFailure(log, err)
 		return nil, err
 	}
-
-	model := req.Model // 注意：gateway 会把 model 重写成实际模型
-	provider := resp.Provider
-	usageData := resp.Usage
-	latency := int(time.Since(start).Milliseconds())
-
-	if usageData != nil {
-		s.recordAsync(meta, model, provider, usageData.PromptTokens, usageData.CompletionTokens, httpStatusOK, latency)
-	} else {
-		s.recordAsync(meta, model, provider, 0, 0, httpStatusOK, latency)
+	log.Provider = resp.Provider
+	if resp.Usage != nil {
+		setUsage(log, resp.Usage)
 	}
-
+	s.recordAsync(log)
 	return resp, nil
 }
 
 func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (<-chan domain.StreamDelta, string, error) {
+	log := meta.newLog(req, true)
 	if err := s.preflight(ctx, meta.UserID); err != nil {
+		s.recordFailure(log, err)
 		return nil, "", err
 	}
-
-	start := time.Now()
 	in, provider, err := s.gw.ChatStream(ctx, req)
+	setRoute(log, req)
 	if err != nil {
+		s.recordFailure(log, err)
 		return nil, "", err
 	}
-
-	model := req.Model // 注意：gateway 会把 model 重写成实际模型
+	log.Provider = provider
 	out := make(chan domain.StreamDelta, 16)
-
 	go func() {
 		defer close(out)
-
-		var inputTokens, outputTokens int
-		statusCode := httpStatusOK
-
+		defer s.recordAsync(log)
 		for {
 			select {
 			case <-ctx.Done():
-				statusCode = httpStatusClientClosed
-				latency := int(time.Since(start).Milliseconds())
-				s.recordAsync(meta, model, provider, inputTokens, outputTokens, statusCode, latency)
+				log.StatusCode = httpStatusClientClosed
 				return
 			case delta, ok := <-in:
 				if !ok {
-					latency := int(time.Since(start).Milliseconds())
-					s.recordAsync(meta, model, provider, inputTokens, outputTokens, statusCode, latency)
+					if ctx.Err() != nil {
+						log.StatusCode = httpStatusClientClosed
+					}
 					return
 				}
-
-				if delta.Usage != nil {
-					inputTokens = delta.Usage.PromptTokens
-					outputTokens = delta.Usage.CompletionTokens
-				} else if delta.Content != nil {
-					if delta.Content.Text != "" || delta.Content.Thinking != "" {
-						outputTokens++
-					}
+				text := delta.Content != nil && (delta.Content.Text != "" || delta.Content.Thinking != "")
+				if log.FirstTokenMs == nil && (text || len(delta.ToolCalls) > 0) {
+					first := int(time.Since(log.CreatedAt).Milliseconds())
+					log.FirstTokenMs = &first
 				}
-
+				if delta.Usage != nil {
+					setUsage(log, delta.Usage)
+				} else if text {
+					log.OutputTokens++
+				}
 				select {
 				case <-ctx.Done():
-					statusCode = httpStatusClientClosed
-					latency := int(time.Since(start).Milliseconds())
-					s.recordAsync(meta, model, provider, inputTokens, outputTokens, statusCode, latency)
+					log.StatusCode = httpStatusClientClosed
 					return
 				case out <- delta:
 				}
-
 				if delta.Type == "done" {
-					latency := int(time.Since(start).Milliseconds())
-					s.recordAsync(meta, model, provider, inputTokens, outputTokens, statusCode, latency)
 					return
 				}
 			}
 		}
 	}()
-
 	return out, provider, nil
 }
 
@@ -165,62 +198,22 @@ func (s *service) preflight(ctx context.Context, userID int64) error {
 	return nil
 }
 
-const (
-	httpStatusOK           = 200
-	httpStatusClientClosed = 499
-)
+const httpStatusClientClosed = 499
 
-func (s *service) recordAsync(meta RequestMeta, model, provider string, inputTokens, outputTokens, statusCode, latency int) {
-	// 未认证/未关联用户时不记录
-	if meta.UserID <= 0 {
+func (s *service) recordAsync(log *domain.UsageLog) {
+	if log.UserID <= 0 {
 		return
 	}
-
-	// 与请求生命周期解耦，避免 ctx cancel 导致记录丢失
+	log.LatencyMs = int(time.Since(log.CreatedAt).Milliseconds())
+	if log.StatusCode == httpStatusClientClosed {
+		log.ErrorMessage = "客户端断开连接"
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-
-		log := &domain.UsageLog{
-			UserID:       meta.UserID,
-			APIKeyID:     meta.APIKeyID,
-			Model:        model,
-			Provider:     provider,
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			LatencyMs:    latency,
-			StatusCode:   statusCode,
-			ClientIP:     meta.ClientIP,
-			UserAgent:    meta.UserAgent,
-			RequestID:    meta.RequestID,
-		}
-
 		if err := s.usageSvc.LogRequest(ctx, log); err != nil {
 			s.logger.Error("failed to log usage", logger.Error(err))
 		}
 
-		if meta.APIKeyID == nil {
-			return
-		}
-
-		promptPrice, completionPrice, err := s.modelRateSvc.GetRateForModel(ctx, model)
-		if err != nil {
-			// modelrate service 已经做过降级，这里只记录日志
-			s.logger.Warn("failed to get model rate", logger.String("model", model), logger.Error(err))
-			return
-		}
-
-		cost := (float64(inputTokens)/1_000_000.0)*promptPrice + (float64(outputTokens)/1_000_000.0)*completionPrice
-		if cost <= 0 {
-			return
-		}
-
-		if err := s.apiKeySvc.IncrementUsage(ctx, *meta.APIKeyID, cost); err != nil {
-			s.logger.Error("failed to increment api key usage",
-				logger.Error(err),
-				logger.Int64("key_id", *meta.APIKeyID),
-				logger.Float64("cost", cost),
-			)
-		}
 	}()
 }

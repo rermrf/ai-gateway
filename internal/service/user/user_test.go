@@ -193,3 +193,31 @@ func TestService_GetDailyUsage(t *testing.T) {
 		assert.Equal(t, expected, usage)
 	})
 }
+
+func TestUpdateUserOnlyWritesRequestedFields(t *testing.T) {
+	repo := mocks.NewMockUserRepository(gomock.NewController(t))
+	svc := NewService(repo, nil, logger.NewNopLogger())
+	ctx := t.Context()
+	original := &domain.User{
+		ID: 2, Role: domain.UserRoleUser, Status: domain.UserStatusPending,
+		Email: "user@example.org", LinuxDoID: 123, LinuxDoUsername: "linked",
+	}
+	repo.EXPECT().GetByID(ctx, original.ID).Return(original, nil)
+	repo.EXPECT().Update(ctx, &domain.User{ID: original.ID, Status: domain.UserStatusActive}).Return(nil)
+
+	updated, err := svc.UpdateUser(ctx, original.ID, "", domain.UserStatusActive)
+	assert.NoError(t, err)
+	assert.Equal(t, domain.UserStatusActive, updated.Status)
+	assert.Equal(t, domain.UserRoleUser, updated.Role)
+	assert.Equal(t, int64(123), updated.LinuxDoID)
+}
+
+func TestRejectInvalidLinuxDoID(t *testing.T) {
+	repo := mocks.NewMockUserRepository(gomock.NewController(t))
+	svc := NewService(repo, nil, logger.NewNopLogger())
+	for _, id := range []int64{0, -1} {
+		_, err := svc.FindOrCreateByLinuxDo(t.Context(), id, "", "", "")
+		assert.ErrorIs(t, err, errs.ErrInvalidParameter)
+		assert.ErrorIs(t, svc.BindLinuxDo(t.Context(), 2, id, ""), errs.ErrInvalidParameter)
+	}
+}

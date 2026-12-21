@@ -23,10 +23,10 @@ http:
 #   export DB_PASSWORD="your-password"
 #   export JWT_SECRET="your-jwt-secret"
 mysql:
-  host: "rermrf.icu"
-  port: 3306
+  host: "127.0.0.1"
+  port: 13306
   user: "root"
-  password: ""  # 建议使用环境变量 DB_PASSWORD
+  password: "root"  # 建议使用环境变量 DB_PASSWORD
   database: "ai_gateway"
   charset: "utf8mb4"
   maxIdle: 10
@@ -54,7 +54,7 @@ auth:
 
 # Redis 配置 (可选，启用限流时必填)
 redis:
-  addr: "localhost:6379"
+  addr: "localhost:16379"
   password: ""
   db: 0
 

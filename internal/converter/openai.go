@@ -4,6 +4,7 @@ package converter
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"ai-gateway/internal/domain"
@@ -71,6 +72,7 @@ type oaiJSONSchemaSpec struct {
 
 // OpenAI 请求类型
 type openAIRequest struct {
+	ReasoningEffort   string             `json:"reasoning_effort,omitempty"`
 	Model             string             `json:"model"`
 	Messages          []oaiMessage       `json:"messages"`
 	Stream            bool               `json:"stream,omitempty"`
@@ -87,8 +89,8 @@ type openAIRequest struct {
 }
 
 type oaiMessage struct {
-	Role             string        `json:"role"`
-	Content          interface{}   `json:"content"`                     // 字符串或 []contentPart
+	Role             string        `json:"role,omitempty"`
+	Content          interface{}   `json:"content,omitempty"`           // 字符串或 []contentPart
 	ReasoningContent string        `json:"reasoning_content,omitempty"` // 思考内容
 	Name             string        `json:"name,omitempty"`
 	ToolCalls        []oaiToolCall `json:"tool_calls,omitempty"`
@@ -118,13 +120,14 @@ type oaiFunction struct {
 }
 
 type oaiToolCall struct {
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
+	Index    *int            `json:"index,omitempty"`
+	ID       string          `json:"id,omitempty"`
+	Type     string          `json:"type,omitempty"`
 	Function oaiFunctionCall `json:"function"`
 }
 
 type oaiFunctionCall struct {
-	Name      string `json:"name"`
+	Name      string `json:"name,omitempty"`
 	Arguments string `json:"arguments"`
 }
 
@@ -174,14 +177,16 @@ func (c *OpenAIConverter) DecodeRequest(data []byte) (*domain.ChatRequest, error
 	}
 
 	unified := &domain.ChatRequest{
-		Model:            req.Model,
-		Stream:           req.Stream,
-		MaxTokens:        req.MaxTokens,
-		Temperature:      req.Temperature,
-		TopP:             req.TopP,
-		StopSequences:    req.Stop,
-		PresencePenalty:  req.PresencePenalty,
-		FrequencyPenalty: req.FrequencyPenalty,
+		ReasoningEffort:   req.ReasoningEffort,
+		Model:             req.Model,
+		Stream:            req.Stream,
+		MaxTokens:         req.MaxTokens,
+		Temperature:       req.Temperature,
+		TopP:              req.TopP,
+		StopSequences:     req.Stop,
+		PresencePenalty:   req.PresencePenalty,
+		FrequencyPenalty:  req.FrequencyPenalty,
+		ParallelToolCalls: req.ParallelToolCalls,
 	}
 
 	// 转换消息
@@ -225,13 +230,20 @@ func (c *OpenAIConverter) decodeMessage(m oaiMessage) domain.Message {
 	// 处理工具结果
 	if m.ToolCallID != "" {
 		msg.Role = domain.RoleTool
-		if text, ok := m.Content.(string); ok {
-			msg.Content = append(msg.Content, domain.ContentPart{
-				Type:      domain.ContentTypeToolResult,
-				ToolUseID: m.ToolCallID,
-				Text:      text,
-			})
+		text, _ := m.Content.(string)
+		if blocks, ok := m.Content.([]any); ok {
+			var parts []string
+			for _, block := range blocks {
+				part, _ := block.(map[string]any)
+				if value, ok := part["text"].(string); ok && part["type"] == "text" {
+					parts = append(parts, value)
+				}
+			}
+			text = strings.Join(parts, "\n")
 		}
+		msg.Content = append(msg.Content, domain.ContentPart{
+			Type: domain.ContentTypeToolResult, ToolUseID: m.ToolCallID, Text: text,
+		})
 		return msg
 	}
 
@@ -405,8 +417,14 @@ func (c *OpenAIConverter) EncodeResponse(resp *domain.ChatResponse) ([]byte, err
 
 // EncodeStreamDelta 将流式增量转换为 OpenAI SSE 格式。
 func (c *OpenAIConverter) EncodeStreamDelta(delta *domain.StreamDelta) ([]byte, error) {
+	return c.EncodeStreamChunk(delta, fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()), "")
+}
+
+// EncodeStreamChunk 为同一响应的所有增量保留相同的 ID 和模型。
+func (c *OpenAIConverter) EncodeStreamChunk(delta *domain.StreamDelta, id, model string) ([]byte, error) {
 	chunk := openAIStreamChunk{
-		ID:      fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
+		ID:      id,
+		Model:   model,
 		Object:  "chat.completion.chunk",
 		Created: time.Now().Unix(),
 		Choices: []oaiStreamChoice{
@@ -428,20 +446,15 @@ func (c *OpenAIConverter) EncodeStreamDelta(delta *domain.StreamDelta) ([]byte, 
 			}
 		}
 	case "tool_use":
-		if delta.Content != nil {
-			args, _ := json.Marshal(delta.Content.ToolInput)
-			chunk.Choices[0].Delta = oaiMessage{
-				ToolCalls: []oaiToolCall{
-					{
-						ID:   delta.Content.ToolID,
-						Type: "function",
-						Function: oaiFunctionCall{
-							Name:      delta.Content.ToolName,
-							Arguments: string(args),
-						},
-					},
-				},
+		for _, tc := range delta.ToolCalls {
+			call := oaiToolCall{
+				Index: &tc.Index, ID: tc.ID,
+				Function: oaiFunctionCall{Name: tc.Name, Arguments: tc.Arguments},
 			}
+			if tc.ID != "" || tc.Name != "" {
+				call.Type = "function"
+			}
+			chunk.Choices[0].Delta.ToolCalls = append(chunk.Choices[0].Delta.ToolCalls, call)
 		}
 	case "done":
 		chunk.Choices[0].FinishReason = string(delta.FinishReason)

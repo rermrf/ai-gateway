@@ -3,14 +3,15 @@ package repository
 import (
 	"context"
 
+	"gorm.io/gorm"
+
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/repository/dao"
-
-	"gorm.io/gorm"
 )
 
 // WalletRepository 钱包仓储接口
 type WalletRepository interface {
+	Summary(ctx context.Context, userID *int64) (*domain.WalletSummary, error)
 	GetByUserID(ctx context.Context, userID int64) (*domain.Wallet, error)
 	Create(ctx context.Context, wallet *domain.Wallet) error
 	UpdateBalance(ctx context.Context, walletID int64, amount float64) error
@@ -98,6 +99,14 @@ func (r *walletRepository) toDAOTransaction(tx *domain.WalletTransaction) *dao.W
 		Description:   tx.Description,
 		CreatedAt:     tx.CreatedAt,
 	}
+}
+
+func (r *walletRepository) Summary(ctx context.Context, userID *int64) (*domain.WalletSummary, error) {
+	summary, err := r.dao.Summary(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.WalletSummary{Balance: summary.Balance, UsedBalance: summary.UsedBalance}, nil
 }
 
 func (r *walletRepository) GetByUserID(ctx context.Context, userID int64) (*domain.Wallet, error) {

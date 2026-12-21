@@ -1,9 +1,15 @@
 package modelrate
 
 import (
+	"cmp"
 	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
 )
@@ -12,11 +18,13 @@ import (
 //
 //go:generate mockgen -source=./modelrate.go -destination=./mocks/modelrate.mock.go -package=modelratemocks Service
 type Service interface {
+	Catalog(ctx context.Context) ([]CatalogPrice, error)
 	Create(ctx context.Context, rate *domain.ModelRate) error
 	Update(ctx context.Context, rate *domain.ModelRate) error
 	Delete(ctx context.Context, id int64) error
 	GetByID(ctx context.Context, id int64) (*domain.ModelRate, error)
 	List(ctx context.Context) ([]domain.ModelRate, error)
+	Resolve(ctx context.Context, modelName string) (domain.ModelRate, error)
 	GetRateForModel(ctx context.Context, modelName string) (promptPrice, completionPrice float64, err error)
 }
 
@@ -32,12 +40,53 @@ func NewService(repo repository.ModelRateRepository, l logger.Logger) Service {
 	}
 }
 
+// 价格和 MySQL DECIMAL(20,8) 保持一致，不静默舍入。
+func validPrice(price float64) bool {
+	if !(price >= 0 && price < 1e12) {
+		return false
+	}
+	_, fraction, _ := strings.Cut(strconv.FormatFloat(price, 'f', -1, 64), ".")
+	return len(fraction) <= 8
+}
+
+func validateRate(rate *domain.ModelRate) error {
+	rate.ModelPattern = strings.TrimSpace(rate.ModelPattern)
+	if rate.ModelPattern == "" || utf8.RuneCountInString(rate.ModelPattern) > 128 || strings.Contains(strings.TrimSuffix(rate.ModelPattern, "*"), "*") {
+		return errs.New(errs.CodeInvalidParameter, "请填写模型 ID 或以单个 * 结尾的前缀规则，最长 128 个字符")
+	}
+	if !validPrice(rate.PromptPrice) || !validPrice(rate.CompletionPrice) {
+		return errs.New(errs.CodeInvalidParameter, "单价必须非负，最多 12 位整数和 8 位小数")
+	}
+	return normalizeTiers(rate.Tiers)
+}
+
+func normalizeTiers(tiers []domain.RateTier) error {
+	slices.SortFunc(tiers, func(a, b domain.RateTier) int { return cmp.Compare(a.AboveTokens, b.AboveTokens) })
+	previous := 0
+	for _, tier := range tiers {
+		if tier.AboveTokens <= previous || tier.AboveTokens > 9007199254740991 {
+			return errs.New(errs.CodeInvalidParameter, "阶梯阈值必须是互不重复的正整数且不超过安全整数范围")
+		}
+		if !validPrice(tier.PromptPrice) || !validPrice(tier.CompletionPrice) {
+			return errs.New(errs.CodeInvalidParameter, "阶梯单价必须非负，最多 12 位整数和 8 位小数")
+		}
+		previous = tier.AboveTokens
+	}
+	return nil
+}
+
 func (s *service) Create(ctx context.Context, rate *domain.ModelRate) error {
+	if err := validateRate(rate); err != nil {
+		return err
+	}
 	s.logger.Info("creating model rate", logger.String("pattern", rate.ModelPattern))
 	return s.repo.Create(ctx, rate)
 }
 
 func (s *service) Update(ctx context.Context, rate *domain.ModelRate) error {
+	if err := validateRate(rate); err != nil {
+		return err
+	}
 	s.logger.Info("updating model rate", logger.Int64("id", rate.ID))
 	return s.repo.Update(ctx, rate)
 }
@@ -55,18 +104,22 @@ func (s *service) List(ctx context.Context) ([]domain.ModelRate, error) {
 	return s.repo.List(ctx)
 }
 
-// GetRateForModel 获取指定模型的费率
-// 匹配逻辑：完全匹配 > 前缀匹配（通配符） > 默认（0.0）
-// 目前简单实现：遍历所有启用的规则，找到最长匹配
+// GetRateForModel 返回基础报价，保留原有接口。
 func (s *service) GetRateForModel(ctx context.Context, modelName string) (float64, float64, error) {
+	rate, err := s.Resolve(ctx, modelName)
+	return rate.PromptPrice, rate.CompletionPrice, err
+}
+
+// Resolve 先精确匹配，再选最长前缀。未设置费率的模型保持免费。
+func (s *service) Resolve(ctx context.Context, modelName string) (domain.ModelRate, error) {
 	rates, err := s.repo.GetAllEnabled(ctx)
 	if err != nil {
 		s.logger.Error("failed to get enabled rates", logger.Error(err))
-		return 0, 0, nil // 出错降级为默认费率
+		return domain.ModelRate{}, err
 	}
 
 	var bestMatch *domain.ModelRate
-	matchToLen := 0
+	matchToLen := -1
 
 	for i := range rates {
 		rate := &rates[i]
@@ -74,26 +127,20 @@ func (s *service) GetRateForModel(ctx context.Context, modelName string) (float6
 
 		// 1. 精确匹配
 		if pattern == modelName {
-			return rate.PromptPrice, rate.CompletionPrice, nil
+			return *rate, nil
 		}
 
-		// 2. 通配符匹配 (简单实现：只支持末尾 *)
-		if len(pattern) > 0 && pattern[len(pattern)-1] == '*' {
-			prefix := pattern[:len(pattern)-1]
-			if len(modelName) >= len(prefix) && modelName[:len(prefix)] == prefix {
-				if len(prefix) > matchToLen {
-					matchToLen = len(prefix)
-					bestMatch = rate
-				}
-			}
-		} else {
-			// 如果没有通配符，且不等于 modelName（上面判断过），就是不匹配
+		// 空前缀 * 仅在没有更具体的匹配时生效。
+		prefix, wildcard := strings.CutSuffix(pattern, "*")
+		if wildcard && len(prefix) > matchToLen && strings.HasPrefix(modelName, prefix) {
+			matchToLen = len(prefix)
+			bestMatch = rate
 		}
 	}
 
 	if bestMatch != nil {
-		return bestMatch.PromptPrice, bestMatch.CompletionPrice, nil
+		return *bestMatch, nil
 	}
 
-	return 0, 0, nil
+	return domain.ModelRate{}, nil
 }

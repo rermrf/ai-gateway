@@ -2,10 +2,10 @@
 package ioc
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
-
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -60,12 +60,26 @@ func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
 		&dao.LoadBalanceGroup{},
 		&dao.LoadBalanceMember{},
 		&dao.User{},
+		&dao.BootstrapStep{},
 		&dao.UsageLog{},
 		&dao.Wallet{},
 		&dao.WalletTransaction{},
 		&dao.ModelRate{},
 	); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
+	}
+
+	password, err := bootstrapAdmin(context.Background(), db)
+	if err != nil {
+		return nil, fmt.Errorf("初始化管理员失败: %w", err)
+	}
+	if password != "" {
+		// 独立输出到启动日志，避免 log.level=error 时丢失唯一一次初始密码提示。
+		startup := InitLogger(&config.Config{Log: config.LogConfig{Level: "warn", Format: cfg.Log.Format}})
+		startup.Warn("已创建初始管理员，请立即登录并在「设置 → 修改密码」中更改密码",
+			logger.String("username", "admin"),
+			logger.String("initial_admin_password", password),
+		)
 	}
 
 	l.Info("database initialized",

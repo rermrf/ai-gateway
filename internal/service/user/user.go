@@ -126,19 +126,22 @@ func (s *service) UpdateProfile(ctx context.Context, userID int64, email string)
 		return nil, err
 	}
 
-	if email != "" && email != user.Email {
-		// 检查邮箱是否被占用
-		existing, _ := s.userRepo.GetByEmail(ctx, email)
-		if existing != nil && existing.ID != userID {
-			return nil, errs.ErrEmailAlreadyExists
-		}
-		user.Email = email
+	if email == "" || email == user.Email {
+		return user, nil
+	}
+	existing, err := s.userRepo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && existing.ID != userID {
+		return nil, errs.ErrEmailAlreadyExists
 	}
 
-	if err := s.userRepo.Update(ctx, user); err != nil {
+	if err := s.userRepo.Update(ctx, &domain.User{ID: userID, Email: email}); err != nil {
 		s.logger.Error("failed to update user", logger.Error(err))
 		return nil, err
 	}
+	user.Email = email
 	return user, nil
 }
 
@@ -160,8 +163,7 @@ func (s *service) ChangePassword(ctx context.Context, userID int64, oldPassword,
 		return err
 	}
 
-	user.PasswordHash = string(hash)
-	return s.userRepo.Update(ctx, user)
+	return s.userRepo.Update(ctx, &domain.User{ID: userID, PasswordHash: string(hash)})
 }
 
 // List 获取所有用户。
@@ -176,6 +178,12 @@ func (s *service) UpdateUser(ctx context.Context, userID int64, role domain.User
 		return nil, err
 	}
 
+	if role == "" && status == "" {
+		return user, nil
+	}
+	if err := s.userRepo.Update(ctx, &domain.User{ID: userID, Role: role, Status: status}); err != nil {
+		return nil, err
+	}
 	if role != "" {
 		user.Role = role
 	}
@@ -183,9 +191,6 @@ func (s *service) UpdateUser(ctx context.Context, userID int64, role domain.User
 		user.Status = status
 	}
 
-	if err := s.userRepo.Update(ctx, user); err != nil {
-		return nil, err
-	}
 	return user, nil
 }
 
@@ -206,6 +211,9 @@ func (s *service) GetDailyUsage(ctx context.Context, userID int64, days int) ([]
 
 // FindOrCreateByLinuxDo 通过 LinuxDo ID 查找或创建用户。
 func (s *service) FindOrCreateByLinuxDo(ctx context.Context, linuxDoID int64, username, email, avatarURL string) (*domain.User, error) {
+	if linuxDoID <= 0 {
+		return nil, errs.ErrInvalidParameter
+	}
 	// 先尝试通过 LinuxDo ID 查找
 	user, err := s.userRepo.GetByLinuxDoID(ctx, linuxDoID)
 	if err != nil {
@@ -215,10 +223,11 @@ func (s *service) FindOrCreateByLinuxDo(ctx context.Context, linuxDoID int64, us
 	if user != nil {
 		// 更新头像（如果有变化）
 		if avatarURL != "" && user.AvatarURL != avatarURL {
-			user.AvatarURL = avatarURL
-			if err := s.userRepo.Update(ctx, user); err != nil {
+			if err := s.userRepo.Update(ctx, &domain.User{ID: user.ID, AvatarURL: avatarURL}); err != nil {
 				s.logger.Warn("failed to update avatar", logger.Error(err))
 				// 不阻塞登录流程
+			} else {
+				user.AvatarURL = avatarURL
 			}
 		}
 		return user, nil
@@ -272,13 +281,13 @@ func (s *service) FindOrCreateByLinuxDo(ctx context.Context, linuxDoID int64, us
 
 // BindLinuxDo 绑定 LinuxDo 账号到现有用户。
 func (s *service) BindLinuxDo(ctx context.Context, userID, linuxDoID int64, linuxDoUsername string) error {
-	user, err := s.GetByID(ctx, userID)
-	if err != nil {
+	if linuxDoID <= 0 {
+		return errs.ErrInvalidParameter
+	}
+	if _, err := s.GetByID(ctx, userID); err != nil {
 		return err
 	}
-
-	user.LinuxDoID = linuxDoID
-	user.LinuxDoUsername = linuxDoUsername
-
-	return s.userRepo.Update(ctx, user)
+	return s.userRepo.Update(ctx, &domain.User{
+		ID: userID, LinuxDoID: linuxDoID, LinuxDoUsername: linuxDoUsername,
+	})
 }

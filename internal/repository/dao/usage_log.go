@@ -10,19 +10,34 @@ import (
 
 // UsageLog 是使用记录的数据库模型。
 type UsageLog struct {
-	ID           int64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID       int64     `gorm:"index;not null" json:"userId"`
-	APIKeyID     *int64    `gorm:"index" json:"apiKeyId,omitempty"`
-	Model        string    `gorm:"size:64" json:"model"`
-	Provider     string    `gorm:"size:32" json:"provider"`
-	InputTokens  int       `gorm:"default:0" json:"inputTokens"`
-	OutputTokens int       `gorm:"default:0" json:"outputTokens"`
-	LatencyMs    int       `gorm:"" json:"latencyMs"`
-	StatusCode   int       `gorm:"" json:"statusCode"`
-	ClientIP     string    `gorm:"size:45;index" json:"clientIp"`
-	UserAgent    string    `gorm:"size:512" json:"userAgent"`
-	RequestID    string    `gorm:"size:64" json:"requestId"`
-	CreatedAt    time.Time `gorm:"autoCreateTime;index" json:"createdAt"`
+	TierAboveTokens  *int      `json:"tierAboveTokens,omitempty"`
+	Cost             *float64  `gorm:"type:decimal(20,8)" json:"cost,omitempty"`
+	ID               int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID           int64     `gorm:"index;not null" json:"userId"`
+	APIKeyID         *int64    `gorm:"index" json:"apiKeyId,omitempty"`
+	APIKeyName       string    `gorm:"size:64" json:"apiKeyName,omitempty"`
+	APIKeyMasked     string    `gorm:"size:32" json:"apiKeyMasked,omitempty"`
+	ChannelID        int64     `json:"channelId,omitempty"`
+	ChannelName      string    `gorm:"size:64" json:"channelName,omitempty"`
+	ReasoningEffort  string    `gorm:"size:32" json:"reasoningEffort,omitempty"`
+	ThinkingMode     string    `gorm:"size:16" json:"thinkingMode,omitempty"`
+	ThinkingBudget   int       `json:"thinkingBudget,omitempty"`
+	CachedTokens     *int      `json:"cachedTokens,omitempty"`
+	CacheWriteTokens *int      `json:"cacheWriteTokens,omitempty"`
+	FirstTokenMs     *int      `json:"firstTokenMs,omitempty"`
+	IsStream         *bool     `json:"isStream,omitempty"`
+	ErrorMessage     string    `gorm:"size:256" json:"errorMessage,omitempty"`
+	Model            string    `gorm:"size:64" json:"model"`
+	ClientProtocol   string    `gorm:"size:32" json:"clientProtocol,omitempty"`
+	Provider         string    `gorm:"size:32" json:"provider"`
+	InputTokens      int       `gorm:"default:0" json:"inputTokens"`
+	OutputTokens     int       `gorm:"default:0" json:"outputTokens"`
+	LatencyMs        int       `gorm:"" json:"latencyMs"`
+	StatusCode       int       `gorm:"" json:"statusCode"`
+	ClientIP         string    `gorm:"size:45;index" json:"clientIp"`
+	UserAgent        string    `gorm:"size:512" json:"userAgent"`
+	RequestID        string    `gorm:"size:64" json:"requestId"`
+	CreatedAt        time.Time `gorm:"autoCreateTime;index" json:"createdAt"`
 }
 
 // TableName 返回 UsageLog 的表名。
@@ -146,16 +161,54 @@ func (d *GormUsageLogDAO) List(ctx context.Context, page, pageSize int, filters 
 		query = query.Where("api_key_id = ?", apiKeyID)
 	}
 
+	for _, column := range []string{"model", "channel_name", "reasoning_effort", "status_code"} {
+		if value, ok := filters[column]; ok {
+			query = query.Where(column+" = ?", value)
+		}
+	}
+	if from, ok := filters["from"]; ok {
+		query = query.Where("created_at >= ?", from)
+	}
+	if to, ok := filters["to"]; ok {
+		query = query.Where("created_at < ?", to)
+	}
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-
-	err := query.Order("created_at DESC").
-		Offset((page - 1) * pageSize).
-		Limit(pageSize).
-		Find(&logs).Error
-
-	return logs, total, err
+	err := query.Order("created_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&logs).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	// 历史日志只有密钥 ID。按页批量补查名称和掩码，不读取完整密钥。
+	ids := make([]int64, 0)
+	for _, log := range logs {
+		if log.APIKeyID != nil && log.APIKeyName == "" {
+			ids = append(ids, *log.APIKeyID)
+		}
+	}
+	if len(ids) > 0 {
+		var keys []struct {
+			ID, UserID   int64
+			Name, Masked string
+		}
+		if err := d.db.WithContext(ctx).Model(&APIKey{}).
+			Select("id,user_id,name,CASE WHEN CHAR_LENGTH(`key`) > 8 THEN CONCAT(LEFT(`key`,4),'****',RIGHT(`key`,4)) ELSE '****' END AS masked").
+			Where("id IN ?", ids).Scan(&keys).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, log := range logs {
+			if log.APIKeyID == nil || log.APIKeyName != "" {
+				continue
+			}
+			for _, key := range keys {
+				if key.ID == *log.APIKeyID && key.UserID == log.UserID {
+					log.APIKeyName, log.APIKeyMasked = key.Name, key.Masked
+					break
+				}
+			}
+		}
+	}
+	return logs, total, nil
 }
 
 func (d *GormUsageLogDAO) GetTopUsers(ctx context.Context, limit, days int) ([]LeaderboardEntry, error) {
