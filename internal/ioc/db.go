@@ -55,6 +55,8 @@ func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
 	// 自动迁移表
 	if err := db.AutoMigrate(
 		&dao.Provider{},
+		&dao.ProviderOAuthCredential{},
+		&dao.SystemSetting{},
 		&dao.ResponseRef{},
 		&dao.RoutingRule{},
 		&dao.APIKey{},

@@ -13,10 +13,11 @@ type JobConfig struct {
 	RunOnStart bool          `yaml:"runOnStart"`
 }
 
-// JobsConfig 为轮询和清理分别配置启停、周期和单轮超时。
+// JobsConfig 为轮询、清理和 OAuth 预刷新分别配置启停、周期和单轮超时。
 type JobsConfig struct {
-	ResponsePoll    JobConfig `yaml:"responsePoll"`
-	ResponseCleanup JobConfig `yaml:"responseCleanup"`
+	ResponsePoll         JobConfig `yaml:"responsePoll"`
+	ResponseCleanup      JobConfig `yaml:"responseCleanup"`
+	ProviderOAuthRefresh JobConfig `yaml:"providerOAuthRefresh"`
 }
 
 // ResponsesConfig 控制每轮轮询的工作量和响应记录的保留期限。
@@ -33,8 +34,9 @@ type ResponsesConfig struct {
 
 func defaultJobs() JobsConfig {
 	return JobsConfig{
-		ResponsePoll:    JobConfig{Enabled: true, Interval: 5 * time.Second, Timeout: 25 * time.Second, RunOnStart: true},
-		ResponseCleanup: JobConfig{Enabled: true, Interval: time.Hour, Timeout: 5 * time.Minute},
+		ResponsePoll:         JobConfig{Enabled: true, Interval: 5 * time.Second, Timeout: 25 * time.Second, RunOnStart: true},
+		ResponseCleanup:      JobConfig{Enabled: true, Interval: time.Hour, Timeout: 5 * time.Minute},
+		ProviderOAuthRefresh: JobConfig{Enabled: true, Interval: 5 * time.Minute, Timeout: time.Minute, RunOnStart: true},
 	}
 }
 
@@ -46,7 +48,11 @@ func defaultResponses() ResponsesConfig {
 }
 
 func (c *Config) validateJobs() error {
-	for name, j := range map[string]JobConfig{"responsePoll": c.Jobs.ResponsePoll, "responseCleanup": c.Jobs.ResponseCleanup} {
+	for name, j := range map[string]JobConfig{
+		"responsePoll":         c.Jobs.ResponsePoll,
+		"responseCleanup":      c.Jobs.ResponseCleanup,
+		"providerOAuthRefresh": c.Jobs.ProviderOAuthRefresh,
+	} {
 		if j.Enabled && (j.Interval <= 0 || j.Timeout <= 0) {
 			return fmt.Errorf("jobs.%s requires a positive interval and timeout", name)
 		}

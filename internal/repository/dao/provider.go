@@ -13,9 +13,13 @@ type Provider struct {
 	ID             int64     `gorm:"primaryKey;autoIncrement"`
 	Name           string    `gorm:"uniqueIndex;size:64;not null"`
 	Type           string    `gorm:"size:32;not null"` // openai, anthropic
+	AuthType       string    `gorm:"column:auth_type;size:24;not null;default:api_key"`
 	OpenAIProtocol string    `gorm:"column:openai_protocol;size:24;not null;default:auto"`
-	APIKey         string    `gorm:"size:512;not null"`
+	HeaderPolicy   string    `gorm:"column:header_policy;type:json"`
+	APIKey         string    `gorm:"size:512;not null;default:''"`
 	BaseURL        string    `gorm:"size:256;not null"`
+	ProxyMode      string    `gorm:"column:proxy_mode;size:16;not null;default:global"`
+	ProxyURL       string    `gorm:"column:proxy_url;size:512;not null;default:''"`
 	Models         string    `gorm:"type:text;serializer:json"` // JSON encoded list of models
 	TimeoutMs      int       `gorm:"default:60000"`
 	IsDefault      bool      `gorm:"default:false"`

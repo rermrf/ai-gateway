@@ -18,6 +18,7 @@ type Config struct {
 	App                 AppConfig          `yaml:"app"`
 	Log                 LogConfig          `yaml:"log"`
 	HTTP                HTTPConfig         `yaml:"http"`
+	Proxy               ProxyConfig        `yaml:"proxy"`
 	MySQL               MySQLConfig        `yaml:"mysql"`
 	Redis               RedisConfig        `yaml:"redis"`
 	Auth                AuthConfig         `yaml:"auth"`
@@ -46,6 +47,13 @@ type HTTPConfig struct {
 	Addr              string        `yaml:"addr"`
 	ReadTimeout       time.Duration `yaml:"readTimeout"`
 	WriteTimeout      time.Duration `yaml:"writeTimeout"`
+}
+
+// ProxyConfig 包含上游出站全局代理配置（支持在管理后台运行时热更新并持久化到数据库）。
+type ProxyConfig struct {
+	Enabled bool   `yaml:"enabled" json:"enabled"`
+	URL     string `yaml:"url" json:"url"`
+	NoProxy string `yaml:"noProxy" json:"noProxy"`
 }
 
 // MySQLConfig 包含 MySQL 数据库设置。
@@ -127,11 +135,70 @@ type LinuxDoOAuthConfig struct {
 	RedirectURL  string `yaml:"redirectUrl"`
 }
 
+// OpenAIOAuthConfig 包含上游 OpenAI ChatGPT 订阅 OAuth 配置。
+type OpenAIOAuthConfig struct {
+	Issuer        string        `yaml:"issuer"`
+	ClientID      string        `yaml:"clientId"`
+	RedirectURI   string        `yaml:"redirectUri"`
+	Scopes        string        `yaml:"scopes"`
+	CodexBaseURL  string        `yaml:"codexBaseUrl"`
+	ClientVersion string        `yaml:"clientVersion"`
+	RefreshBefore time.Duration `yaml:"refreshBefore"`
+	SessionTTL    time.Duration `yaml:"sessionTtl"`
+}
+
+func defaultOpenAIOAuth() OpenAIOAuthConfig {
+	return OpenAIOAuthConfig{
+		Issuer:        "https://auth.openai.com",
+		ClientID:      "app_EMoamEEZ73f0CkXaXp7hrann",
+		RedirectURI:   "http://localhost:1455/auth/callback",
+		Scopes:        "openid profile email offline_access",
+		CodexBaseURL:  "https://chatgpt.com/backend-api/codex",
+		ClientVersion: "1.0.0",
+		RefreshBefore: 6 * time.Hour,
+		SessionTTL:    10 * time.Minute,
+	}
+}
+
+// AnthropicOAuthConfig 包含上游 Anthropic Claude 订阅 OAuth 配置。
+type AnthropicOAuthConfig struct {
+	AuthorizeURL           string        `yaml:"authorizeUrl"`
+	TokenURL               string        `yaml:"tokenUrl"`
+	ClientID               string        `yaml:"clientId"`
+	RedirectURI            string        `yaml:"redirectUri"`
+	Scopes                 string        `yaml:"scopes"`
+	APIBaseURL             string        `yaml:"apiBaseUrl"`
+	OAuthBeta              string        `yaml:"oauthBeta"`
+	UserAgent              string        `yaml:"userAgent"`
+	InjectClaudeCodeSystem bool          `yaml:"injectClaudeCodeSystem"`
+	RefreshBefore          time.Duration `yaml:"refreshBefore"`
+	SessionTTL             time.Duration `yaml:"sessionTtl"`
+}
+
+func defaultAnthropicOAuth() AnthropicOAuthConfig {
+	return AnthropicOAuthConfig{
+		AuthorizeURL:           "https://claude.ai/oauth/authorize",
+		TokenURL:               "https://console.anthropic.com/v1/oauth/token",
+		ClientID:               "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+		RedirectURI:            "https://console.anthropic.com/oauth/code/callback",
+		Scopes:                 "org:create_api_key user:profile user:inference",
+		APIBaseURL:             "https://api.anthropic.com",
+		OAuthBeta:              "oauth-2025-04-20,claude-code-20250219",
+		UserAgent:              "claude-cli/2.1.0 (external, cli)",
+		InjectClaudeCodeSystem: true,
+		RefreshBefore:          45 * time.Minute,
+		SessionTTL:             10 * time.Minute,
+	}
+}
+
 // AuthConfig 包含身份验证设置。
 type AuthConfig struct {
-	Enabled   bool               `yaml:"enabled"`
-	JWTSecret string             `yaml:"jwtSecret"`
-	LinuxDo   LinuxDoOAuthConfig `yaml:"linuxdo"`
+	Enabled        bool                 `yaml:"enabled"`
+	JWTSecret      string               `yaml:"jwtSecret"`
+	EncryptionKey  string               `yaml:"encryptionKey"`
+	LinuxDo        LinuxDoOAuthConfig   `yaml:"linuxdo"`
+	OpenAIOAuth    OpenAIOAuthConfig    `yaml:"openaiOAuth"`
+	AnthropicOAuth AnthropicOAuthConfig `yaml:"anthropicOAuth"`
 	// 注意：API Keys 现在在数据库中管理，不再从配置文件读取
 }
 
@@ -143,7 +210,14 @@ func Load(path string) (*Config, error) {
 	}
 
 	// 先设置默认值再覆盖 YAML，保留显式的 enabled: false。
-	cfg := Config{Jobs: defaultJobs(), Responses: defaultResponses()}
+	cfg := Config{
+		Jobs:      defaultJobs(),
+		Responses: defaultResponses(),
+		Auth: AuthConfig{
+			OpenAIOAuth:    defaultOpenAIOAuth(),
+			AnthropicOAuth: defaultAnthropicOAuth(),
+		},
+	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
@@ -242,9 +316,39 @@ func overrideFromEnv(cfg *Config) {
 		cfg.MySQL.Database = v
 	}
 
-	// JWT 密钥
+	// JWT 密钥与供应商凭据加密密钥
 	if v := os.Getenv("JWT_SECRET"); v != "" {
 		cfg.Auth.JWTSecret = v
+	}
+	if v := os.Getenv("PROVIDER_ENCRYPTION_KEY"); v != "" {
+		cfg.Auth.EncryptionKey = v
+	}
+	if v := os.Getenv("OPENAI_OAUTH_ISSUER"); v != "" {
+		cfg.Auth.OpenAIOAuth.Issuer = v
+	}
+	if v := os.Getenv("OPENAI_OAUTH_CLIENT_ID"); v != "" {
+		cfg.Auth.OpenAIOAuth.ClientID = v
+	}
+	if v := os.Getenv("OPENAI_OAUTH_REDIRECT_URI"); v != "" {
+		cfg.Auth.OpenAIOAuth.RedirectURI = v
+	}
+	if v := os.Getenv("OPENAI_CODEX_BASE_URL"); v != "" {
+		cfg.Auth.OpenAIOAuth.CodexBaseURL = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_AUTHORIZE_URL"); v != "" {
+		cfg.Auth.AnthropicOAuth.AuthorizeURL = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_TOKEN_URL"); v != "" {
+		cfg.Auth.AnthropicOAuth.TokenURL = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_CLIENT_ID"); v != "" {
+		cfg.Auth.AnthropicOAuth.ClientID = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_REDIRECT_URI"); v != "" {
+		cfg.Auth.AnthropicOAuth.RedirectURI = v
+	}
+	if v := os.Getenv("ANTHROPIC_OAUTH_API_BASE_URL"); v != "" {
+		cfg.Auth.AnthropicOAuth.APIBaseURL = v
 	}
 
 	// LinuxDo OAuth 配置覆盖
@@ -265,6 +369,15 @@ func overrideFromEnv(cfg *Config) {
 	if v := os.Getenv("REDIS_PASSWORD"); v != "" {
 		cfg.Redis.Password = v
 	}
+
+	// 全局上游代理覆盖
+	if v := os.Getenv("UPSTREAM_PROXY_URL"); v != "" {
+		cfg.Proxy.URL = v
+		cfg.Proxy.Enabled = true
+	}
+	if v := os.Getenv("UPSTREAM_NO_PROXY"); v != "" {
+		cfg.Proxy.NoProxy = v
+	}
 }
 
 // DefaultConfig 为开发环境返回默认配置。
@@ -272,6 +385,10 @@ func DefaultConfig() *Config {
 	return &Config{
 		Jobs:      defaultJobs(),
 		Responses: defaultResponses(),
+		Auth: AuthConfig{
+			OpenAIOAuth:    defaultOpenAIOAuth(),
+			AnthropicOAuth: defaultAnthropicOAuth(),
+		},
 		App: AppConfig{
 			Name: "ai-gateway",
 			Env:  "development",

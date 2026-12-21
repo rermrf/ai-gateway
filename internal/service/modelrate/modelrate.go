@@ -11,6 +11,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/upstreamproxy"
 	"ai-gateway/internal/repository"
 )
 
@@ -29,14 +30,20 @@ type Service interface {
 }
 
 type service struct {
-	repo   repository.ModelRateRepository
-	logger logger.Logger
+	repo     repository.ModelRateRepository
+	proxyMgr *upstreamproxy.Manager
+	logger   logger.Logger
 }
 
 func NewService(repo repository.ModelRateRepository, l logger.Logger) Service {
+	return NewServiceWithProxy(repo, nil, l)
+}
+
+func NewServiceWithProxy(repo repository.ModelRateRepository, proxyMgr *upstreamproxy.Manager, l logger.Logger) Service {
 	return &service{
-		repo:   repo,
-		logger: l.With(logger.String("service", "modelrate")),
+		repo:     repo,
+		proxyMgr: proxyMgr,
+		logger:   l.With(logger.String("service", "modelrate")),
 	}
 }
 

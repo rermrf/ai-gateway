@@ -84,6 +84,7 @@ type InboundRequest struct {
 	Protocol         string
 	Model            string
 	Body             json.RawMessage
+	Headers          map[string]string `json:"-"`
 	AnthropicVersion string
 	Beta             string
 }

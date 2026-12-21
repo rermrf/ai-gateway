@@ -31,9 +31,14 @@ type CatalogPrice struct {
 
 // Catalog 仅在管理员请求时读取公开目录，不携带本地的密钥、模型或渠道信息。
 func (s *service) Catalog(ctx context.Context) ([]CatalogPrice, error) {
-	client := &http.Client{
-		Timeout:       15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	var client *http.Client
+	if s.proxyMgr != nil {
+		client = s.proxyMgr.GlobalClient(15*time.Second, true)
+	} else {
+		client = &http.Client{
+			Timeout:       15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	entries, err := loadCatalog(ctx, client)
 	if err != nil {

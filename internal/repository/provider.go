@@ -39,14 +39,20 @@ func NewProviderRepository(providerDAO dao.ProviderDAO, cache cache.ProviderCach
 // toDAO 将 domain.Provider 转换为 dao.Provider
 func (r *providerRepository) toDAO(p *domain.Provider) *dao.Provider {
 	modelsJSON, _ := json.Marshal(p.Models)
+	policyJSON, _ := json.Marshal(p.HeaderPolicy)
+	authType := p.EffectiveAuthType()
 	return &dao.Provider{
 		ID:             p.ID,
 		Name:           p.Name,
 		Type:           p.Type,
+		AuthType:       authType,
 		OpenAIProtocol: p.OpenAIProtocol,
 		APIKey:         p.APIKey,
 		BaseURL:        p.BaseURL,
+		ProxyMode:      p.EffectiveProxyMode(),
+		ProxyURL:       p.ProxyURL,
 		Models:         string(modelsJSON),
+		HeaderPolicy:   string(policyJSON),
 		TimeoutMs:      p.TimeoutMs,
 		IsDefault:      p.IsDefault,
 		Enabled:        p.Enabled,
@@ -60,18 +66,35 @@ func (r *providerRepository) toDomain(p *dao.Provider) *domain.Provider {
 	if p == nil {
 		return nil
 	}
+	var policy domain.HeaderPolicy
+	if p.HeaderPolicy != "" && json.Unmarshal([]byte(p.HeaderPolicy), &policy) != nil {
+		// 禁止按部分解码结果透传。无效配置由网关在加载时拒绝。
+		policy = domain.HeaderPolicy{Mode: "invalid"}
+	}
 	var models []string
 	if p.Models != "" {
 		_ = json.Unmarshal([]byte(p.Models), &models)
+	}
+	authType := p.AuthType
+	if authType == "" {
+		authType = domain.AuthTypeAPIKey
+	}
+	proxyMode := p.ProxyMode
+	if proxyMode == "" {
+		proxyMode = domain.ProxyModeGlobal
 	}
 	return &domain.Provider{
 		ID:             p.ID,
 		Name:           p.Name,
 		Type:           p.Type,
+		AuthType:       authType,
 		OpenAIProtocol: p.OpenAIProtocol,
 		APIKey:         p.APIKey,
 		BaseURL:        p.BaseURL,
+		ProxyMode:      proxyMode,
+		ProxyURL:       p.ProxyURL,
 		Models:         models,
+		HeaderPolicy:   policy,
 		TimeoutMs:      p.TimeoutMs,
 		IsDefault:      p.IsDefault,
 		Enabled:        p.Enabled,
