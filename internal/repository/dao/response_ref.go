@@ -67,15 +67,15 @@ func (d *ResponseRefDAO) Finish(ctx context.Context, id string, record func(cont
 }
 
 // Lease 的条件更新保证多实例不会同时轮询同一批任务。实例退出后超时自动释放。
-func (d *ResponseRefDAO) Lease(ctx context.Context, now time.Time) ([]ResponseRef, error) {
+func (d *ResponseRefDAO) Lease(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]ResponseRef, error) {
 	db := d.db.WithContext(ctx)
 	var rows []ResponseRef
-	if err := db.Where("pending = ? AND next_poll <= ?", true, now).Order("next_poll").Limit(16).Find(&rows).Error; err != nil {
+	if err := db.Where("pending = ? AND next_poll <= ?", true, now).Order("next_poll").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	leased := rows[:0]
 	for _, r := range rows {
-		res := db.Model(&ResponseRef{}).Where("response_id = ? AND pending = ? AND next_poll <= ?", r.ResponseID, true, now).Update("next_poll", now.Add(30*time.Second))
+		res := db.Model(&ResponseRef{}).Where("response_id = ? AND pending = ? AND next_poll <= ?", r.ResponseID, true, now).Update("next_poll", now.Add(lease))
 		if res.Error != nil {
 			return nil, res.Error
 		}
@@ -87,5 +87,5 @@ func (d *ResponseRefDAO) Lease(ctx context.Context, now time.Time) ([]ResponseRe
 }
 
 func (d *ResponseRefDAO) Prune(ctx context.Context, before time.Time) error {
-	return d.db.WithContext(ctx).Where("created_at < ?", before).Delete(&ResponseRef{}).Error
+	return d.db.WithContext(ctx).Where("pending = ? AND created_at < ?", false, before).Delete(&ResponseRef{}).Error
 }

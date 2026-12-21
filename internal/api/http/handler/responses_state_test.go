@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
@@ -90,7 +91,7 @@ func savedEngine(base string) (*gin.Engine, responseLogs, *testRefs) {
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	logs := responseLogs{logs: make(chan domain.UsageLog, 20)}
 	refs := &testRefs{rows: make(map[string]domain.ResponseRef)}
-	svc := chat.NewPersistentService(gw, nil, logs, l, refs)
+	svc := chat.NewPersistentService(gw, nil, logs, l, refs, config.DefaultConfig().Responses)
 	engine := gin.New()
 	NewOpenAIHandler(gw, svc, ownerKeys{}, l).RegisterRoutes(engine)
 	return engine, logs, refs
@@ -267,13 +268,18 @@ func TestResponsesWebSocket(t *testing.T) {
 	require.Equal(t, int64(2), calls.Load())
 }
 
-func (r *testRefs) Lease(_ context.Context, now time.Time) ([]domain.ResponseRef, error) {
+func (r *testRefs) Lease(_ context.Context, now time.Time, limit int, lease time.Duration) ([]domain.ResponseRef, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var refs []domain.ResponseRef
 	for _, v := range r.rows {
 		if v.Pending && !now.Before(v.NextPoll) {
+			v.NextPoll = now.Add(lease)
+			r.rows[v.ResponseID] = v
 			refs = append(refs, v)
+			if len(refs) == limit {
+				break
+			}
 		}
 	}
 	return refs, nil
@@ -300,21 +306,12 @@ func TestBackgroundStreamRecovery(t *testing.T) {
 	l := logger.NewNopLogger()
 	p := domain.Provider{ID: 3, Type: "openai", BaseURL: upstream.URL, APIKey: "upstream", Name: "test"}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
-	svc := chat.NewPersistentService(gw, nil, logs, l, refs)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { defer close(done); svc.RunBackground(ctx) }()
-	select {
-	case log := <-logs.logs:
-		require.True(t, log.Background)
-		require.Equal(t, 8, log.OutputTokens)
-		require.Equal(t, "upstream-model", log.Model)
-	case <-time.After(10 * time.Second):
-		t.Fatal("poller did not settle background response")
-	}
-	cancel()
-	<-done
+	svc := chat.NewPersistentService(gw, nil, logs, l, refs, config.DefaultConfig().Responses)
+	require.NoError(t, svc.PollPendingResponses(t.Context()))
+	log := logs.next(t)
+	require.True(t, log.Background)
+	require.Equal(t, 8, log.OutputTokens)
+	require.Equal(t, "upstream-model", log.Model)
 	require.Equal(t, 200, management(engine, "GET", "resp_1", "client").Code)
 	require.Empty(t, logs.logs)
 }

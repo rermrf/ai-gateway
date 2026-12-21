@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
@@ -17,8 +17,21 @@ import (
 	"ai-gateway/internal/service/wallet"
 )
 
-func NewPersistentService(gw gateway.GatewayService, w wallet.Service, u usage.Service, l logger.Logger, refs repository.ResponseRefRepository) Service {
-	return &service{gw: gw, walletSvc: w, usageSvc: u, logger: l.With(logger.String("service", "chat")), refs: refs}
+// PersistentService 向维护任务提供单次操作，HTTP 层只依赖 Service。
+type PersistentService interface {
+	Service
+	PollPendingResponses(ctx context.Context) error
+	CleanupExpiredResponses(ctx context.Context) error
+}
+
+func NewPersistentService(
+	gw gateway.GatewayService, w wallet.Service, u usage.Service, l logger.Logger,
+	refs repository.ResponseRefRepository, settings config.ResponsesConfig,
+) PersistentService {
+	return &service{
+		gw: gw, walletSvc: w, usageSvc: u, logger: l.With(logger.String("service", "chat")),
+		refs: refs, responses: settings,
+	}
 }
 
 func (s *service) ownedResponse(ctx context.Context, id string, meta RequestMeta) (*domain.ResponseRef, error) {
@@ -29,7 +42,7 @@ func (s *service) ownedResponse(ctx context.Context, id string, meta RequestMeta
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInternalError, "Cannot read response metadata", err)
 	}
-	if ref == nil || (!ref.CreatedAt.IsZero() && time.Since(ref.CreatedAt) > 30*24*time.Hour) {
+	if ref == nil || (!ref.CreatedAt.IsZero() && time.Since(ref.CreatedAt) > s.responses.Retention) {
 		return nil, errs.ErrNotFound
 	}
 	if len(meta.AllowedModels) > 0 && !slices.Contains(meta.AllowedModels, ref.Model) {
@@ -67,7 +80,7 @@ func responseRef(req *domain.ChatRequest, meta RequestMeta, model, id string, pe
 	return &domain.ResponseRef{
 		ResponseID: id, UserID: meta.UserID, APIKeyID: *meta.APIKeyID, Model: model, ActualModel: req.Model,
 		ChannelFingerprint: req.ChannelFingerprint, ChannelID: req.ChannelID, ChannelName: req.ChannelName, RequestID: meta.RequestID,
-		Pending: pending, NextPoll: now.Add(5 * time.Second), CreatedAt: now, IsStream: req.Stream,
+		Pending: pending, NextPoll: now, CreatedAt: now, IsStream: req.Stream,
 	}
 }
 
@@ -106,7 +119,7 @@ func (s *service) trackStream(ctx context.Context, req *domain.ChatRequest, meta
 		if ref == nil {
 			return nil, errs.ErrProviderError
 		}
-		return ref, s.settle(ctx, *ref, &domain.ChatResponse{Status: "completed", Usage: d.Usage})
+		return ref, s.settle(context.WithoutCancel(ctx), *ref, &domain.ChatResponse{Status: "completed", Usage: d.Usage})
 	}
 	return ref, nil
 }
@@ -121,38 +134,40 @@ func (s *service) ManageResponse(ctx context.Context, id string, action domain.R
 	if action == domain.DeleteResponse && ref.Pending {
 		return nil, errs.New(errs.CodeInvalidRequest, "Cancel or retrieve the pending response before deleting it")
 	}
-	resp, err := s.fetchResponse(ctx, *ref, action)
-	if err != nil {
-		return nil, err
-	}
-	return resp.ResponsesBody, nil
-}
-
-func (s *service) fetchResponse(ctx context.Context, ref domain.ResponseRef, action domain.ResponseAction) (*domain.ChatResponse, error) {
-	resp, err := s.gw.ResponseAction(ctx, ref, action)
-	if err != nil {
-		if errors.Is(err, errs.ErrNotFound) && ref.Pending {
-			if err := s.settle(ctx, ref, &domain.ChatResponse{Status: "failed"}); err != nil {
-				return nil, err
-			}
-		}
+	resp, err := s.gw.ResponseAction(ctx, *ref, action)
+	// 已发出的 HTTP 请求即使客户端断开也要完成结算。轮询则受整批任务的超时约束。
+	if err := s.reconcileResponse(context.WithoutCancel(ctx), *ref, resp, err); err != nil {
 		return nil, err
 	}
 	if action == domain.DeleteResponse {
 		if err := s.refs.Delete(ctx, ref.ResponseID); err != nil {
 			return nil, errs.Wrap(errs.CodeInternalError, "Cannot delete response metadata", err)
 		}
-	} else if ref.Pending && !pending(resp.Status) {
-		if err := s.settle(ctx, ref, resp); err != nil {
-			return nil, err
-		}
 	}
-	return resp, nil
+	return resp.ResponsesBody, nil
+}
+
+func (s *service) reconcileResponse(ctx context.Context, ref domain.ResponseRef, resp *domain.ChatResponse, err error) error {
+	if !ref.Pending {
+		return err
+	}
+	if err != nil {
+		if errors.Is(err, errs.ErrNotFound) {
+			if settleErr := s.settle(ctx, ref, &domain.ChatResponse{Status: "failed"}); settleErr != nil {
+				return settleErr
+			}
+		}
+		return err
+	}
+	if pending(resp.Status) {
+		return nil
+	}
+	return s.settle(ctx, ref, resp)
 }
 
 // 查询、取消与轮询可能同时看到终态。只有成功更新 pending 的请求提交用量。
 func (s *service) settle(ctx context.Context, ref domain.ResponseRef, resp *domain.ChatResponse) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	log := &domain.UsageLog{
 		UserID: ref.UserID, APIKeyID: &ref.APIKeyID, Model: ref.ActualModel, ChannelID: ref.ChannelID, ChannelName: ref.ChannelName,
@@ -181,50 +196,6 @@ func markStatus(log *domain.UsageLog, status string) {
 	case "cancelled":
 		log.ErrorMessage = "后台任务已取消"
 	}
-}
-
-// RunBackground 按数据库租约恢复未完成任务，客户端无需保持在线。
-func (s *service) RunBackground(ctx context.Context) {
-	if s.refs == nil {
-		return
-	}
-	poll := time.NewTicker(5 * time.Second)
-	prune := time.NewTicker(time.Hour)
-	defer poll.Stop()
-	defer prune.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-prune.C:
-			if err := s.refs.Prune(ctx, now.Add(-30*24*time.Hour)); err != nil {
-				s.logger.Warn("failed to remove expired response metadata", logger.Error(err))
-			}
-		case now := <-poll.C:
-			s.poll(ctx, now)
-		}
-	}
-}
-
-func (s *service) poll(ctx context.Context, now time.Time) {
-	refs, err := s.refs.Lease(ctx, now)
-	if err != nil {
-		s.logger.Warn("failed to lease background responses", logger.Error(err))
-		return
-	}
-	var wg sync.WaitGroup
-	for _, ref := range refs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			if _, err := s.fetchResponse(ctx, ref, domain.RetrieveResponse); err != nil {
-				s.logger.Warn("background response poll failed", logger.String("response_id", ref.ResponseID), logger.Error(err))
-			}
-		}()
-	}
-	wg.Wait()
 }
 
 // ListResponseInputs 只读历史输入，不能触发后台任务结算或改变响应状态。

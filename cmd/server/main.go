@@ -81,38 +81,36 @@ func main() {
 		logger.Int("providers_count", len(cfg.Providers)),
 	)
 
+	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := app.Scheduler.Start(runCtx); err != nil {
+		l.Error("scheduler startup failed", logger.Error(err))
+		os.Exit(1)
+	}
+
 	server := app.HTTPServer
-	jobsCtx, stopJobs := context.WithCancel(context.Background())
-	jobsDone := make(chan struct{})
-	go func() { defer close(jobsDone); app.Chat.RunBackground(jobsCtx) }()
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Start() }()
 
-	// 在协程中启动服务器
-	go func() {
-		if err := server.Start(cfg.HTTP.Addr); err != nil && err != http.ErrServerClosed {
-			l.Error("http server failed", logger.Error(err))
-			os.Exit(1)
-		}
-	}()
-
-	// 等待中断信号
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
+	var serveErr error
+	select {
+	case <-runCtx.Done():
+	case serveErr = <-serverDone:
+	}
+	// 立即停止调度，在同一停机期限内等待 HTTP 请求和正在执行的任务。
+	stop()
 	l.Info("shutting down server...")
-	stopJobs()
-
-	// 带有超时的优雅停机
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
 	if err := server.Shutdown(ctx); err != nil {
 		l.Error("server shutdown failed", logger.Error(err))
 	}
-
-	select {
-	case <-jobsDone:
-	case <-ctx.Done():
+	if err := app.Scheduler.Shutdown(ctx); err != nil {
+		l.Error("scheduler shutdown failed", logger.Error(err))
+	}
+	if serveErr != nil && serveErr != http.ErrServerClosed {
+		l.Error("http server failed", logger.Error(serveErr))
+		os.Exit(1)
 	}
 	l.Info("server exited")
 }

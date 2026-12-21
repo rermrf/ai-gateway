@@ -96,15 +96,3 @@ func (mr *MockServiceMockRecorder) ManageResponse(ctx, id, action, meta interfac
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ManageResponse", reflect.TypeOf((*MockService)(nil).ManageResponse), ctx, id, action, meta)
 }
-
-// RunBackground mocks base method.
-func (m *MockService) RunBackground(ctx context.Context) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "RunBackground", ctx)
-}
-
-// RunBackground indicates an expected call of RunBackground.
-func (mr *MockServiceMockRecorder) RunBackground(ctx interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunBackground", reflect.TypeOf((*MockService)(nil).RunBackground), ctx)
-}

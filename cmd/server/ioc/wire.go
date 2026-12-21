@@ -12,6 +12,7 @@ import (
 	"ai-gateway/config"
 	httpapi "ai-gateway/internal/api/http"
 	"ai-gateway/internal/api/http/handler"
+	"ai-gateway/internal/job"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/ratelimit"
 	"ai-gateway/internal/repository"
@@ -37,7 +38,7 @@ import (
 
 // App 应用依赖集合。
 type App struct {
-	Chat       chat.Service
+	Scheduler  *job.Scheduler
 	Logger     logger.Logger
 	HTTPServer *httpapi.Server
 }
@@ -90,8 +91,14 @@ func InitApp(cfg *config.Config) (*App, error) {
 		routingrule.NewService,
 		loadbalance.NewService,
 		gateway.NewConfiguredGateway,
+		provideResponsesConfig,
 		chat.NewPersistentService,
+		provideChatService,
 		provideLinuxDoService,
+
+		// 周期任务
+		provideJobs,
+		job.NewScheduler,
 
 		// Handler
 		handler.NewOpenAIHandler,

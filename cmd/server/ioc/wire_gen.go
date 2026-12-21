@@ -11,6 +11,7 @@ import (
 	"ai-gateway/internal/api/http"
 	"ai-gateway/internal/api/http/handler"
 	"ai-gateway/internal/ioc"
+	"ai-gateway/internal/job"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/ratelimit"
 	"ai-gateway/internal/repository"
@@ -71,7 +72,11 @@ func InitApp(cfg *config.Config) (*App, error) {
 	usageService := usage.NewPricedService(usageLogRepository, service, modelrateService, apikeyService, logger, cfg)
 	responseRefDAO := dao.NewResponseRefDAO(db)
 	responseRefRepository := repository.NewResponseRefRepository(responseRefDAO)
-	chatService := chat.NewPersistentService(gatewayService, service, usageService, logger, responseRefRepository)
+	responsesConfig := provideResponsesConfig(cfg)
+	persistentService := chat.NewPersistentService(gatewayService, service, usageService, logger, responseRefRepository, responsesConfig)
+	v := provideJobs(persistentService, cfg)
+	scheduler := job.NewScheduler(v, logger)
+	chatService := provideChatService(persistentService)
 	openAIHandler := handler.NewOpenAIHandler(gatewayService, chatService, apikeyService, logger)
 	anthropicHandler := handler.NewAnthropicHandler(chatService, apikeyService, logger)
 	providerService := provider.NewService(providerRepository, logger)
@@ -90,7 +95,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	limiter := provideLimiter(cfg, cmdable)
 	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, limiter, logger, cfg)
 	app := &App{
-		Chat:       chatService,
+		Scheduler:  scheduler,
 		Logger:     logger,
 		HTTPServer: server,
 	}
@@ -101,7 +106,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 // App 应用依赖集合。
 type App struct {
-	Chat       chat.Service
+	Scheduler  *job.Scheduler
 	Logger     logger.Logger
 	HTTPServer *http.Server
 }

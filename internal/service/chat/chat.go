@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
@@ -36,12 +37,12 @@ type RequestMeta struct {
 type Service interface {
 	ListResponseInputs(ctx context.Context, id string, query domain.InputItemQuery, meta RequestMeta) ([]byte, error)
 	ManageResponse(ctx context.Context, id string, action domain.ResponseAction, meta RequestMeta) ([]byte, error)
-	RunBackground(ctx context.Context)
 	Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error)
 	ChatStream(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (<-chan domain.StreamDelta, string, error)
 }
 
 type service struct {
+	responses config.ResponsesConfig
 	refs      repository.ResponseRefRepository
 	gw        gateway.GatewayService
 	walletSvc wallet.Service
@@ -55,7 +56,7 @@ func NewService(
 	usageSvc usage.Service,
 	l logger.Logger,
 ) Service {
-	return NewPersistentService(gw, walletSvc, usageSvc, l, nil)
+	return &service{gw: gw, walletSvc: walletSvc, usageSvc: usageSvc, logger: l.With(logger.String("service", "chat"))}
 }
 
 func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.UsageLog {
@@ -134,7 +135,7 @@ func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta Reques
 		}
 		if req.Background {
 			if !pending(resp.Status) {
-				if err := s.settle(ctx, *ref, resp); err != nil {
+				if err := s.settle(context.WithoutCancel(ctx), *ref, resp); err != nil {
 					return nil, err
 				}
 			}

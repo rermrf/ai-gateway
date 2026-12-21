@@ -1,0 +1,20 @@
+package ioc
+
+import (
+	"ai-gateway/config"
+	"ai-gateway/internal/job"
+	"ai-gateway/internal/service/chat"
+)
+
+// HTTP 和周期任务共用同一个服务实例，各自只依赖所需的接口。
+func provideChatService(svc chat.PersistentService) chat.Service { return svc }
+
+func provideResponsesConfig(cfg *config.Config) config.ResponsesConfig { return cfg.Responses }
+
+// provideJobs 集中注册任务。新增任务无需改动 main 或 Scheduler。
+func provideJobs(svc chat.PersistentService, cfg *config.Config) []job.Entry {
+	return []job.Entry{
+		{Job: job.NewResponsePollJob(svc), Options: job.Options(cfg.Jobs.ResponsePoll)},
+		{Job: job.NewResponseCleanupJob(svc), Options: job.Options(cfg.Jobs.ResponseCleanup)},
+	}
+}

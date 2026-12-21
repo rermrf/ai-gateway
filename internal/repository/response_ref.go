@@ -13,7 +13,7 @@ type ResponseRefRepository interface {
 	Get(ctx context.Context, id string, userID, keyID int64) (*domain.ResponseRef, error)
 	Finish(ctx context.Context, id string, record func(context.Context) error) error
 	Delete(ctx context.Context, id string) error
-	Lease(ctx context.Context, now time.Time) ([]domain.ResponseRef, error)
+	Lease(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]domain.ResponseRef, error)
 	Prune(ctx context.Context, before time.Time) error
 }
 
@@ -30,8 +30,8 @@ func (r *responseRefRepository) Get(ctx context.Context, id string, userID, keyI
 	row, err := r.ResponseRefDAO.Get(ctx, id, userID, keyID)
 	return (*domain.ResponseRef)(row), err
 }
-func (r *responseRefRepository) Lease(ctx context.Context, now time.Time) ([]domain.ResponseRef, error) {
-	rows, err := r.ResponseRefDAO.Lease(ctx, now)
+func (r *responseRefRepository) Lease(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]domain.ResponseRef, error) {
+	rows, err := r.ResponseRefDAO.Lease(ctx, now, limit, lease)
 	if err != nil {
 		return nil, err
 	}

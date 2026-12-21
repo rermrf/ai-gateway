@@ -12,6 +12,8 @@ import (
 
 // Config 代表应用程序配置。
 type Config struct {
+	Jobs                JobsConfig         `yaml:"jobs"`
+	Responses           ResponsesConfig    `yaml:"responses"`
 	ResponsesToolPrices map[string]float64 `yaml:"responsesToolPrices"`
 	App                 AppConfig          `yaml:"app"`
 	Log                 LogConfig          `yaml:"log"`
@@ -140,11 +142,15 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
-	var cfg Config
+	// 先设置默认值再覆盖 YAML，保留显式的 enabled: false。
+	cfg := Config{Jobs: defaultJobs(), Responses: defaultResponses()}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
 
+	if err := cfg.validateJobs(); err != nil {
+		return nil, err
+	}
 	for name, price := range cfg.ResponsesToolPrices {
 		switch name {
 		case "web_search_call", "file_search_call", "image_generation_call", "code_interpreter_call", "mcp_call":
@@ -264,6 +270,8 @@ func overrideFromEnv(cfg *Config) {
 // DefaultConfig 为开发环境返回默认配置。
 func DefaultConfig() *Config {
 	return &Config{
+		Jobs:      defaultJobs(),
+		Responses: defaultResponses(),
 		App: AppConfig{
 			Name: "ai-gateway",
 			Env:  "development",

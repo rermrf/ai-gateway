@@ -14,6 +14,7 @@ import (
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
+	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/wallet"
@@ -36,10 +37,10 @@ func TestResponseSettlement(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, got)
 	}
-	leased, err := refs.Lease(ctx, now)
+	leased, err := refs.Lease(ctx, now, 16, 30*time.Second)
 	require.NoError(t, err)
 	require.Len(t, leased, 1)
-	leased, err = refs.Lease(ctx, now)
+	leased, err = refs.Lease(ctx, now, 16, 30*time.Second)
 	require.NoError(t, err)
 	require.Empty(t, leased)
 	l := logger.NewNopLogger()
@@ -93,4 +94,54 @@ func TestResponseSettlement(t *testing.T) {
 	got, err = refs.Get(ctx, ref.ResponseID, 100, 12)
 	require.NoError(t, err)
 	require.Nil(t, got)
+}
+
+func TestResponseCleanupAndLease(t *testing.T) {
+	db := newBootstrapDB(t)
+	require.NoError(t, db.AutoMigrate(&dao.ResponseRef{}))
+	refs := repository.NewResponseRefRepository(dao.NewResponseRefDAO(db))
+	ctx := t.Context()
+	now := time.Now().Truncate(time.Second)
+	old := now.Add(-72 * time.Hour)
+	for _, r := range []domain.ResponseRef{
+		{ResponseID: "pending_old", Pending: true, CreatedAt: old, NextPoll: now.Add(-time.Minute)},
+		{ResponseID: "pending_new", Pending: true, CreatedAt: now, NextPoll: now},
+		{ResponseID: "finished_old", CreatedAt: old, NextPoll: now},
+		{ResponseID: "finished_new", CreatedAt: now, NextPoll: now},
+	} {
+		r.UserID, r.APIKeyID = 1, 2
+		require.NoError(t, refs.Create(ctx, &r))
+	}
+	settings := config.DefaultConfig().Responses
+	settings.Retention = 48 * time.Hour
+	svc := chat.NewPersistentService(nil, nil, nil, logger.NewNopLogger(), refs, settings)
+	require.NoError(t, svc.CleanupExpiredResponses(ctx))
+	require.NoError(t, svc.CleanupExpiredResponses(ctx))
+	for _, id := range []string{"pending_old", "pending_new", "finished_new", "finished_old"} {
+		got, err := refs.Get(ctx, id, 1, 2)
+		require.NoError(t, err)
+		if id == "finished_old" {
+			require.Nil(t, got)
+		} else {
+			require.NotNil(t, got, id)
+		}
+	}
+	// 两次领取的批次均为 1。租约到期前不能重复领取，到期后可以恢复。
+	for _, id := range []string{"pending_old", "pending_new"} {
+		rows, err := refs.Lease(ctx, now, 1, 45*time.Second)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, id, rows[0].ResponseID)
+	}
+	rows, err := refs.Lease(ctx, now.Add(40*time.Second), 4, 45*time.Second)
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	rows, err = refs.Lease(ctx, now.Add(46*time.Second), 4, 45*time.Second)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.NoError(t, refs.Finish(ctx, "pending_old", func(context.Context) error { return nil }))
+	require.NoError(t, svc.CleanupExpiredResponses(ctx))
+	ref, err := refs.Get(ctx, "pending_old", 1, 2)
+	require.NoError(t, err)
+	require.Nil(t, ref)
 }

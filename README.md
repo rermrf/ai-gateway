@@ -352,7 +352,7 @@ supports_websockets = true
 
 #### 保存响应与后台任务
 
-普通请求默认 `store: false`。仅在原生 Responses 渠道上，显式传入 `store: true` 后可以通过响应 ID 续接或管理。内容保存在上游，网关仅保存归属、渠道、模型和结算所需的元数据。网关每小时清理超过 30 天的登记记录，上游实际保留时间可能更短。
+普通请求默认 `store: false`。仅在原生 Responses 渠道上，显式传入 `store: true` 后可以通过响应 ID 续接或管理。内容保存在上游，网关仅保存归属、渠道、模型和结算所需的元数据。网关默认每小时清理创建已超过 30 天且完成结算的登记记录，上游实际保留时间可能更短。
 
 | 操作 | 请求 |
 | --- | --- |
@@ -363,7 +363,7 @@ supports_websockets = true
 | 取消后台任务 | `POST /v1/responses/{id}/cancel` |
 | 删除已结束的响应 | `DELETE /v1/responses/{id}` |
 
-所有操作使用创建响应时的网关密钥。续接须使用原模型 ID 或原别名。更换上游地址、密钥、协议或停用渠道可能使旧响应无法访问，请先处理未结算的任务。查询和取消不重复计费。后台轮询每 5 秒最多领取 16 个待办任务，30 秒后可重试。任务终态、钱包扣款、密钥用量和审计日志通过一个数据库事务提交。
+所有操作使用创建响应时的网关密钥。续接须使用原模型 ID 或原别名。更换上游地址、密钥、协议或停用渠道可能使旧响应无法访问，请先处理未结算的任务。查询和取消不重复计费。默认启动时立即轮询，之后每 5 秒检查一次，每个实例每轮最多领取 16 条到期记录。未结束的任务在 30 秒租约到期后可再次领取。任务终态、钱包扣款、密钥用量和审计日志通过一个数据库事务提交。
 
 ```bash
 # 将模型名换成支持后台任务的模型
@@ -376,6 +376,22 @@ curl http://localhost:8081/v1/responses \
 curl "http://localhost:8081/v1/responses/$RESPONSE_ID" \
   -H "Authorization: Bearer $AI_GATEWAY_API_KEY"
 ```
+
+#### 周期任务配置
+
+在 [config/config.yaml](config/config.yaml) 顶层调整 `jobs` 和 `responses`，重启服务生效。旧配置未填写的字段使用下表默认值。
+
+| 任务 | 配置项 | 启用 | 启动时执行 | 周期 | 单轮超时 |
+| --- | --- | --- | --- | --- | --- |
+| 轮询上游并结算 | `jobs.responsePoll` | 是 | 是 | 5s | 25s |
+| 清理已结束的响应记录 | `jobs.responseCleanup` | 是 | 否 | 1h | 5m |
+
+每项可配置 `enabled`、`runOnStart`、`interval` 和 `timeout`。两个任务独立运行。同一实例上的同名任务串行执行，上一轮运行期间错过的触发不会补跑。关闭自动轮询后，客户端主动查询和取消仍会尝试结算，建议至少保留一个启用轮询的实例。
+
+- `responses.batchSize` 默认为 16，控制每轮的领取数量和最大查询并发数。
+- `responses.leaseDuration` 默认为 30s，不能短于整轮轮询超时。多实例共享数据库租约。
+- `responses.queryTimeout` 默认为 15s，限制单个上游查询，仍受整轮超时和渠道超时约束。
+- `responses.retention` 默认为 720h，从记录创建时算起。超过保留期后无法通过 API 读取，未结算记录会保留供轮询器继续处理。清理仅删除网关本地元数据。
 
 #### WebSocket
 
@@ -593,7 +609,8 @@ ai-gateway/
 │   │   ├── wallet.go        # 钱包
 │   │   └── usage.go         # 使用记录
 │   ├── errs/                # 错误定义
-│   ├── ioc/                 # 依赖注入 (Wire)
+│   ├── ioc/                 # 基础设施初始化
+│   ├── job/                 # 周期任务和统一调度器
 │   ├── pkg/                 # 内部通用包
 │   │   ├── loadbalancer/    # 负载均衡
 │   │   └── hash/            # 哈希工具
@@ -681,10 +698,10 @@ npm run build
 
 ### 依赖注入
 
-项目使用 Google Wire 进行依赖注入，修改依赖后需要重新生成：
+项目使用 Google Wire 进行依赖注入。新增周期任务时，在 `internal/job` 实现 `Name()` 和单次执行的 `Run(ctx)`，在 `cmd/server/ioc/job.go` 注册并配置调度参数。业务操作放在 Service 层，任务须响应上下文取消并等待本轮子任务结束。修改依赖后执行以下命令。
 
 ```bash
-go generate ./internal/ioc/...
+go generate ./cmd/server/ioc
 ```
 
 ## 🚢 部署

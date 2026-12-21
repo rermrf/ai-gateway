@@ -17,7 +17,6 @@ import (
 
 // Server 是 AI 网关的 HTTP 服务器。
 type Server struct {
-	cfg    config.HTTPConfig
 	engine *gin.Engine
 	server *http.Server
 	logger logger.Logger
@@ -64,23 +63,19 @@ func NewServer(
 	handler.RegisterAdminUI(engine)
 
 	return &Server{
-		cfg:    cfg.HTTP,
 		engine: engine,
+		server: &http.Server{
+			Addr: cfg.HTTP.Addr, Handler: engine,
+			ReadTimeout: cfg.HTTP.ReadTimeout, WriteTimeout: cfg.HTTP.WriteTimeout,
+			IdleTimeout: 60 * time.Second,
+		},
 		logger: l.With(logger.String("service", "http.server")),
 	}
 }
 
-// Start 启动 HTTP 服务器。
-func (s *Server) Start(addr string) error {
-	s.server = &http.Server{
-		Addr:         addr,
-		Handler:      s.engine,
-		ReadTimeout:  s.cfg.ReadTimeout,
-		WriteTimeout: s.cfg.WriteTimeout,
-		IdleTimeout:  60 * time.Second,
-	}
-
-	s.logger.Info("starting http server", logger.String("addr", addr))
+// Start 启动 HTTP 服务器。提前构造 server，保证启动期间收到停机信号也能安全关闭。
+func (s *Server) Start() error {
+	s.logger.Info("starting http server", logger.String("addr", s.server.Addr))
 	return s.server.ListenAndServe()
 }
 
