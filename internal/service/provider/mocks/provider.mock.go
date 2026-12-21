@@ -64,18 +64,33 @@ func (mr *MockServiceMockRecorder) Delete(ctx, id interface{}) *gomock.Call {
 }
 
 // FetchModels mocks base method.
-func (m *MockService) FetchModels(ctx context.Context, providerType, baseURL, apiKey string) ([]string, error) {
+func (m *MockService) FetchModels(ctx context.Context, providerType, baseURL, apiKey string, cfg domain.HeaderPolicy, proxyMode, proxyURL string) ([]string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FetchModels", ctx, providerType, baseURL, apiKey)
+	ret := m.ctrl.Call(m, "FetchModels", ctx, providerType, baseURL, apiKey, cfg, proxyMode, proxyURL)
 	ret0, _ := ret[0].([]string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // FetchModels indicates an expected call of FetchModels.
-func (mr *MockServiceMockRecorder) FetchModels(ctx, providerType, baseURL, apiKey interface{}) *gomock.Call {
+func (mr *MockServiceMockRecorder) FetchModels(ctx, providerType, baseURL, apiKey, cfg, proxyMode, proxyURL interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchModels", reflect.TypeOf((*MockService)(nil).FetchModels), ctx, providerType, baseURL, apiKey)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchModels", reflect.TypeOf((*MockService)(nil).FetchModels), ctx, providerType, baseURL, apiKey, cfg, proxyMode, proxyURL)
+}
+
+// FetchModelsByProviderID mocks base method.
+func (m *MockService) FetchModelsByProviderID(ctx context.Context, id int64) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchModelsByProviderID", ctx, id)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchModelsByProviderID indicates an expected call of FetchModelsByProviderID.
+func (mr *MockServiceMockRecorder) FetchModelsByProviderID(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchModelsByProviderID", reflect.TypeOf((*MockService)(nil).FetchModelsByProviderID), ctx, id)
 }
 
 // GetByID mocks base method.

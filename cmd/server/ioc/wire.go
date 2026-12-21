@@ -3,6 +3,8 @@
 package ioc
 
 import (
+	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/wire"
@@ -15,6 +17,7 @@ import (
 	"ai-gateway/internal/job"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/ratelimit"
+	"ai-gateway/internal/pkg/upstreamproxy"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/cache"
 	"ai-gateway/internal/repository/dao"
@@ -26,6 +29,7 @@ import (
 	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/oauth/linuxdo"
 	"ai-gateway/internal/service/provider"
+	"ai-gateway/internal/service/provideroauth"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/user"
@@ -61,6 +65,8 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 		// DAO
 		dao.NewGormProviderDAO,
+		dao.NewGormProviderOAuthDAO,
+		dao.NewGormSystemSettingDAO,
 		dao.NewResponseRefDAO,
 		dao.NewGormRoutingRuleDAO,
 		dao.NewGormAPIKeyDAO,
@@ -72,6 +78,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 		// Repository
 		repository.NewProviderRepository,
+		repository.NewProviderOAuthRepository,
 		repository.NewResponseRefRepository,
 		repository.NewRoutingRuleRepository,
 		repository.NewAPIKeyRepository,
@@ -82,15 +89,17 @@ func InitApp(cfg *config.Config) (*App, error) {
 		repository.NewModelRateRepository,
 
 		// Service
+		provideProxyManager,
 		apikey.NewService,
-		modelrate.NewService,
+		modelrate.NewServiceWithProxy,
 		wallet.NewService,
 		user.NewService,
 		usage.NewPricedService,
-		provider.NewService,
+		provideroauth.NewServiceWithProxy,
+		provider.NewServiceWithProxy,
 		routingrule.NewService,
 		loadbalance.NewService,
-		gateway.NewConfiguredGateway,
+		gateway.NewGatewayWithProxy,
 		provideResponsesConfig,
 		chat.NewPersistentService,
 		provideChatService,
@@ -105,7 +114,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 		handler.NewAnthropicHandler,
 		handler.NewAuthHandler,
 		handler.NewUserHandler,
-		handler.NewAdminHandler,
+		provideAdminHandler,
 		handler.NewHealthHandler,
 		provideOAuthHandler,
 
@@ -191,6 +200,73 @@ func provideLinuxDoService(cfg *config.Config, l logger.Logger) linuxdo.Service 
 		cfg.Auth.LinuxDo.RedirectURL,
 		l,
 	)
+}
+
+func provideProxyManager(cfg *config.Config, settingDAO dao.SystemSettingDAO, l logger.Logger) *upstreamproxy.Manager {
+	proxyCfg := upstreamproxy.Config{
+		Enabled: cfg.Proxy.Enabled,
+		URL:     cfg.Proxy.URL,
+		NoProxy: cfg.Proxy.NoProxy,
+	}
+	if settingDAO != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		row, err := settingDAO.Get(ctx, handler.SettingKeyGlobalProxy)
+		cancel()
+		if err != nil {
+			l.Warn("failed to load persisted global proxy setting; falling back to config file", logger.Error(err))
+		} else if row != nil && row.SettingValue != "" {
+			var persisted upstreamproxy.Config
+			if unmarshalErr := json.Unmarshal([]byte(row.SettingValue), &persisted); unmarshalErr != nil {
+				l.Warn("invalid persisted global proxy json; falling back to config file", logger.Error(unmarshalErr))
+			} else {
+				proxyCfg = persisted
+			}
+		}
+	}
+	mgr, err := upstreamproxy.NewManager(proxyCfg)
+	if err != nil {
+		l.Warn("invalid global proxy config; falling back to default environment proxy", logger.Error(err))
+		return upstreamproxy.NewDefaultManager()
+	}
+	if proxyCfg.Enabled && proxyCfg.URL != "" {
+		l.Info("initialized upstream global proxy",
+			logger.String("proxy", upstreamproxy.MaskURL(proxyCfg.URL)),
+			logger.String("noProxy", proxyCfg.NoProxy),
+		)
+	}
+	return mgr
+}
+
+func provideAdminHandler(
+	providerSvc provider.Service,
+	providerOAuthSvc provideroauth.Service,
+	routingRuleSvc routingrule.Service,
+	loadBalanceSvc loadbalance.Service,
+	apiKeySvc apikey.Service,
+	userSvc user.Service,
+	usageSvc usage.Service,
+	gatewaySvc gateway.GatewayService,
+	modelRateSvc modelrate.Service,
+	walletSvc wallet.Service,
+	authService *auth.AuthService,
+	proxyMgr *upstreamproxy.Manager,
+	settingDAO dao.SystemSettingDAO,
+	l logger.Logger,
+) *handler.AdminHandler {
+	return handler.NewAdminHandler(
+		providerSvc,
+		providerOAuthSvc,
+		routingRuleSvc,
+		loadBalanceSvc,
+		apiKeySvc,
+		userSvc,
+		usageSvc,
+		gatewaySvc,
+		modelRateSvc,
+		walletSvc,
+		authService,
+		l,
+	).WithProxy(proxyMgr, settingDAO)
 }
 
 func provideOAuthHandler(

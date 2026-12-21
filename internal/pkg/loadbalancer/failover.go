@@ -23,18 +23,31 @@ func NewFailover[T Node](nodes []T) *Failover[T] {
 }
 
 func (f *Failover[T]) Select() (T, error) {
+	return f.SelectIf(nil)
+}
+
+func (f *Failover[T]) SelectIf(allow func(T) bool) (T, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
 	var zero T
+	var fallback T
+	hasFallback := false
 	for _, node := range f.nodes {
+		if allow != nil && !allow(node) {
+			continue
+		}
 		if !f.failed[node.ID()] {
 			return node, nil
 		}
+		if !hasFallback {
+			fallback = node
+			hasFallback = true
+		}
 	}
-	// 全部失败，仍然尝试第一个节点
-	if len(f.nodes) > 0 {
-		return f.nodes[0], nil
+	// 所有候选节点都曾报告失败但仍满足健康过滤条件时，尝试最高优先级候选节点。
+	if hasFallback {
+		return fallback, nil
 	}
 	return zero, ErrNoAvailableNode
 }

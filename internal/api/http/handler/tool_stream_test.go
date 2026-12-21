@@ -23,7 +23,7 @@ import (
 func toolServer(t *testing.T, kind, key, base string) string {
 	t.Helper()
 	l := logger.NewNopLogger()
-	p := domain.Provider{ID: 3, Name: "test", Type: kind, BaseURL: base, APIKey: key}
+	p := domain.Provider{ID: 3, Name: "test", Type: kind, BaseURL: base, APIKey: key, Enabled: true}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	svc := chat.NewService(gw, nil, nil, l)
 	engine := gin.New()

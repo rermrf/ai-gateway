@@ -87,7 +87,7 @@ func (ownerKeys) ValidateAPIKey(ctx context.Context, key string) (*domain.APIKey
 }
 func savedEngine(base string) (*gin.Engine, responseLogs, *testRefs) {
 	l := logger.NewNopLogger()
-	p := domain.Provider{ID: 3, Type: "openai", BaseURL: base, APIKey: "upstream", Name: "test"}
+	p := domain.Provider{ID: 3, Type: "openai", BaseURL: base, APIKey: "upstream", Name: "test", Enabled: true}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	logs := responseLogs{logs: make(chan domain.UsageLog, 20)}
 	refs := &testRefs{rows: make(map[string]domain.ResponseRef)}
@@ -304,7 +304,7 @@ func TestBackgroundStreamRecovery(t *testing.T) {
 	require.NotNil(t, ref)
 	require.True(t, ref.Pending)
 	l := logger.NewNopLogger()
-	p := domain.Provider{ID: 3, Type: "openai", BaseURL: upstream.URL, APIKey: "upstream", Name: "test"}
+	p := domain.Provider{ID: 3, Type: "openai", BaseURL: upstream.URL, APIKey: "upstream", Name: "test", Enabled: true}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	svc := chat.NewPersistentService(gw, nil, logs, l, refs, config.DefaultConfig().Responses)
 	require.NoError(t, svc.PollPendingResponses(t.Context()))

@@ -258,8 +258,48 @@ curl -X POST http://localhost:8081/api/keys \
 
 - 同协议的 Chat Completions、Responses 和 Anthropic Messages 保留原始消息、工具、签名和厂商扩展参数。无须改写时直接复用请求正文。成功的非流式响应返回上游 JSON 原文，流式响应保留事件顺序、多候选和独立用量帧。
 - 渠道密钥由网关设置。原生请求可携带 `anthropic-version`、`anthropic-beta` 或 `OpenAI-Beta`。模型别名映射、Responses 存储策略和 Chat 流式用量统计仍然生效。Chat 流式请求会将 `stream_options.include_usage` 设为 `true`，保留其他选项。
-- 原生请求不自动重试。网关仍会脱敏错误、检查流式终态、规范 SSE 换行并在需要时补充事件名和心跳。原生计费使用上游报告的用量，不根据分片数量推算 token。
+- 原生请求在执行结果未知时不会重放。负载均衡组内，网关可在建流前或非流式请求被明确拒绝时切换渠道，例如上游返回 429。网关仍会脱敏错误、检查流式终态、规范 SSE 换行并在需要时补充事件名和心跳。原生计费使用上游报告的用量，不根据分片数量推算 token。
 - 仅跨协议时，网关才将消息和工具转换为统一格式再编码。目标协议无法表达的扩展字段可能无法保留。
+
+### 供应商 OAuth 与代理
+
+在「提供商管理」选择 ChatGPT 或 Claude 订阅认证方式，保存渠道后完成授权。在「OAuth 凭据」中查看绑定、刷新和隔离状态。部署时建议使用环境变量 `PROVIDER_ENCRYPTION_KEY`，所有实例使用同一份稳定的密钥。更换加密密钥前需要安排凭据迁移或重新授权。
+
+网关取令牌时从共享数据库读取当前绑定。刷新时使用版本校验和数据库租约，避免旧的刷新结果覆盖解绑或重新授权。配置 Redis 后，多个实例还会通过 Redis 协调刷新。获取 Redis 锁失败或等待超过 2 秒时，该次刷新返回失败。
+
+可在「设置」配置全局代理。保存后的配置持久化到数据库，优先于启动配置。单个渠道可选择跟随全局代理、强制直连或使用独立代理。
+
+默认启动时由 GORM 自动迁移。手工维护数据库时，在已有 017 的基础上，按顺序执行 `scripts/mysql/` 下的 [018](scripts/mysql/018_provider_oauth.sql)、[019](scripts/mysql/019_provider_header_policy.sql)、[020](scripts/mysql/020_provider_oauth_backoff.sql)、[021](scripts/mysql/021_proxy_support.sql) 和 [022](scripts/mysql/022_provider_oauth_revision.sql)。已执行过的脚本无需重跑。
+
+### 供应商请求头策略
+
+在「提供商管理 → 编辑提供商 → 请求头设置」选择透传策略，保存后网关重新加载渠道。新建渠道默认自动识别，已有渠道继续使用最小透传。使用 GORM 自动迁移的部署会在启动时增加 `providers.header_policy`，手动迁移请执行 [019_provider_header_policy.sql](scripts/mysql/019_provider_header_policy.sql)。
+
+| 策略 | 同协议推理请求的处理 |
+| --- | --- |
+| 最小透传 `minimal` | 仅保留原有的协议版本和 Beta 头 |
+| 自动识别 `auto` | 根据客户端 UA 或 Codex 的 `originator` 选择对应的 Agent 白名单，未识别时采用最小透传 |
+| Codex `codex` | 原生 Responses 额外透传已有的 `User-Agent`、`Originator`、`X-Client-Request-Id`、`X-Codex-Beta-Features` 和 `X-OpenAI-Subagent` |
+| Claude Code `claude_code` | 原生 Messages 额外透传已有的 `User-Agent`、`X-App`、`X-Client-Request-Id` 和白名单内的 `X-Stainless-*` SDK 信息 |
+| 自定义白名单 `custom` | 在最小透传基础上按名称选择客户端请求头，支持非敏感 `X-` 扩展，不支持通配符 |
+
+客户端标识仅用于选择请求头，渠道路由与访问权限仍按现有配置执行。跨协议转换会丢弃客户端协议头和自定义透传头。客户端的密钥、Cookie、来源 IP、会话状态及工作区元数据头不会传到上游。此策略只处理 HTTP 头，不会清理 JSON 正文中的扩展字段。
+
+管理 API 创建或更新渠道时可以传入以下字段。更新时省略 `headerPolicy` 会保留原配置。
+
+```json
+{
+  "headerPolicy": {
+    "mode": "custom",
+    "pass": ["User-Agent", "X-Client-Request-Id"],
+    "set": [{"name": "X-App-Name", "value": "AI-Gateway"}]
+  }
+}
+```
+
+固定值 `set` 适用于所有策略，优先于同名客户端头，模型探测也使用固定值。只填写非敏感信息，固定值以明文保存且管理员可见。渠道凭据和传输控制头由网关设置。规则合计最多 32 条，固定值每项最多 2 KB，总计最多 16 KB。
+
+上游 401、403 仍映射为网关 502，避免与本地鉴权失败混淆。审计详情保留上游 HTTP 状态和脱敏分类，不保存上游错误正文。
 
 ### OpenAI Responses API
 

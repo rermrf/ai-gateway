@@ -13,6 +13,7 @@ type Config struct {
 	MaxDelay     time.Duration
 	Multiplier   float64
 	Jitter       float64 // 0.0 - 1.0, 随机抖动因子
+	ShouldRetry  func(error) bool
 }
 
 // DefaultConfig 默认配置
@@ -37,8 +38,10 @@ func Do(ctx context.Context, cfg Config, fn func() error) error {
 			return ctx.Err()
 		}
 
-		// 检查错误是否可重试 (这里假设所有错误都重试，实际可以过滤)
-		// 如果是不可重试错误，return err
+		// 检查错误是否可重试
+		if cfg.ShouldRetry != nil && !cfg.ShouldRetry(err) {
+			return err
+		}
 
 		if i == cfg.MaxAttempts-1 {
 			break

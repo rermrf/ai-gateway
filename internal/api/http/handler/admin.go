@@ -14,12 +14,15 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/ginx"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/upstreamproxy"
+	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/provider"
+	"ai-gateway/internal/service/provideroauth"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/user"
@@ -28,22 +31,26 @@ import (
 
 // AdminHandler 处理管理后台 API 请求。
 type AdminHandler struct {
-	jwtAuth        gin.HandlerFunc
-	providerSvc    provider.Service
-	routingRuleSvc routingrule.Service
-	loadBalanceSvc loadbalance.Service
-	apiKeySvc      apikey.Service
-	userSvc        user.Service
-	usageSvc       usage.Service
-	gatewaySvc     gateway.GatewayService
-	modelRateSvc   modelrate.Service
-	walletSvc      wallet.Service
-	logger         logger.Logger
+	jwtAuth          gin.HandlerFunc
+	providerSvc      provider.Service
+	providerOAuthSvc provideroauth.Service
+	routingRuleSvc   routingrule.Service
+	loadBalanceSvc   loadbalance.Service
+	apiKeySvc        apikey.Service
+	userSvc          user.Service
+	usageSvc         usage.Service
+	gatewaySvc       gateway.GatewayService
+	modelRateSvc     modelrate.Service
+	walletSvc        wallet.Service
+	proxyMgr         *upstreamproxy.Manager
+	settingDAO       dao.SystemSettingDAO
+	logger           logger.Logger
 }
 
 // NewAdminHandler 创建一个新的 AdminHandler。
 func NewAdminHandler(
 	providerSvc provider.Service,
+	providerOAuthSvc provideroauth.Service,
 	routingRuleSvc routingrule.Service,
 	loadBalanceSvc loadbalance.Service,
 	apiKeySvc apikey.Service,
@@ -56,18 +63,29 @@ func NewAdminHandler(
 	l logger.Logger,
 ) *AdminHandler {
 	return &AdminHandler{
-		jwtAuth:        middleware.JWTAuth(authService),
-		providerSvc:    providerSvc,
-		routingRuleSvc: routingRuleSvc,
-		loadBalanceSvc: loadBalanceSvc,
-		apiKeySvc:      apiKeySvc,
-		userSvc:        userSvc,
-		usageSvc:       usageSvc,
-		gatewaySvc:     gatewaySvc,
-		modelRateSvc:   modelRateSvc,
-		walletSvc:      walletSvc,
-		logger:         l.With(logger.String("handler", "admin")),
+		jwtAuth:          middleware.JWTAuth(authService),
+		providerSvc:      providerSvc,
+		providerOAuthSvc: providerOAuthSvc,
+		routingRuleSvc:   routingRuleSvc,
+		loadBalanceSvc:   loadBalanceSvc,
+		apiKeySvc:        apiKeySvc,
+		userSvc:          userSvc,
+		usageSvc:         usageSvc,
+		gatewaySvc:       gatewaySvc,
+		modelRateSvc:     modelRateSvc,
+		walletSvc:        walletSvc,
+		proxyMgr:         upstreamproxy.NewDefaultManager(),
+		logger:           l.With(logger.String("handler", "admin")),
 	}
+}
+
+// WithProxy 注入全局代理管理器与系统配置 DAO，支持运行时热更新全局代理并持久化。
+func (h *AdminHandler) WithProxy(proxyMgr *upstreamproxy.Manager, settingDAO dao.SystemSettingDAO) *AdminHandler {
+	if proxyMgr != nil {
+		h.proxyMgr = proxyMgr
+	}
+	h.settingDAO = settingDAO
+	return h
 }
 
 // RegisterRoutes 注册管理员接口路由。
@@ -78,6 +96,21 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	g.GET("/providers", h.ListProviders)
 	g.POST("/providers", h.CreateProvider)
 	g.POST("/providers/fetch-models", h.FetchProviderModels)
+	g.POST("/providers/:id/fetch-models", h.FetchProviderModelsByID)
+	g.POST("/providers/:id/oauth/openai/start", h.StartOpenAIProviderOAuth)
+	g.POST("/providers/:id/oauth/openai/complete", h.CompleteOpenAIProviderOAuth)
+	g.POST("/providers/:id/oauth/openai/import", h.ImportOpenAIProviderOAuth)
+	g.POST("/providers/:id/oauth/openai/refresh", h.RefreshOpenAIProviderOAuth)
+	g.DELETE("/providers/:id/oauth/openai", h.DisconnectOpenAIProviderOAuth)
+	g.POST("/providers/:id/oauth/anthropic/start", h.StartAnthropicProviderOAuth)
+	g.POST("/providers/:id/oauth/anthropic/complete", h.CompleteAnthropicProviderOAuth)
+	g.POST("/providers/:id/oauth/anthropic/import", h.ImportAnthropicProviderOAuth)
+	g.POST("/providers/:id/oauth/anthropic/refresh", h.RefreshAnthropicProviderOAuth)
+	g.DELETE("/providers/:id/oauth/anthropic", h.DisconnectAnthropicProviderOAuth)
+	g.GET("/oauth-providers", h.ListOAuthProviders)
+	g.POST("/oauth-providers/batch-refresh", h.BatchRefreshOAuthProviders)
+	g.POST("/oauth-providers/batch-probe", h.BatchProbeOAuthProviders)
+	g.POST("/oauth-providers/batch-enabled", h.BatchSetOAuthProvidersEnabled)
 	g.GET("/providers/:id", h.GetProvider)
 	g.PUT("/providers/:id", h.UpdateProvider)
 	g.DELETE("/providers/:id", h.DeleteProvider)
@@ -126,26 +159,266 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 
 	// 使用量排行榜
 	g.GET("/usage/leaderboard", h.GetUsageLeaderboard)
+
+	// 全局代理设置与连通性检测
+	g.GET("/settings/proxy", h.GetProxySettings)
+	g.PUT("/settings/proxy", h.UpdateProxySettings)
+	g.POST("/settings/proxy/test", h.TestProxySettings)
 }
 
 // --- Provider 管理 API ---
 
 func (h *AdminHandler) FetchProviderModels(c *gin.Context) {
 	var req struct {
-		Type    string `json:"type" binding:"required,oneof=openai anthropic"`
-		BaseURL string `json:"baseURL" binding:"required,max=256"`
-		APIKey  string `json:"apiKey" binding:"required,max=512"`
+		HeaderPolicy domain.HeaderPolicy `json:"headerPolicy"`
+		Type         string              `json:"type" binding:"required,oneof=openai anthropic"`
+		BaseURL      string              `json:"baseURL" binding:"required,max=256"`
+		APIKey       string              `json:"apiKey" binding:"required,max=512"`
+		ProxyMode    string              `json:"proxyMode" binding:"omitempty,oneof=global direct custom"`
+		ProxyURL     string              `json:"proxyURL" binding:"max=512"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		ginx.Fail(c, errs.CodeInvalidParameter, "请检查供应商类型、Base URL 和 API Key")
+		ginx.Fail(c, errs.CodeInvalidParameter, "请检查供应商类型、Base URL、API Key 与代理配置")
 		return
 	}
-	models, err := h.providerSvc.FetchModels(c.Request.Context(), req.Type, req.BaseURL, req.APIKey)
+	models, err := h.providerSvc.FetchModels(c.Request.Context(), req.Type, req.BaseURL, req.APIKey, req.HeaderPolicy, req.ProxyMode, req.ProxyURL)
 	if err != nil {
 		ginx.FromErr(c, err)
 		return
 	}
 	ginx.OK(c, gin.H{"models": models, "total": len(models)})
+}
+
+func (h *AdminHandler) FetchProviderModelsByID(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	models, err := h.providerSvc.FetchModelsByProviderID(c.Request.Context(), id)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	ginx.OK(c, gin.H{"models": models, "total": len(models)})
+}
+
+func (h *AdminHandler) StartOpenAIProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "OpenAI OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	res, err := h.providerOAuthSvc.StartOpenAIPKCE(c.Request.Context(), id, middleware.GetUserID(c))
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	ginx.OK(c, res)
+}
+
+func (h *AdminHandler) CompleteOpenAIProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "OpenAI OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	var req struct {
+		CallbackURL string `json:"callbackURL"`
+		Code        string `json:"code"`
+		State       string `json:"state"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "请提供回调 URL 或授权码")
+		return
+	}
+	status, err := h.providerOAuthSvc.CompleteOpenAIPKCE(
+		c.Request.Context(), id, middleware.GetUserID(c), req.CallbackURL, req.Code, req.State,
+	)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
+		h.logger.Warn("failed to reload gateway configuration after oauth login", logger.Error(err))
+	}
+	ginx.OK(c, status)
+}
+
+func (h *AdminHandler) ImportOpenAIProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "OpenAI OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	var req struct {
+		AuthJSON string `json:"authJson" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "请提供 auth.json 凭据内容")
+		return
+	}
+	status, err := h.providerOAuthSvc.ImportOpenAIAuthJSON(c.Request.Context(), id, req.AuthJSON)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
+		h.logger.Warn("failed to reload gateway configuration after oauth import", logger.Error(err))
+	}
+	ginx.OK(c, status)
+}
+
+func (h *AdminHandler) RefreshOpenAIProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "OpenAI OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	if _, err := h.providerOAuthSvc.ForceRefresh(c.Request.Context(), id, ""); err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	status, err := h.providerOAuthSvc.GetStatus(c.Request.Context(), id)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
+		h.logger.Warn("failed to reload gateway configuration after oauth refresh", logger.Error(err))
+	}
+	ginx.OK(c, status)
+}
+
+func (h *AdminHandler) DisconnectOpenAIProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "OpenAI OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	if err := h.providerOAuthSvc.Disconnect(c.Request.Context(), id); err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
+		h.logger.Warn("failed to reload gateway configuration after oauth disconnect", logger.Error(err))
+	}
+	ginx.OK(c, gin.H{"message": "disconnected"})
+}
+
+func (h *AdminHandler) StartAnthropicProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "Claude OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	res, err := h.providerOAuthSvc.StartAnthropicPKCE(c.Request.Context(), id, middleware.GetUserID(c))
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	ginx.OK(c, res)
+}
+
+func (h *AdminHandler) CompleteAnthropicProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "Claude OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	var req struct {
+		CallbackURL string `json:"callbackURL"`
+		Code        string `json:"code"`
+		State       string `json:"state"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "请提供授权码（code#state）或回调 URL")
+		return
+	}
+	status, err := h.providerOAuthSvc.CompleteAnthropicPKCE(
+		c.Request.Context(), id, middleware.GetUserID(c), req.CallbackURL, req.Code, req.State,
+	)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
+		h.logger.Warn("failed to reload gateway configuration after anthropic oauth login", logger.Error(err))
+	}
+	ginx.OK(c, status)
+}
+
+func (h *AdminHandler) ImportAnthropicProviderOAuth(c *gin.Context) {
+	if h.providerOAuthSvc == nil {
+		ginx.Fail(c, errs.CodeProviderUnavailable, "Claude OAuth 服务未启用")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
+		return
+	}
+	var req struct {
+		AuthInput string `json:"authInput"`
+		AuthJSON  string `json:"authJson"`
+		Token     string `json:"token"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "请提供 setup-token 或 .credentials.json 内容")
+		return
+	}
+	rawInput := req.AuthInput
+	if rawInput == "" {
+		rawInput = req.AuthJSON
+	}
+	if rawInput == "" {
+		rawInput = req.Token
+	}
+	status, err := h.providerOAuthSvc.ImportAnthropicAuth(c.Request.Context(), id, rawInput)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
+		h.logger.Warn("failed to reload gateway configuration after anthropic oauth import", logger.Error(err))
+	}
+	ginx.OK(c, status)
+}
+
+func (h *AdminHandler) RefreshAnthropicProviderOAuth(c *gin.Context) {
+	h.RefreshOpenAIProviderOAuth(c)
+}
+
+func (h *AdminHandler) DisconnectAnthropicProviderOAuth(c *gin.Context) {
+	h.DisconnectOpenAIProviderOAuth(c)
 }
 
 // ListProviders 获取所有提供商列表。
@@ -182,15 +455,19 @@ func (h *AdminHandler) GetProvider(c *gin.Context) {
 
 // CreateProviderRequest 创建提供商的请求体。
 type CreateProviderRequest struct {
-	OpenAIProtocol string   `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
-	Name           string   `json:"name" binding:"required"`
-	Type           string   `json:"type" binding:"required"` // openai, anthropic
-	APIKey         string   `json:"apiKey" binding:"required"`
-	BaseURL        string   `json:"baseURL" binding:"required"`
-	Models         []string `json:"models"` // Optional list of supported models
-	TimeoutMs      int      `json:"timeoutMs" binding:"min=0,max=9223372036854"`
-	IsDefault      bool     `json:"isDefault"`
-	Enabled        bool     `json:"enabled"`
+	HeaderPolicy   *domain.HeaderPolicy `json:"headerPolicy"`
+	AuthType       string               `json:"authType" binding:"omitempty,oneof=api_key openai_oauth anthropic_oauth"`
+	OpenAIProtocol string               `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
+	Name           string               `json:"name" binding:"required"`
+	Type           string               `json:"type" binding:"required,oneof=openai anthropic"` // openai, anthropic
+	APIKey         string               `json:"apiKey"`
+	BaseURL        string               `json:"baseURL"`
+	ProxyMode      string               `json:"proxyMode" binding:"omitempty,oneof=global direct custom"`
+	ProxyURL       string               `json:"proxyURL" binding:"max=512"`
+	Models         []string             `json:"models"` // Optional list of supported models
+	TimeoutMs      int                  `json:"timeoutMs" binding:"min=0,max=9223372036854"`
+	IsDefault      bool                 `json:"isDefault"`
+	Enabled        bool                 `json:"enabled"`
 }
 
 // CreateProvider 创建新的提供商。
@@ -202,17 +479,23 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 	}
 
 	provider := &domain.Provider{
+		AuthType:       req.AuthType,
 		OpenAIProtocol: req.OpenAIProtocol,
 		Name:           req.Name,
 		Type:           req.Type,
 		APIKey:         req.APIKey,
 		BaseURL:        req.BaseURL,
+		ProxyMode:      req.ProxyMode,
+		ProxyURL:       req.ProxyURL,
 		Models:         req.Models,
 		TimeoutMs:      req.TimeoutMs,
 		IsDefault:      req.IsDefault,
 		Enabled:        req.Enabled,
 	}
 
+	if req.HeaderPolicy != nil {
+		provider.HeaderPolicy = *req.HeaderPolicy
+	}
 	if err := h.providerSvc.Create(c.Request.Context(), provider); err != nil {
 		h.logger.Error("failed to create provider", logger.Error(err))
 		ginx.FromErr(c, err)
@@ -251,13 +534,24 @@ func (h *AdminHandler) UpdateProvider(c *gin.Context) {
 		return
 	}
 
+	oldType := provider.Type
 	provider.Name = req.Name
 	provider.Type = req.Type
+	if req.AuthType != "" {
+		provider.AuthType = req.AuthType
+	} else if oldType != req.Type {
+		provider.AuthType = domain.AuthTypeAPIKey
+	}
 	if req.OpenAIProtocol != "" || req.Type != "openai" {
 		provider.OpenAIProtocol = req.OpenAIProtocol
 	}
+	if req.HeaderPolicy != nil {
+		provider.HeaderPolicy = *req.HeaderPolicy
+	}
 	provider.APIKey = req.APIKey
 	provider.BaseURL = req.BaseURL
+	provider.ProxyMode = req.ProxyMode
+	provider.ProxyURL = req.ProxyURL
 	provider.Models = req.Models
 	provider.TimeoutMs = req.TimeoutMs
 	provider.IsDefault = req.IsDefault

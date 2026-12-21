@@ -165,6 +165,8 @@ func TestNativeFailures(t *testing.T) {
 			got := serveResponse(t, engine, tc.path, `{"model":"example","messages":[],"input":"hi"}`, 429)
 			require.NotContains(t, got, "private")
 			require.Equal(t, 429, logs.next(t).StatusCode)
+			// 429 会让当前渠道进入冷却。使用独立网关验证后续 SSE 错误脱敏。
+			engine, logs = responsesEngine(tc.kind, "auto", srv.URL, nil)
 			got = serveResponse(t, engine, tc.path, timedStreamBody, 200)
 			require.Contains(t, got, "error")
 			require.NotContains(t, got, "private")

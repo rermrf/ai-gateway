@@ -19,12 +19,23 @@ func NewRoundRobin[T Node](nodes []T) *RoundRobin[T] {
 }
 
 func (r *RoundRobin[T]) Select() (T, error) {
+	return r.SelectIf(nil)
+}
+
+func (r *RoundRobin[T]) SelectIf(allow func(T) bool) (T, error) {
 	var zero T
-	if len(r.nodes) == 0 {
+	n := len(r.nodes)
+	if n == 0 {
 		return zero, ErrNoAvailableNode
 	}
-	idx := atomic.AddUint64(&r.counter, 1) - 1
-	return r.nodes[idx%uint64(len(r.nodes))], nil
+	start := atomic.AddUint64(&r.counter, 1) - 1
+	for i := 0; i < n; i++ {
+		cand := r.nodes[(start+uint64(i))%uint64(n)]
+		if allow == nil || allow(cand) {
+			return cand, nil
+		}
+	}
+	return zero, ErrNoAvailableNode
 }
 
 func (r *RoundRobin[T]) ReportSuccess(node T) {}

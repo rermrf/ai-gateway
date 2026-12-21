@@ -20,6 +20,8 @@ type Node interface {
 type LoadBalancer[T Node] interface {
 	// Select 返回下一个要使用的节点。
 	Select() (T, error)
+	// SelectIf 按当前策略从满足 allow 条件的健康节点中选择下一个节点。
+	SelectIf(allow func(T) bool) (T, error)
 	// ReportSuccess 报告节点的请求成功。
 	ReportSuccess(node T)
 	// ReportFailure 报告节点的请求失败。

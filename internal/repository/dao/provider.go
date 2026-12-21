@@ -103,7 +103,7 @@ func (d *GormProviderDAO) GetByName(ctx context.Context, name string) (*Provider
 
 func (d *GormProviderDAO) List(ctx context.Context) ([]Provider, error) {
 	var providers []Provider
-	err := d.db.WithContext(ctx).Where("enabled = ?", true).Find(&providers).Error
+	err := d.db.WithContext(ctx).Order("id ASC").Find(&providers).Error
 	return providers, err
 }
 

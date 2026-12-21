@@ -10,12 +10,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 )
 
 func TestFetchModels(t *testing.T) {
-	svc := NewService(nil, logger.NewNopLogger())
+	svc := NewService(nil, nil, logger.NewNopLogger())
 	for _, protocol := range []string{"openai", "anthropic"} {
 		t.Run(protocol, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +36,7 @@ func TestFetchModels(t *testing.T) {
 				fmt.Fprint(w, `{"data":[{"id":"z"}],"has_more":true,"last_id":"z+1"}`)
 			}))
 			defer upstream.Close()
-			models, err := svc.FetchModels(t.Context(), protocol, upstream.URL+"/v1/", "test-key")
+			models, err := svc.FetchModels(t.Context(), protocol, upstream.URL+"/v1/", "test-key", domain.HeaderPolicy{}, "", "")
 			require.NoError(t, err)
 			require.Equal(t, []string{"a", "z"}, models)
 		})
@@ -43,7 +44,7 @@ func TestFetchModels(t *testing.T) {
 }
 
 func TestFetchModelsErrors(t *testing.T) {
-	svc := NewService(nil, logger.NewNopLogger())
+	svc := NewService(nil, nil, logger.NewNopLogger())
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/denied/models":
@@ -61,15 +62,15 @@ func TestFetchModelsErrors(t *testing.T) {
 	}))
 	defer upstream.Close()
 	for _, path := range []string{"denied", "redirect", "invalid", "loop"} {
-		models, err := svc.FetchModels(t.Context(), "openai", upstream.URL+"/"+path, "test-key")
+		models, err := svc.FetchModels(t.Context(), "openai", upstream.URL+"/"+path, "test-key", domain.HeaderPolicy{}, "", "")
 		require.ErrorIs(t, err, errs.ErrProviderError)
 		require.NotContains(t, err.Error(), "private upstream response")
 		require.Empty(t, models)
 	}
-	_, err := svc.FetchModels(t.Context(), "openai", "file:///models", "test-key")
+	_, err := svc.FetchModels(t.Context(), "openai", "file:///models", "test-key", domain.HeaderPolicy{}, "", "")
 	require.ErrorIs(t, err, errs.ErrInvalidParameter)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = svc.FetchModels(ctx, "openai", upstream.URL, "test-key")
+	_, err = svc.FetchModels(ctx, "openai", upstream.URL, "test-key", domain.HeaderPolicy{}, "", "")
 	require.ErrorIs(t, err, errs.ErrProviderTimeout)
 }

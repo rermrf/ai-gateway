@@ -38,19 +38,45 @@ func NewWeightedFromNodes[T Node](weightedNodes []WeightedNode[T]) *Weighted[T] 
 }
 
 func (w *Weighted[T]) Select() (T, error) {
+	return w.SelectIf(nil)
+}
+
+func (w *Weighted[T]) SelectIf(allow func(T) bool) (T, error) {
 	var zero T
 	if len(w.nodes) == 0 || w.totalWeight == 0 {
 		return zero, ErrNoAvailableNode
 	}
+	if allow == nil {
+		r := rand.Intn(w.totalWeight)
+		for i, weight := range w.weights {
+			r -= weight
+			if r < 0 {
+				return w.nodes[i], nil
+			}
+		}
+		return w.nodes[0], nil
+	}
 
-	r := rand.Intn(w.totalWeight)
+	total := 0
 	for i, weight := range w.weights {
+		if weight > 0 && allow(w.nodes[i]) {
+			total += weight
+		}
+	}
+	if total == 0 {
+		return zero, ErrNoAvailableNode
+	}
+	r := rand.Intn(total)
+	for i, weight := range w.weights {
+		if weight <= 0 || !allow(w.nodes[i]) {
+			continue
+		}
 		r -= weight
 		if r < 0 {
 			return w.nodes[i], nil
 		}
 	}
-	return w.nodes[0], nil
+	return zero, ErrNoAvailableNode
 }
 
 func (w *Weighted[T]) ReportSuccess(node T) {}

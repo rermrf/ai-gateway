@@ -81,7 +81,7 @@ func (emptyWallet) HasBalance(context.Context, int64) (bool, error) { return fal
 
 func responsesEngine(kind, protocol, base string, walletSvc wallet.Service) (*gin.Engine, responseLogs) {
 	l := logger.NewNopLogger()
-	p := domain.Provider{ID: 3, Type: kind, OpenAIProtocol: protocol, BaseURL: base, APIKey: "upstream", Name: "test"}
+	p := domain.Provider{ID: 3, Type: kind, OpenAIProtocol: protocol, BaseURL: base, APIKey: "upstream", Name: "test", Enabled: true}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	logs := responseLogs{logs: make(chan domain.UsageLog, 20)}
 	svc := chat.NewService(gw, walletSvc, logs, l)
