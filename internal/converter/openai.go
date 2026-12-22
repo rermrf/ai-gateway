@@ -98,17 +98,6 @@ type oaiMessage struct {
 	ToolCallID       string        `json:"tool_call_id,omitempty"`
 }
 
-type oaiContentPart struct {
-	Type     string       `json:"type"`
-	Text     string       `json:"text,omitempty"`
-	ImageURL *oaiImageURL `json:"image_url,omitempty"`
-}
-
-type oaiImageURL struct {
-	URL    string `json:"url"`
-	Detail string `json:"detail,omitempty"`
-}
-
 type oaiTool struct {
 	Type     string      `json:"type"`
 	Function oaiFunction `json:"function"`
