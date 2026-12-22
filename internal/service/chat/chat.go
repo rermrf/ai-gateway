@@ -19,6 +19,10 @@ import (
 
 // RequestMeta 表示本次请求的上下文信息（由 API 层采集）。
 type RequestMeta struct {
+	Limits         domain.ConcurrencyLimits `json:"-"`
+	Group          *domain.ProviderGroup    `json:"-"`
+	ThreadID       string                   `json:"-"`
+	SessionID      string                   `json:"-"`
 	AllowedModels  []string
 	ClientProtocol string
 	StartedAt      time.Time
@@ -70,6 +74,12 @@ func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.Usa
 		RequestID: meta.RequestID, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent,
 		Model: req.Model, IsStream: &stream, StatusCode: http.StatusOK,
 	}
+	if meta.Group != nil {
+		log.ProviderGroupID = meta.Group.ID
+		log.ProviderGroupName = meta.Group.Name
+		multiplier := meta.Group.PriceMultiplier
+		log.PriceMultiplier = &multiplier
+	}
 	// 只记录请求指定的档位和预算，绝不从思考正文推断。
 	if len(req.ReasoningEffort) <= 32 {
 		log.ReasoningEffort = req.ReasoningEffort
@@ -84,6 +94,10 @@ func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.Usa
 }
 
 func setRoute(log *domain.UsageLog, req *domain.ChatRequest) {
+	log.Pricing = req.Scheduling.Pricing
+	log.SharedKey = req.Scheduling.SharedKey
+	log.StickyHit, log.CapacitySkips = req.Scheduling.StickyHit, req.Scheduling.CapacitySkips
+	log.Failovers, log.ScheduleMs = req.Scheduling.Failovers, req.Scheduling.ScheduleMs
 	log.Model, log.Provider = req.Model, req.ChannelType
 	log.ChannelID, log.ChannelName = req.ChannelID, req.ChannelName
 }
@@ -104,6 +118,18 @@ func (s *service) recordFailure(log *domain.UsageLog, err error) {
 	}
 	log.StatusCode = status
 	log.ErrorMessage = http.StatusText(status)
+	switch errs.GetCode(err) {
+	case errs.CodeUserConcurrencyLimit:
+		log.ErrorMessage = "用户总并发已达上限"
+	case errs.CodeKeyConcurrencyLimit:
+		log.ErrorMessage = "密钥并发已达上限"
+	case errs.CodeGroupConcurrencyLimit:
+		log.ErrorMessage = "供应商分组并发已达上限"
+	case errs.CodeConcurrencyLimit:
+		log.ErrorMessage = "网关并发名额已满"
+	case errs.CodeSchedulerUnavailable:
+		log.ErrorMessage = "网关调度服务不可用"
+	}
 	var upstream *errs.UpstreamError
 	if errors.As(err, &upstream) {
 		log.ErrorMessage = upstream.Error()
@@ -216,6 +242,10 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if delta.Type == "error" {
 					log.StatusCode = http.StatusBadGateway
 					log.ErrorMessage = "上游流式请求失败"
+					if delta.LeaseLost {
+						log.StatusCode = http.StatusServiceUnavailable
+						log.ErrorMessage = "渠道并发租约已失效"
+					}
 					if delta.TimedOut {
 						log.StatusCode = http.StatusGatewayTimeout
 						log.ErrorMessage = "上游等待输出超时"
@@ -262,7 +292,9 @@ func (s *service) recordAsync(log *domain.UsageLog) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := s.usageSvc.LogRequest(ctx, log); err != nil {
-			s.logger.Error("failed to log usage", logger.Error(err))
+			s.logger.Error("failed to settle request", logger.String("requestId", log.RequestID),
+				logger.Int64("userId", log.UserID), logger.Int64("providerGroupId", log.ProviderGroupID),
+				logger.String("model", log.Model), logger.Error(err))
 		}
 
 	}()

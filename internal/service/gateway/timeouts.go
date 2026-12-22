@@ -9,6 +9,7 @@ import (
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/redislease"
 )
 
 func providerTimeout(ms int) time.Duration {
@@ -33,7 +34,8 @@ func upstreamError(ctx context.Context, err error) error {
 
 // 计时从发出请求前开始，包括 DNS、连接和等待响应头。收到响应头后仅按输出进度计时，
 // 不给持续输出的请求设置固定的总时长。
-func (g *gatewayService) timedStream(ctx context.Context, node *providerNode, req *domain.ChatRequest) (<-chan domain.StreamDelta, error) {
+func (g *gatewayService) timedStream(parent context.Context, slot admission, req *domain.ChatRequest) (<-chan domain.StreamDelta, error) {
+	ctx, node, lease := slot.ctx, slot.node, slot.lease
 	first, idle := g.httpConfig.FirstTokenTimeout, g.httpConfig.StreamIdleTimeout
 	if first <= 0 {
 		first = node.timeout
@@ -56,18 +58,34 @@ func (g *gatewayService) timedStream(ctx context.Context, node *providerNode, re
 		cancel()
 		return nil, upstreamError(ctx, err)
 	}
-	out := make(chan domain.StreamDelta)
+	out := make(chan domain.StreamDelta, 1)
 	go func() {
 		defer close(out)
+		defer g.release(lease)
 		defer cancel()
+		confirmed := false
 		timer := time.NewTimer(time.Until(deadline))
 		defer timer.Stop()
-		timedOut := func() {
+		// 先释放再交付终态，连续的 WebSocket 轮次不与上一轮争抢最后一个名额。
+		delivered := false
+		terminal := func(d domain.StreamDelta) {
+			delivered = true
 			cancel()
+			g.release(lease)
+			timer.Reset(idle)
 			select {
-			case out <- domain.StreamDelta{Type: "error", TimedOut: true, FinishReason: domain.FinishReasonError}:
-			case <-ctx.Done():
+			case out <- d:
+			case <-parent.Done():
+			case <-timer.C:
 			}
+		}
+		defer func() {
+			if !delivered && errors.Is(context.Cause(ctx), redislease.ErrLost) {
+				terminal(domain.StreamDelta{Type: "error", LeaseLost: true, FinishReason: domain.FinishReasonError})
+			}
+		}()
+		timedOut := func() {
+			terminal(domain.StreamDelta{Type: "error", TimedOut: true, FinishReason: domain.FinishReasonError})
 		}
 		for {
 			select {
@@ -80,6 +98,14 @@ func (g *gatewayService) timedStream(ctx context.Context, node *providerNode, re
 				if !ok {
 					return
 				}
+				if !confirmed && d.Type != "error" && (streamProgress(d) || d.Type == "done") {
+					g.confirm(ctx, lease)
+					confirmed = true
+				}
+				if d.Type == "done" || d.Type == "error" {
+					terminal(d)
+					return
+				}
 				if streamProgress(d) {
 					timer.Reset(idle)
 				}
@@ -89,9 +115,6 @@ func (g *gatewayService) timedStream(ctx context.Context, node *providerNode, re
 					return
 				case <-timer.C:
 					timedOut()
-					return
-				}
-				if d.Type == "done" || d.Type == "error" {
 					return
 				}
 			}

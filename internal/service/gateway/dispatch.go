@@ -1,0 +1,117 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/loadbalancer"
+	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/redislease"
+)
+
+type execution struct {
+	response *domain.ChatResponse
+	stream   <-chan domain.StreamDelta
+}
+
+// dispatch 同时处理普通请求、SSE 和 WebSocket 的单轮请求。容量扫描不消耗上游尝试次数。
+func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, stream bool) (execution, error) {
+	start := time.Now()
+	if err := g.syncVersion(ctx); err != nil {
+		return execution{}, err
+	}
+	plan, err := g.routePlan(req)
+	if err == nil && g.rates != nil && req.Scheduling.UserID > 0 && req.ResponseOperation != domain.CountResponseTokens {
+		// 路由决定实际计费模型。所有故障转移和后续异步结算共用这份不可变快照。
+		multiplier := 1.0
+		if group := req.Scheduling.Group; group != nil {
+			multiplier = group.PriceMultiplier
+		}
+		if !domain.ValidPriceMultiplier(multiplier) {
+			return execution{}, errs.New(errs.CodeInternalError, "分组计费配置无效")
+		}
+		rate, priceErr := g.rates.Resolve(ctx, plan.model)
+		if priceErr != nil {
+			g.logger.Error("cannot resolve request pricing", logger.Error(priceErr))
+			return execution{}, errs.New(errs.CodeInternalError, "暂时无法获取模型价格")
+		}
+		req.Scheduling.Pricing = domain.NewPriceSnapshot(rate, multiplier, g.toolPrices)
+	}
+	if err == nil {
+		plan, err = g.filterInherited(ctx, plan, req)
+	}
+	req.Scheduling.ScheduleMs = time.Since(start).Milliseconds()
+	if err != nil {
+		return execution{}, err
+	}
+	var lb loadbalancer.LoadBalancer[*providerNode]
+	if plan.pool != nil {
+		lb = plan.pool.balancer
+	}
+	state := dispatchState{tried: make(map[string]bool)}
+	base := *req
+	var lastErr error
+	for i := 0; i < maxLBFailoverAttempts; i++ {
+		slot, err := g.admit(ctx, &base, plan, &state)
+		req.Scheduling = base.Scheduling
+		if err != nil {
+			if lastErr != nil && ctx.Err() == nil && !requestLimitHit(err) && !errors.Is(err, errs.ErrSchedulerUnavailable) {
+				return execution{}, lastErr
+			}
+			copyRouteMeta(req, &base)
+			return execution{}, err
+		}
+		base.Scheduling.Failovers = i
+		base.Scheduling.SharedKey = ""
+		if len(slot.node.buckets) > 1 {
+			base.Scheduling.SharedKey = slot.node.buckets[1].Key
+		}
+		attempt := cloneChatRequestForAttempt(&base)
+		result, err, started := g.executeAttempt(ctx, slot, &attempt, plan.model, stream)
+		attempt.Scheduling = base.Scheduling
+		req.Scheduling = attempt.Scheduling
+		copyRouteMeta(req, &attempt)
+		if !started || errors.Is(err, errs.ErrSchedulerUnavailable) {
+			return execution{}, err
+		}
+		if err == nil {
+			g.recordOutcome(slot.node, lb, nil, false)
+			*req = attempt
+			return result, nil
+		}
+		lastErr = err
+		canRetry := g.recordOutcome(slot.node, lb, err, requiresSingleExecution(&attempt))
+		if lb == nil || !canRetry || ctx.Err() != nil {
+			break
+		}
+		state.tried[slot.node.name] = true
+	}
+	return execution{}, lastErr
+}
+
+// executeAttempt 在转交流式执行权之前负责释放名额，覆盖转换失败、建流失败和 panic。
+func (g *gatewayService) executeAttempt(ctx context.Context, slot admission, req *domain.ChatRequest, model string, stream bool) (result execution, err error, started bool) {
+	defer func() {
+		if result.stream == nil {
+			g.release(slot.lease)
+		}
+	}()
+	if err = g.prepareNodeRequest(req, slot.node, model); err != nil {
+		return result, err, false
+	}
+	if stream {
+		result.stream, err = g.timedStream(ctx, slot, req)
+	} else {
+		result.response, err = g.executeChat(slot.ctx, slot.node, req)
+		if err == nil {
+			g.confirm(slot.ctx, slot.lease)
+		}
+	}
+	if err != nil && errors.Is(context.Cause(slot.ctx), redislease.ErrLost) {
+		return execution{}, errs.ErrSchedulerUnavailable, true
+	}
+	return result, err, true
+}

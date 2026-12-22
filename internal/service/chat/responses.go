@@ -45,6 +45,9 @@ func (s *service) ownedResponse(ctx context.Context, id string, meta RequestMeta
 	if ref == nil || (!ref.CreatedAt.IsZero() && time.Since(ref.CreatedAt) > s.responses.Retention) {
 		return nil, errs.ErrNotFound
 	}
+	if meta.Group != nil && (meta.Group.ID != ref.ProviderGroupID || !meta.Group.Contains(ref.ChannelID) || !meta.Group.AllowsModel(ref.Model)) {
+		return nil, errs.ErrForbidden
+	}
 	if len(meta.AllowedModels) > 0 && !slices.Contains(meta.AllowedModels, ref.Model) {
 		return nil, errs.ErrForbidden
 	}
@@ -52,6 +55,10 @@ func (s *service) ownedResponse(ctx context.Context, id string, meta RequestMeta
 }
 
 func (s *service) prepare(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) error {
+	req.Scheduling = domain.ScheduleMeta{Limits: meta.Limits, Group: meta.Group, UserID: meta.UserID, Protocol: meta.ClientProtocol, SessionID: meta.SessionID, ThreadID: meta.ThreadID}
+	if meta.APIKeyID != nil {
+		req.Scheduling.APIKeyID = *meta.APIKeyID
+	}
 	if req.StoreResponse && (s.refs == nil || meta.APIKeyID == nil || meta.UserID <= 0) {
 		return errs.New(errs.CodeInvalidRequest, "Response storage is unavailable")
 	}
@@ -77,11 +84,19 @@ func (s *service) prepare(ctx context.Context, req *domain.ChatRequest, meta Req
 
 func responseRef(req *domain.ChatRequest, meta RequestMeta, model, id string, pending bool) *domain.ResponseRef {
 	now := time.Now()
-	return &domain.ResponseRef{
+	ref := &domain.ResponseRef{
+		Pricing:   req.Scheduling.Pricing,
+		SharedKey: req.Scheduling.SharedKey, StickyHit: req.Scheduling.StickyHit,
+		CapacitySkips: req.Scheduling.CapacitySkips, Failovers: req.Scheduling.Failovers, ScheduleMs: req.Scheduling.ScheduleMs,
 		ResponseID: id, UserID: meta.UserID, APIKeyID: *meta.APIKeyID, Model: model, ActualModel: req.Model,
 		ChannelFingerprint: req.ChannelFingerprint, ChannelID: req.ChannelID, ChannelName: req.ChannelName, RequestID: meta.RequestID,
 		Pending: pending, NextPoll: now, CreatedAt: now, IsStream: req.Stream,
 	}
+	if meta.Group != nil {
+		ref.ProviderGroupID = meta.Group.ID
+		ref.ProviderGroupName = meta.Group.Name
+	}
+	return ref
 }
 
 func (s *service) saveResponse(ctx context.Context, ref *domain.ResponseRef) error {
@@ -172,6 +187,10 @@ func (s *service) settle(ctx context.Context, ref domain.ResponseRef, resp *doma
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	log := &domain.UsageLog{
+		Pricing:         ref.Pricing,
+		ProviderGroupID: ref.ProviderGroupID, ProviderGroupName: ref.ProviderGroupName,
+		SharedKey: ref.SharedKey, StickyHit: ref.StickyHit, CapacitySkips: ref.CapacitySkips,
+		Failovers: ref.Failovers, ScheduleMs: ref.ScheduleMs,
 		UserID: ref.UserID, APIKeyID: &ref.APIKeyID, Model: ref.ActualModel, ChannelID: ref.ChannelID, ChannelName: ref.ChannelName,
 		ClientProtocol: domain.ProtocolResponses, Provider: domain.ProtocolResponses, StatusCode: http.StatusOK, RequestID: ref.RequestID,
 		CreatedAt: ref.CreatedAt, LatencyMs: int(time.Since(ref.CreatedAt).Milliseconds()), IsStream: &ref.IsStream,

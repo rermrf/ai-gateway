@@ -39,7 +39,7 @@ type responseRules struct {
 }
 
 func (responseRules) List(context.Context) ([]domain.RoutingRule, error) {
-	return []domain.RoutingRule{{RuleType: "exact", Pattern: "example", ActualModel: "upstream-model", ProviderName: "test"}}, nil
+	return []domain.RoutingRule{{Enabled: true, RuleType: "exact", Pattern: "example", ActualModel: "upstream-model", ProviderName: "test"}}, nil
 }
 
 type responseGroups struct {
