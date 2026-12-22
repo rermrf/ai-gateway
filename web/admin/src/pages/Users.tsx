@@ -4,7 +4,9 @@ import { isAxiosError } from 'axios'
 import { Coins, Lock, Pencil, Trash2, Users as UsersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { adminUserApi } from '@/api'
+import { adminUserApi, schedulingApi } from '@/api'
+import { ConcurrencyField, ConcurrencyMeter, ConcurrencyNotice } from '@/components/RequestConcurrency'
+import { UserAccessDialog } from '@/components/GroupAccess'
 import apiClient from '@/api/client'
 import type { ApiResponse, User, Wallet } from '@/types'
 import { Badge } from '@/components/ui/badge'
@@ -37,6 +39,12 @@ export function Users() {
     const [search, setSearch] = useState('')
     const [statusFilter, setStatusFilter] = useState<'all' | User['status']>('all')
 
+    const loads = useQuery({
+        queryKey: ['request-loads', 'admin/users'],
+        queryFn: ({ signal }) => schedulingApi.requestLoads('admin/users', signal),
+        staleTime: 0, refetchInterval: 5000, retry: false,
+    })
+    const [maxConcurrency, setMaxConcurrency] = useState('0')
     const [editingUser, setEditingUser] = useState<User | null>(null)
     const [editForm, setEditForm] = useState<{ role: User['role']; status: User['status'] }>({
         role: 'user',
@@ -51,6 +59,8 @@ export function Users() {
         queryFn: adminUserApi.list,
     })
 
+    const [grantUser, setGrantUser] = useState<User | null>(null)
+
     const topUpWallet = useQuery({
         queryKey: ['admin-user-wallet', topUpUser?.id],
         queryFn: async () => {
@@ -64,10 +74,12 @@ export function Users() {
     })
 
     const updateMutation = useMutation({
-        mutationFn: (data: { id: number; role: string; status: string }) =>
-            adminUserApi.update(data.id, { email: '', role: data.role, status: data.status }),
+        mutationFn: ({ id, ...data }: { id: number; role: string; status: string; maxConcurrency?: number }) =>
+            adminUserApi.update(id, { email: '', ...data }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['users'] })
+            queryClient.invalidateQueries({ queryKey: ['provider-groups'] })
+            queryClient.invalidateQueries({ queryKey: ['request-loads'] })
             setEditingUser(null)
             toast.success('用户信息已更新')
         },
@@ -83,6 +95,7 @@ export function Users() {
         mutationFn: adminUserApi.delete,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['users'] })
+            queryClient.invalidateQueries({ queryKey: ['provider-groups'] })
             setDeletingUser(null)
             toast.success('用户已删除')
         },
@@ -111,6 +124,7 @@ export function Users() {
 
     const openEdit = (user: User) => {
         setEditingUser(user)
+        setMaxConcurrency(String(loads.data?.users[user.id]?.limit ?? user.maxConcurrency ?? 0))
         setEditForm({ role: user.role, status: user.status })
     }
 
@@ -121,6 +135,7 @@ export function Users() {
             id: editingUser.id,
             role: editForm.role,
             status: editForm.status,
+            maxConcurrency: Number(maxConcurrency),
         })
     }
 
@@ -163,9 +178,10 @@ export function Users() {
         <div className="space-y-5">
             <PageHeader
                 title="用户管理"
-                description="审核新注册账号、调整角色权限并为用户钱包充值。"
+                description="设置用户权限、总并发上限和余额。实时占用每 5 秒刷新。"
             />
 
+            <ConcurrencyNotice loads={loads.data} failed={loads.isError} />
             <Card className="overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
                     <SegmentedControl
@@ -209,6 +225,7 @@ export function Users() {
                                 <TableHead>邮箱</TableHead>
                                 <TableHead>角色</TableHead>
                                 <TableHead>状态</TableHead>
+                                <TableHead>总并发</TableHead>
                                 <TableHead>注册日期</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
@@ -257,11 +274,16 @@ export function Users() {
                                             <Badge variant={u.role === 'admin' ? 'accent' : 'neutral'}>
                                                 {u.role === 'admin' ? '管理员' : '普通用户'}
                                             </Badge>
+                                            {u.restrictPublicGroups && <div className="mt-1 text-[11.5px] text-tx-3">仅指定分组</div>}
                                         </TableCell>
                                         <TableCell>
                                             <Badge variant={st.variant} dot>
                                                 {st.label}
                                             </Badge>
+                                        </TableCell>
+                                        <TableCell>
+                                            <ConcurrencyMeter load={loads.isError ? undefined : loads.data?.users[u.id]}
+                                                configured={u.maxConcurrency ?? 0} enabled={loads.data?.enabled} />
                                         </TableCell>
                                         <TableCell className="font-mono text-[12.5px] text-tx-3 tabular-nums">
                                             {new Date(u.createdAt).toLocaleDateString()}
@@ -278,6 +300,9 @@ export function Users() {
                                                 >
                                                     <Coins />
                                                     充值
+                                                </Button>
+                                                <Button size="sm" variant="plain" onClick={() => setGrantUser(u)}>
+                                                    访问权限
                                                 </Button>
                                                 <Button
                                                     size="sm"
@@ -314,6 +339,8 @@ export function Users() {
                 )}
             </Card>
 
+            {grantUser && <UserAccessDialog user={grantUser} onClose={() => setGrantUser(null)} />}
+
             {/* Edit User Role & Status */}
             <Dialog
                 open={!!editingUser}
@@ -321,7 +348,7 @@ export function Users() {
                 closeDisabled={updateMutation.isPending}
                 size="sm"
                 title={editingUser ? `编辑用户 · ${editingUser.username}` : ''}
-                description="调整该账号的访问角色与启用状态。"
+                description="设置账号角色、状态和所有密钥共享的并发上限。"
                 footer={
                     <>
                         <Button
@@ -372,6 +399,10 @@ export function Users() {
                             ]}
                         />
                     </div>
+                    <ConcurrencyField id="user-max-concurrency" label="用户总并发上限"
+                        value={maxConcurrency} onChange={setMaxConcurrency}
+                        hint="跨密钥、分组和模型合计。降低上限不打断进行中的请求。" />
+                    <ConcurrencyNotice loads={loads.data} failed={loads.isError} />
                 </form>
             </Dialog>
 

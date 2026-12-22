@@ -17,6 +17,8 @@ import { toast } from 'sonner'
 import { adminUserApi } from '@/api'
 import apiClient from '@/api/client'
 import { useAuth } from '@/contexts/AuthContext'
+import { MultiplierBadge } from '@/components/GroupPricing'
+import { billedUSD, usd } from '@/lib/pricing'
 import { protocolRoute } from '@/lib/protocol'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -102,6 +104,9 @@ function LogRow({
                     {log.model}
                 </div>
                 <div className={`${sub} flex items-center gap-1.5`}>
+                    {log.providerGroupName && <span className="max-w-24 truncate" title={log.providerGroupName}>
+                        {log.providerGroupName} /
+                    </span>}
                     <span className="max-w-[120px] truncate" title={log.channelName}>
                         {log.channelName || '—'}
                     </span>
@@ -126,10 +131,11 @@ function LogRow({
             <TableCell className="text-right font-mono text-[12.5px]">
                 <div className="font-medium text-tx">
                     {log.cost != null
-                        ? `$${log.cost.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`
+                        ? `$${log.cost.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
                         : '—'}
                 </div>
                 <div className={sub}>
+                    {log.priceMultiplier != null && log.cost != null && <span className="mr-1">{log.priceMultiplier}× ·</span>}
                     {log.tierAboveTokens != null
                         ? log.tierAboveTokens
                             ? `> ${log.tierAboveTokens.toLocaleString()}`
@@ -308,6 +314,14 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                 />
                                 <Input
                                     compact
+                                    name="providerGroupId"
+                                    aria-label="供应商分组 ID"
+                                    type="number"
+                                    min="1"
+                                    placeholder="供应商分组 ID"
+                                />
+                                <Input
+                                    compact
                                     name="effort"
                                     aria-label="思考档位"
                                     placeholder="思考档位（如 high）"
@@ -478,6 +492,38 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                             </Alert>
                         )}
 
+                        {selectedLog.cost != null && selectedLog.baseCost != null && selectedLog.priceMultiplier != null && (
+                            <section className="space-y-2.5 rounded-[14px] border border-line p-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h3 className="font-semibold">计费明细</h3>
+                                    <span className="text-[12px] text-tx-2">
+                                        {selectedLog.tierAboveTokens ? '输入超过 ' + selectedLog.tierAboveTokens.toLocaleString() + ' Token' : '基础档'}
+                                    </span>
+                                </div>
+                                {([
+                                    ['输入', selectedLog.inputTokens, selectedLog.inputUnitPrice, selectedLog.inputCost],
+                                    ['输出', selectedLog.outputTokens, selectedLog.outputUnitPrice, selectedLog.outputCost],
+                                ] as const).map(([title, tokens, unit, amount]) => (
+                                    <div className="flex flex-wrap items-center justify-between gap-1 text-[12px] text-tx-2" key={title}>
+                                        <span>{title} {tokens.toLocaleString()} Token · {unit == null ? '—' : usd.format(unit)} / 百万</span>
+                                        <span className="font-mono">{amount == null ? '—' : usd.format(amount)}</span>
+                                    </div>
+                                ))}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+                                    <span>模型基础费用 × 分组倍率</span>
+                                    <span className="flex items-center gap-2 font-mono">{usd.format(selectedLog.baseCost)} <MultiplierBadge value={selectedLog.priceMultiplier} /></span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-[12px] text-tx-2">
+                                    <span>工具费用（不乘倍率）</span><span className="font-mono">{billedUSD.format(selectedLog.toolCost ?? 0)}</span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-[10px] bg-acc-soft px-3 py-2 font-semibold text-acc">
+                                    实际扣费<span className="font-mono">{billedUSD.format(selectedLog.cost)}</span>
+                                </div>
+                            </section>
+                        )}
+                        {!!selectedLog.providerGroupId && <div className="text-tx-2">
+                            供应商分组 · {selectedLog.providerGroupName} #{selectedLog.providerGroupId}
+                        </div>}
                         {selectedLog.requestId && (
                             <div className="flex items-center justify-between gap-3 rounded-[12px] bg-surface-2 px-3.5 py-2.5">
                                 <div className="min-w-0">
@@ -512,6 +558,10 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                     : []),
                                 ['模型名称', selectedLog.model, true] as const,
                                 ['上游渠道', selectedLog.channelName || '—', false] as const,
+                                ['粘性会话', selectedLog.stickyHit ? '命中' : '未命中', false] as const,
+                                ['调度耗时', `${selectedLog.scheduleMs ?? 0} ms`, true] as const,
+                                ['跳过满载渠道', `${selectedLog.capacitySkips ?? 0} 次`, false] as const,
+                                ['上游故障转移', `${selectedLog.failovers ?? 0} 次`, false] as const,
                                 [
                                     '协议与转发方式',
                                     selectedProtocol,
@@ -537,13 +587,13 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                     `${selectedLog.cachedTokens?.toLocaleString() ?? '—'} / ${selectedLog.cacheWriteTokens?.toLocaleString() ?? '—'}`,
                                     true,
                                 ] as const,
-                                [
+                                ...(selectedLog.baseCost == null ? [[
                                     '总费用 / 档位',
                                     selectedLog.cost != null
                                         ? `$${selectedLog.cost.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 8 })}${selectedLog.tierAboveTokens ? ` (> ${selectedLog.tierAboveTokens.toLocaleString()})` : ''}`
                                         : '—',
                                     true,
-                                ] as const,
+                                ] as const] : []),
                                 [
                                     '首字 / 总延迟',
                                     `${duration(selectedLog.firstTokenMs)} / ${duration(selectedLog.latencyMs)}`,

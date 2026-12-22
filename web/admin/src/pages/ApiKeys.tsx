@@ -1,18 +1,23 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
+import { isAxiosError } from 'axios'
 import { CheckCircle2, Copy, Key, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { apiKeyApi, adminApiKeyApi, adminUserApi } from '@/api'
+import { apiKeyApi, adminApiKeyApi, adminUserApi, providerGroupApi, schedulingApi } from '@/api'
 import type { APIKey } from '@/types'
+import { GroupPriceNotice, MultiplierBadge } from '@/components/GroupPricing'
+import { billedUSD, factor } from '@/lib/pricing'
+import { AdminKeyLimit, ConcurrencyMeter, ConcurrencyNotice } from '@/components/RequestConcurrency'
 import { ApiKeyEditor } from '@/components/ApiKeyEditor'
 import { useAuth } from '@/contexts/AuthContext'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { ConfirmDialog } from '@/components/ui/dialog'
+import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
-import { SearchInput } from '@/components/ui/input'
+import { SearchInput, Select } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
@@ -24,7 +29,25 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
     const isAdmin = mode === 'admin'
     const queryClient = useQueryClient()
     const { user } = useAuth()
+    const [params, setParams] = useSearchParams()
+    const newGroup = !isAdmin && Number(params.get('newGroup')) > 0 ? Number(params.get('newGroup')) : undefined
     const [editor, setEditor] = useState<APIKey | 'new' | null>(null)
+    const closeEditor = () => {
+        setEditor(null)
+        if (newGroup) {
+            const next = new URLSearchParams(params)
+            next.delete('newGroup')
+            setParams(next, { replace: true })
+        }
+    }
+    const [limiting, setLimiting] = useState<APIKey | null>(null)
+    const loadScope = isAdmin ? 'admin/api-keys' : 'user/api-keys'
+    const loads = useQuery({
+        queryKey: ['request-loads', loadScope, user?.id],
+        queryFn: ({ signal }) => schedulingApi.requestLoads(loadScope, signal),
+        staleTime: 0, refetchInterval: 5000, retry: false,
+    })
+    const userLoad = user && !loads.isError ? loads.data?.users[user.id] : undefined
     const [newKey, setNewKey] = useState<string | null>(null)
     const [deletingKey, setDeletingKey] = useState<APIKey | null>(null)
     const [search, setSearch] = useState('')
@@ -34,6 +57,42 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
         queryKey: ['api-keys', mode, user?.id],
         queryFn: isAdmin ? adminApiKeyApi.list : apiKeyApi.list,
         staleTime: 0,
+    })
+
+    const allGroups = useQuery({
+        queryKey: ['provider-groups'], queryFn: providerGroupApi.list, enabled: isAdmin, staleTime: 0,
+    })
+    const available = useQuery({
+        queryKey: ['my-provider-groups', user?.id], queryFn: providerGroupApi.available, enabled: !isAdmin, staleTime: 0,
+    })
+    const groups = isAdmin ? allGroups : available
+    const [moving, setMoving] = useState<APIKey | null>(null)
+    const [target, setTarget] = useState(0)
+    const ownerAccess = useQuery({
+        queryKey: ['group-access', moving?.userId],
+        queryFn: () => providerGroupApi.access(moving!.userId!),
+        enabled: isAdmin && !!moving?.userId,
+        staleTime: 0,
+        gcTime: 0,
+    })
+    const choices = (allGroups.data ?? []).filter(g =>
+        g.enabled && ownerAccess.data?.availableGroupIds.includes(g.id) && g.id !== moving?.providerGroupId,
+    )
+    const currentGroup = allGroups.data?.find(g => g.id === moving?.providerGroupId)
+    const destination = choices.find(g => g.id === target)
+    const allowed = destination?.allowedModels ?? []
+    const incompatible = !!allowed.length && moving?.allowedModels?.some(m => !allowed.includes(m))
+    const rebind = useMutation({
+        mutationFn: adminApiKeyApi.setGroup,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['api-keys'] })
+            queryClient.invalidateQueries({ queryKey: ['provider-groups'] })
+            setMoving(null)
+            toast.success('密钥分组已更新')
+        },
+        onError: (err: unknown) => toast.error(
+            (isAxiosError<{ msg?: string }>(err) && err.response?.data.msg) || '分组保存失败，请重试',
+        ),
     })
 
     const usersQuery = useQuery({
@@ -54,6 +113,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
         mutationFn: isAdmin ? adminApiKeyApi.delete : apiKeyApi.delete,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['api-keys'] })
+            queryClient.invalidateQueries({ queryKey: ['provider-groups'] })
             toast.success('密钥已删除')
             setDeletingKey(null)
         },
@@ -93,9 +153,10 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
             if (statusFilter === 'disabled' && k.enabled) return false
             if (!q) return true
             const owner = k.userId != null ? userMap.get(k.userId) ?? '' : ''
-            return `${k.name} ${k.key} ${owner} ${k.userId ?? ''}`.toLowerCase().includes(q)
+            const groupName = groups.data?.find(g => g.id === k.providerGroupId)?.name ?? ''
+            return `${groupName} ${k.name} ${k.key} ${owner} ${k.userId ?? ''}`.toLowerCase().includes(q)
         })
-    }, [keys, search, statusFilter, userMap])
+    }, [groups.data, keys, search, statusFilter, userMap])
 
     return (
         <div className="space-y-5">
@@ -120,6 +181,17 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                     )
                 }
             />
+
+            <ConcurrencyNotice loads={loads.data} failed={loads.isError} />
+            {!isAdmin && userLoad && (
+                <Card className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                    <div className="min-w-0 flex-[1_1_10rem]">
+                        <h2 className="text-[14px] font-semibold">我的总并发</h2>
+                        <p className="mt-0.5 text-[12px] text-tx-2">跨密钥和分组共享，每 5 秒刷新。</p>
+                    </div>
+                    <ConcurrencyMeter load={userLoad} enabled={loads.data?.enabled} configured={userLoad.limit} />
+                </Card>
+            )}
 
             {newKey && !isAdmin && (
                 <Card className="p-5">
@@ -182,7 +254,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         onClear={() => setSearch('')}
-                        placeholder={isAdmin ? '搜索名称、密钥或所属用户…' : '搜索密钥名称或前缀…'}
+                        placeholder={isAdmin ? '搜索分组、密钥或所属用户…' : '搜索分组、密钥名称或前缀…'}
                         wrapperClassName="w-full sm:w-64"
                     />
                 </div>
@@ -220,17 +292,17 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                         }
                     />
                 ) : (
-                    <Table className="whitespace-nowrap">
+                    <Table className="key-capacity-table whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>名称</TableHead>
                                 {isAdmin && <TableHead>所属用户</TableHead>}
                                 <TableHead>密钥</TableHead>
                                 <TableHead>状态</TableHead>
+                                <TableHead>密钥并发</TableHead>
                                 <TableHead>额度使用</TableHead>
                                 <TableHead>访问限制</TableHead>
-                                <TableHead>有效期</TableHead>
-                                <TableHead>创建时间</TableHead>
+                                <TableHead>有效期 / 创建时间</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
                         </TableHeader>
@@ -246,13 +318,19 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                     : ratio >= 75
                                         ? 'bg-warn'
                                         : 'bg-acc'
+                                const keyGroup = groups.data?.find(g => g.id === key.providerGroupId)
                                 const ownerName =
                                     key.userId != null ? userMap.get(key.userId) : undefined
 
                                 return (
                                     <TableRow key={key.id}>
-                                        <TableCell className="font-semibold text-tx">
-                                            {key.name}
+                                        <TableCell className="key-title font-semibold text-tx">
+                                            <span className="block max-w-44 truncate" title={key.name}>{key.name}</span>
+                                            <div className="mt-1 flex max-w-44 items-center gap-1.5 truncate text-[12px] font-normal text-tx-2" title={keyGroup?.name}>
+                                                {keyGroup && <MultiplierBadge value={keyGroup.priceMultiplier} />}
+                                                {keyGroup?.name ??
+                                                    (groups.isError ? '分组加载失败' : groups.isLoading ? '…' : '分组不可用')}
+                                            </div>
                                         </TableCell>
                                         {isAdmin && (
                                             <TableCell>
@@ -275,7 +353,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                                 </div>
                                             </TableCell>
                                         )}
-                                        <TableCell className="font-mono text-[12.5px] text-tx-2">
+                                        <TableCell className="key-value font-mono text-[12.5px] text-tx-2">
                                             {isAdmin ? (
                                                 key.key
                                             ) : (
@@ -291,24 +369,31 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                                 </button>
                                             )}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="key-status">
                                             <Badge variant={key.enabled ? 'ok' : 'err'} dot>
                                                 {key.enabled ? '有效' : '已禁用'}
                                             </Badge>
                                         </TableCell>
                                         <TableCell>
+                                            <span className="mobile-key-label hidden text-[11.5px] text-tx-3">密钥并发</span>
+                                            <ConcurrencyMeter load={loads.isError ? undefined : loads.data?.keys[key.id]}
+                                                configured={Math.min(key.maxConcurrency || Infinity, key.adminMaxConcurrency || Infinity)}
+                                                enabled={loads.data?.enabled} />
+                                        </TableCell>
+                                        <TableCell>
+                                            <span className="mobile-key-label hidden text-[11.5px] text-tx-3">额度使用</span>
                                             {key.quota === null ? (
                                                 <div className="space-y-0.5">
                                                     <Badge variant="ok">无限额度</Badge>
                                                     <div className="font-mono text-[11.5px] text-tx-3 tabular-nums">
-                                                        已用 ${key.usedAmount.toFixed(4)}
+                                                        已用 {billedUSD.format(key.usedAmount)}
                                                     </div>
                                                 </div>
                                             ) : (
                                                 <div className="min-w-[140px] space-y-1.5">
                                                     <div className="flex items-center justify-between gap-2 font-mono text-[12px] tabular-nums">
                                                         <span className="text-tx">
-                                                            ${key.usedAmount.toFixed(4)} / $
+                                                            {billedUSD.format(key.usedAmount)} / $
                                                             {key.quota.toFixed(2)}
                                                         </span>
                                                         {exceeded && (
@@ -342,20 +427,25 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                                     模型 ·{' '}
                                                     {key.allowedModels?.length
                                                         ? `${key.allowedModels.length} 个指定`
-                                                        : '不限'}
+                                                        : '组内不限'}
                                                 </span>
                                             </div>
                                         </TableCell>
                                         <TableCell className="text-[12.5px] text-tx-2 tabular-nums">
-                                            {key.expiresAt
-                                                ? new Date(key.expiresAt).toLocaleString()
-                                                : '永久有效'}
+                                            <div>{key.expiresAt ? new Date(key.expiresAt).toLocaleString() : '永久有效'}</div>
+                                            <div className="mt-1 text-[11.5px] text-tx-3" title={new Date(key.createdAt).toLocaleString()}>
+                                                创建于 {new Date(key.createdAt).toLocaleDateString()}
+                                            </div>
                                         </TableCell>
-                                        <TableCell className="text-[12.5px] text-tx-3 tabular-nums">
-                                            {new Date(key.createdAt).toLocaleString()}
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1.5">
+                                        <TableCell className="key-actions text-right">
+                                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                                {isAdmin && <Button size="sm" variant="plain" onClick={() => setLimiting(key)}>并发上限</Button>}
+                                                {isAdmin && (
+                                                    <Button size="sm" variant="light" disabled={!allGroups.isSuccess}
+                                                        onClick={() => { setTarget(0); setMoving(key) }}>
+                                                        更换分组
+                                                    </Button>
+                                                )}
                                                 {!isAdmin && (
                                                     <Button
                                                         size="sm"
@@ -389,14 +479,39 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                 )}
             </Card>
 
-            {editor && !isAdmin && (
+            {limiting && isAdmin && <AdminKeyLimit apiKey={limiting} onClose={() => setLimiting(null)} />}
+            {moving && isAdmin && (
+                <Dialog open onClose={() => setMoving(null)} closeDisabled={rebind.isPending}
+                    title={'更换分组 · ' + moving.name}
+                    description="仅可选择密钥所有者已获授权的其他分组。原模型白名单和额度保留，换组后无法续接原分组的历史响应。"
+                    footer={<Button disabled={!destination || incompatible || rebind.isPending || allGroups.isError || !ownerAccess.isSuccess || ownerAccess.isFetching}
+                        onClick={() => rebind.mutate({ id: moving.id, providerGroupId: target })}>确认更换</Button>}>
+                    {ownerAccess.isLoading ? <LoadingState /> : ownerAccess.isError || !moving.userId ? (
+                        <p role="alert" className="text-err">无法读取密钥所有者的权限。</p>
+                    ) : ownerAccess.data?.status !== 'active' ? <p className="text-warn">账号未激活，无法更换分组。</p>
+                        : choices.length ? <Select aria-label="目标供应商分组" value={target} onChange={e => setTarget(Number(e.target.value))}>
+                        <option disabled value={0}>选择目标分组</option>
+                        {choices.map(g => <option key={g.id} value={g.id}>{g.accessMode === 'public' ? '公开' : '专属'} · {g.name} · {factor(g.priceMultiplier)}</option>)}
+                    </Select> : <p className="text-[13px] text-tx-2">暂无其他可选分组，请先在用户管理中授权。</p>}
+                    {destination && <div className="mt-3">
+                        <GroupPriceNotice before={currentGroup?.priceMultiplier} after={destination.priceMultiplier} />
+                    </div>}
+                    {incompatible && <p role="alert" className="mt-2 text-[12px] text-warn">当前密钥的白名单超出目标分组模型范围，请联系密钥所有者调整。</p>}
+                </Dialog>
+            )}
+
+            {(editor || newGroup) && !isAdmin && (
                 <ApiKeyEditor
-                    apiKey={editor === 'new' ? undefined : editor}
-                    onClose={() => setEditor(null)}
+                    initialGroupId={newGroup}
+                    userLimit={userLoad?.limit}
+                    apiKey={editor && editor !== 'new' ? editor : undefined}
+                    onClose={closeEditor}
                     onSaved={(value) => {
-                        setEditor(null)
+                        closeEditor()
                         setNewKey(value ?? null)
                         queryClient.invalidateQueries({ queryKey: ['api-keys'] })
+                        queryClient.invalidateQueries({ queryKey: ['request-loads'] })
+                        queryClient.invalidateQueries({ queryKey: ['provider-groups'] })
                     }}
                 />
             )}
