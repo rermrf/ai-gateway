@@ -7,6 +7,7 @@ import { Toaster } from 'sonner'
 import { Layout } from '@/components/Layout'
 import { Dashboard } from '@/pages/Dashboard'
 import { Providers } from '@/pages/Providers'
+import { ProviderGroups } from '@/pages/ProviderGroups'
 import { OAuthCredentials } from '@/pages/OAuthCredentials'
 import { RoutingRules } from '@/pages/RoutingRules'
 import { LoadBalance } from '@/pages/LoadBalance'
@@ -114,6 +115,17 @@ function App() {
                                     <RequireAuth roles={['admin']}>
                                         <Layout>
                                             <Providers />
+                                        </Layout>
+                                    </RequireAuth>
+                                }
+                            />
+
+                            <Route
+                                path="/provider-groups"
+                                element={
+                                    <RequireAuth roles={['admin']}>
+                                        <Layout>
+                                            <ProviderGroups />
                                         </Layout>
                                     </RequireAuth>
                                 }

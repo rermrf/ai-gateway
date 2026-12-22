@@ -5,6 +5,7 @@ import {
     ChevronRight,
     Coins,
     GitBranch,
+    Layers,
     History,
     Key,
     KeyRound,
@@ -93,6 +94,13 @@ const NAV_GROUPS: NavGroup[] = [
                 keywords: 'openai anthropic upstream 渠道 供应商',
             },
             {
+                path: '/provider-groups',
+                label: '供应商分组',
+                icon: Layers,
+                roles: ['admin'],
+                keywords: 'group 渠道分组 授权 资源池',
+            },
+            {
                 path: '/oauth-credentials',
                 label: 'OAuth 凭据',
                 icon: KeyRound,
@@ -111,7 +119,7 @@ const NAV_GROUPS: NavGroup[] = [
                 label: '负载均衡',
                 icon: Scale,
                 roles: ['admin'],
-                keywords: 'lb failover weighted 策略',
+                keywords: 'lb failover weighted 策略 sticky 粘性会话',
             },
             {
                 path: '/model-rates',

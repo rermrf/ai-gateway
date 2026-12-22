@@ -4,8 +4,9 @@ import { isAxiosError } from 'axios'
 import { GitBranch, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { providerApi, routingRuleApi } from '@/api'
+import { providerGroupApi, providerApi, routingRuleApi } from '@/api'
 import type { RoutingRule, CreateRoutingRuleRequest } from '@/types'
+import { GroupScope } from '@/components/GroupPicker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -24,6 +25,7 @@ const ruleTypeMeta: Record<string, { label: string; variant: 'accent' | 'ok' | '
 }
 
 const initialForm: CreateRoutingRuleRequest = {
+    providerGroupId: 0,
     ruleType: 'exact',
     pattern: '',
     providerName: '',
@@ -46,10 +48,15 @@ export function RoutingRules() {
         queryFn: routingRuleApi.list,
     })
 
+    const scopes = useQuery({ queryKey: ['provider-groups'], queryFn: providerGroupApi.list, staleTime: 0 })
     const { data: providers = [] } = useQuery({
         queryKey: ['providers'],
         queryFn: providerApi.list,
     })
+
+    const scope = scopes.data?.find(g => g.id === formData.providerGroupId)
+    const scopedProviders = formData.providerGroupId ? providers.filter(p => scope?.providerIds?.includes(p.id)) : providers
+    const scopeReady = scopes.isSuccess && (!formData.providerGroupId || !!scope)
 
     const closeModal = () => {
         setModalOpen(false)
@@ -57,10 +64,16 @@ export function RoutingRules() {
         setFormData(initialForm)
     }
 
+    const refreshRoutes = () => {
+        for (const key of ['routing-rules', 'key-editor-models', 'available-models']) {
+            queryClient.invalidateQueries({ queryKey: [key] })
+        }
+    }
+
     const createMutation = useMutation({
         mutationFn: routingRuleApi.create,
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['routing-rules'] })
+            refreshRoutes()
             toast.success('路由规则已添加')
             closeModal()
         },
@@ -76,7 +89,7 @@ export function RoutingRules() {
         mutationFn: ({ id, data }: { id: number; data: CreateRoutingRuleRequest }) =>
             routingRuleApi.update(id, data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['routing-rules'] })
+            refreshRoutes()
             toast.success('路由规则已更新')
             closeModal()
         },
@@ -91,7 +104,7 @@ export function RoutingRules() {
     const deleteMutation = useMutation({
         mutationFn: routingRuleApi.delete,
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['routing-rules'] })
+            refreshRoutes()
             toast.success('路由规则已删除')
             setDeletingRule(null)
         },
@@ -112,6 +125,7 @@ export function RoutingRules() {
     const openEdit = (rule: RoutingRule) => {
         setEditingId(rule.id)
         setFormData({
+            providerGroupId: rule.providerGroupId ?? 0,
             ruleType: rule.ruleType,
             pattern: rule.pattern,
             providerName: rule.providerName,
@@ -132,12 +146,12 @@ export function RoutingRules() {
     }, [rules, typeFilter, search])
 
     const saving = createMutation.isPending || updateMutation.isPending
-    const hasConfiguredProviders = providers.length > 0
-    const providerKnown = providers.some((p) => p.name === formData.providerName)
+    const hasConfiguredProviders = !!formData.providerGroupId || providers.length > 0
+    const providerKnown = scopedProviders.some((p) => p.name === formData.providerName)
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
-        if (saving) return
+        if (saving || !scopeReady || (formData.providerGroupId && !providerKnown)) return
         if (editingId) {
             updateMutation.mutate({ id: editingId, data: formData })
         } else {
@@ -239,6 +253,9 @@ export function RoutingRules() {
                                         </TableCell>
                                         <TableCell className="font-mono text-[13px] font-semibold text-tx">
                                             {rule.pattern}
+                                        <div className="text-[12px] font-normal text-tx-2">
+                                            {rule.providerGroupId ? scopes.data?.find(g => g.id === rule.providerGroupId)?.name ?? '分组不可用' : '全局'}
+                                        </div>
                                         </TableCell>
                                         <TableCell className="font-medium text-tx">
                                             {rule.providerName}
@@ -300,6 +317,7 @@ export function RoutingRules() {
                             form="routing-rule-form"
                             disabled={
                                 saving ||
+                                !scopeReady || (!!formData.providerGroupId && !providerKnown) ||
                                 !formData.pattern.trim() ||
                                 !formData.providerName.trim()
                             }
@@ -310,6 +328,9 @@ export function RoutingRules() {
                 }
             >
                 <form id="routing-rule-form" onSubmit={handleSubmit} className="space-y-4 pb-2">
+                    {scopes.isError && <p role="alert" className="text-warn">供应商分组读取失败，请刷新重试。</p>}
+                    <GroupScope groups={scopes.data ?? []} value={formData.providerGroupId}
+                        onChange={providerGroupId => setFormData({ ...formData, providerGroupId, providerName: '' })} />
                     <div className="space-y-1.5">
                         <Label>匹配类型</Label>
                         <SegmentedControl
@@ -365,10 +386,10 @@ export function RoutingRules() {
                                     </option>
                                     {!providerKnown && formData.providerName && (
                                         <option value={formData.providerName}>
-                                            {formData.providerName}（自定义）
+                                            {formData.providerName}{formData.providerGroupId ? '（不在组内）' : '（自定义）'}
                                         </option>
                                     )}
-                                    {providers.map((p) => (
+                                    {scopedProviders.map((p) => (
                                         <option key={p.id} value={p.name}>
                                             {p.name} ({p.type})
                                         </option>

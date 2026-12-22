@@ -149,3 +149,76 @@
     animation: none;
   }
 }
+
+/* 按卡片实际宽度切换分组控件，兼容侧边栏和仪表盘双栏布局。 */
+.model-group-tabs { display: none; }
+@container (min-width: 680px) {
+  .model-group-tabs { display: flex; }
+  .model-group-dropdown { display: none; }
+}
+@container (min-width: 414px) {
+  .compact-group-filter > .model-group-tabs { display: flex; }
+  .compact-group-filter > .model-group-dropdown { display: none; }
+}
+
+.catalog-price-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 38%);
+  align-items: center;
+  gap: 0.75rem;
+}
+.catalog-price-label { display: none; }
+.catalog-compare { text-align: right; }
+.catalog-price-line .catalog-amounts, .catalog-price-header > div { padding-right: 0.75rem; }
+@container (max-width: 580px) {
+  .catalog-price-header { display: none; }
+  .catalog-price-line:not(.catalog-price-header) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+  .catalog-price-label { display: inline; }
+  .catalog-amounts, .catalog-compare { text-align: left; }
+  .catalog-price-line .catalog-amounts { padding-right: 0; }
+  .catalog-price-line .catalog-amounts:where(.bg-surface-2 *) { padding-inline: 0.75rem; }
+}
+
+@media (max-width: 767px) {
+  .rate-coverage-table, .rate-coverage-table tbody { display: block; }
+  .rate-coverage-table thead { display: none; }
+  .rate-coverage-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 1rem;
+  }
+  .rate-coverage-table td { min-width: 0; padding: 0; }
+  .rate-coverage-table td:first-child {
+    grid-column: 1 / -1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .rate-coverage-table td:nth-child(5) { grid-column: 1; }
+  .rate-coverage-table td:last-child { grid-column: 2 / -1; }
+  .rate-coverage-table .rate-mobile-title { display: block; }
+}
+
+.key-capacity-table :is(td, th) { padding-inline: 0.625rem; }
+@media (max-width: 767px) {
+  .key-capacity-table, .key-capacity-table tbody { display: block; }
+  .key-capacity-table thead { display: none; }
+  .key-capacity-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: center;
+    gap: 0.875rem;
+    padding: 1rem;
+  }
+  .key-capacity-table td { min-width: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; }
+  .key-capacity-table .key-title { grid-area: 1 / 1 / 2 / -1; padding-right: 4rem; }
+  .key-capacity-table .key-status { grid-area: 1 / 2; text-align: right; }
+  .key-capacity-table .key-actions { grid-column: 1 / -1; }
+  .key-capacity-table .mobile-key-label { display: block; margin-bottom: 0.25rem; }
+  .key-capacity-table .key-value:not(:has(button)) { text-align: right; }
+  .key-capacity-table .key-value:has(button) { grid-column: 1 / -1; }
+}

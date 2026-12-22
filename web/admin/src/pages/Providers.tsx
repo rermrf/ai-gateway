@@ -8,7 +8,9 @@ import { AnthropicOAuthPanel } from '@/components/AnthropicOAuthPanel'
 import { ModelSelector } from '@/components/ModelSelector'
 import { OpenAIOAuthPanel } from '@/components/OpenAIOAuthPanel'
 import { ProviderHeaders } from '@/components/ProviderHeaders'
-import { providerApi, proxySettingsApi } from '@/api'
+import { ChannelCapacity } from '@/components/ChannelCapacity'
+import { providerApi, providerGroupApi, proxySettingsApi, schedulingApi } from '@/api'
+import { GroupPicker } from '@/components/GroupPicker'
 import type {
     CreateProviderRequest,
     Provider,
@@ -50,6 +52,8 @@ const emptyForm: CreateProviderRequest = {
     proxyURL: '',
     models: [],
     timeoutMs: 60000,
+    maxConcurrency: 0,
+    concurrencyGroupId: 0,
     isDefault: false,
     enabled: true,
 }
@@ -98,6 +102,21 @@ export function Providers() {
         queryFn: providerApi.list,
     })
 
+    const accessGroups = useQuery({ queryKey: ['provider-groups'], queryFn: providerGroupApi.list, staleTime: 0 })
+    const groupsFor = (id: number) => accessGroups.data?.filter(g => g.providerIds?.includes(id)) ?? []
+    const memberships = formData.providerGroupIds ?? (editingId ? groupsFor(editingId).map(g => g.id) : [])
+
+    const loads = useQuery({
+        queryKey: ['channel-loads'],
+        queryFn: schedulingApi.loads,
+        refetchInterval: 5000,
+        retry: false,
+    })
+    const groups = useQuery({
+        queryKey: ['concurrency-groups'],
+        queryFn: schedulingApi.groups,
+    })
+
     const closeModal = () => {
         setModalOpen(false)
         setEditingId(null)
@@ -108,10 +127,16 @@ export function Providers() {
         setFormData(emptyForm)
     }
 
+    const refreshProviders = () => {
+        for (const key of ['providers', 'provider-groups', 'channel-loads', 'key-editor-models', 'available-models']) {
+            queryClient.invalidateQueries({ queryKey: [key] })
+        }
+    }
+
     const createMutation = useMutation({
         mutationFn: providerApi.create,
         onSuccess: (created) => {
-            queryClient.invalidateQueries({ queryKey: ['providers'] })
+            refreshProviders()
             if (isOAuthProvider(created)) {
                 const isClaude = isAnthropicOAuthProvider(created)
                 setEditingId(created.id)
@@ -128,6 +153,8 @@ export function Providers() {
                     proxyURL: created.proxyURL || '',
                     models: created.models || [],
                     timeoutMs: created.timeoutMs,
+                    maxConcurrency: created.maxConcurrency ?? 0,
+                    concurrencyGroupId: created.concurrencyGroupId ?? 0,
                     isDefault: created.isDefault,
                     enabled: created.enabled,
                 })
@@ -154,7 +181,7 @@ export function Providers() {
         mutationFn: ({ id, data }: { id: number; data: CreateProviderRequest }) =>
             providerApi.update(id, data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['providers'] })
+            refreshProviders()
             toast.success('提供商配置已更新')
             closeModal()
         },
@@ -169,7 +196,7 @@ export function Providers() {
     const deleteMutation = useMutation({
         mutationFn: providerApi.delete,
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['providers'] })
+            refreshProviders()
             toast.success('提供商已删除')
             setDeletingProvider(null)
         },
@@ -185,7 +212,7 @@ export function Providers() {
                 : providerApi.refreshOpenAIOAuth(provider.id),
         onMutate: (provider) => setRefreshingId(provider.id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['providers'] })
+            refreshProviders()
             toast.success('OAuth 令牌已刷新')
         },
         onError: (err: unknown) => {
@@ -245,6 +272,8 @@ export function Providers() {
             proxyURL: provider.proxyURL || '',
             models: provider.models || [],
             timeoutMs: provider.timeoutMs,
+            maxConcurrency: provider.maxConcurrency ?? 0,
+            concurrencyGroupId: provider.concurrencyGroupId ?? 0,
             isDefault: provider.isDefault,
             enabled: provider.enabled,
         })
@@ -282,11 +311,14 @@ export function Providers() {
 
     const changeAuthType = (nextAuthType: ProviderAuthType) => {
         setConnectionVersion((v) => v + 1)
+        const defaultLimit = !editingId && loads.isSuccess && !isOAuthProvider(formData) &&
+            nextAuthType !== 'api_key' && !formData.maxConcurrency ? 2 : formData.maxConcurrency
         if (nextAuthType === 'openai_oauth') {
             setUseDynamicModels((prev) => prev || !formData.models?.length)
             setFormData((prev) => ({
                 ...prev,
                 authType: 'openai_oauth',
+                maxConcurrency: defaultLimit,
                 apiKey: '',
                 openaiProtocol: 'responses',
                 baseURL:
@@ -299,6 +331,7 @@ export function Providers() {
             setFormData((prev) => ({
                 ...prev,
                 authType: 'anthropic_oauth',
+                maxConcurrency: defaultLimit,
                 apiKey: '',
                 baseURL: prev.baseURL || DEFAULT_ANTHROPIC_OAUTH_BASE_URL,
             }))
@@ -352,7 +385,7 @@ export function Providers() {
     const handleOAuthStatusChange = (nextStatus: ProviderOAuthStatus) => {
         setEditingOAuth(nextStatus)
         setConnectionVersion((v) => v + 1)
-        queryClient.invalidateQueries({ queryKey: ['providers'] })
+        refreshProviders()
     }
 
     return (
@@ -368,6 +401,11 @@ export function Providers() {
                 }
             />
 
+            {loads.isError && (
+                <div role="status" className="rounded-[12px] bg-warn-soft px-4 py-3 text-[13px] text-warn">
+                    无法读取 Redis 调度数据。启用并发限制的渠道在 Redis 不可用时会拒绝新请求。
+                </div>
+            )}
             <Card className="overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
                     <SegmentedControl
@@ -418,6 +456,7 @@ export function Providers() {
                                 <TableHead>协议与认证</TableHead>
                                 <TableHead>Base URL / 账号</TableHead>
                                 <TableHead>模型数</TableHead>
+                                <TableHead>并发与会话</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
@@ -469,7 +508,8 @@ export function Providers() {
                                                         )}
                                                     </div>
                                                     <div className="text-[11.5px] text-tx-3 tabular-nums">
-                                                        超时 {(provider.timeoutMs / 1000).toFixed(0)}s
+                                                        {accessGroups.isSuccess && (groupsFor(provider.id).map(g => g.name).join('、') || '未分组')}
+                                                        {' · '}超时 {(provider.timeoutMs / 1000).toFixed(0)}s
                                                     </div>
                                                 </div>
                                             </div>
@@ -562,6 +602,13 @@ export function Providers() {
                                             ) : (
                                                 <Badge variant="secondary">动态获取</Badge>
                                             )}
+                                        </TableCell>
+                                        <TableCell>
+                                            <ChannelCapacity
+                                                provider={provider}
+                                                load={loads.isError ? undefined : loads.data?.[provider.id]}
+                                                group={groups.data?.find((g) => g.id === provider.concurrencyGroupId)}
+                                            />
                                         </TableCell>
                                         <TableCell>
                                             <div className="flex flex-col items-start gap-1">
@@ -744,6 +791,40 @@ export function Providers() {
                                 }
                             />
                         </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="channel-limit">渠道并发上限</Label>
+                            <Input id="channel-limit" type="number" min={0} max={1000000} required
+                                value={formData.maxConcurrency ?? 0}
+                                onChange={(e) => setFormData({ ...formData, maxConcurrency: Number(e.target.value) })} />
+                            <p className="text-[12px] text-tx-2">0 表示渠道自身不限。启用限制需要 Redis。</p>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="capacity-group">共享并发组</Label>
+                            <Select id="capacity-group" value={String(formData.concurrencyGroupId ?? 0)}
+                                onChange={(e) => setFormData({ ...formData, concurrencyGroupId: Number(e.target.value) })}>
+                                <option value="0">{isOAuthForm ? '自动按订阅账号共享' : '独立渠道'}</option>
+                                {groups.data?.map((group) => (
+                                    <option key={group.id} value={String(group.id)}>{group.name} · 上限 {group.maxConcurrency}</option>
+                                ))}
+                            </Select>
+                            <p className="text-[12px] text-tx-2">
+                                {groups.isError ? '并发组读取失败，请重试。' : '在「负载均衡」管理共享组。渠道和共享组同时生效。'}
+                            </p>
+                        </div>
+                        <div className="space-y-1.5 sm:col-span-2">
+                            {accessGroups.isSuccess ? <>
+                                <GroupPicker title="所属供应商分组"
+                                    items={accessGroups.data.map(g => ({ id: g.id, label: g.name + (g.enabled ? '' : '（已停用）') }))}
+                                    selected={memberships}
+                                    onChange={providerGroupIds => setFormData({ ...formData, providerGroupIds })} />
+                                {!memberships.length && <p className="text-[12px] text-warn">未分组的渠道无法被网关密钥使用。</p>}
+                            </> : <p className="text-[12px] text-tx-2">{accessGroups.isError ? '分组加载失败，保存时将保留原有分组。' : '正在加载分组…'}</p>}
+                        </div>
+                        {isOAuthForm && !formData.concurrencyGroupId && (
+                            <p className="text-[12px] text-tx-2 sm:col-span-2">
+                                同厂商同账号的自动分组渠道共享最小的非零上限。无账号 ID 时仅限制单个渠道，可手动选组。
+                            </p>
+                        )}
                         <div className={isOAuthForm ? 'space-y-1.5 sm:col-span-2' : 'space-y-1.5'}>
                             <Label htmlFor="provider-url" required={!isOAuthForm}>
                                 Base URL
