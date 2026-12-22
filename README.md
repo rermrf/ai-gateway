@@ -179,7 +179,7 @@ auth:
 
 ### 4. 配置提供商
 
-通过 Admin API 或直接插入数据库：
+推荐从「提供商管理」创建渠道，并在「所属供应商分组」中选中至少一个分组。通过 Admin API 创建时使用 `providerGroupIds`。直接写库的示例只用于初始化，已运行的网关需要重载后才能看到变更。
 
 ```sql
 -- 添加 OpenAI 提供商
@@ -189,6 +189,11 @@ VALUES ('openai-main', 'openai', 'sk-your-openai-key', 'https://api.openai.com/v
 -- 添加 Anthropic 提供商
 INSERT INTO providers (name, type, api_key, base_url, enabled)
 VALUES ('anthropic-main', 'anthropic', 'sk-ant-your-key', 'https://api.anthropic.com', 1);
+
+-- 已完成分组迁移的库还需指定渠道所属组。这里选择默认组。
+INSERT IGNORE INTO provider_group_members (group_id, provider_id)
+SELECT g.id, p.id FROM provider_groups g CROSS JOIN providers p
+WHERE g.is_default = TRUE AND p.name IN ('openai-main', 'anthropic-main');
 
 -- 添加路由规则（可选，默认会自动检测）
 INSERT INTO routing_rules (rule_type, pattern, provider_name, priority, enabled)
@@ -270,6 +275,127 @@ curl -X POST http://localhost:8081/api/keys \
 可在「设置」配置全局代理。保存后的配置持久化到数据库，优先于启动配置。单个渠道可选择跟随全局代理、强制直连或使用独立代理。
 
 默认启动时由 GORM 自动迁移。手工维护数据库时，在已有 017 的基础上，按顺序执行 `scripts/mysql/` 下的 [018](scripts/mysql/018_provider_oauth.sql)、[019](scripts/mysql/019_provider_header_policy.sql)、[020](scripts/mysql/020_provider_oauth_backoff.sql)、[021](scripts/mysql/021_proxy_support.sql) 和 [022](scripts/mysql/022_provider_oauth_revision.sql)。已执行过的脚本无需重跑。
+
+### 供应商分组与密钥权限
+
+在「供应商分组」配置访问类型、成员渠道、模型白名单、计费倍率和并发上限。API Key 渠道与 OAuth 渠道均可加入多个分组。**每把网关密钥只绑定一个分组**，用户可创建多把密钥。
+
+| 账号权限 | 公开分组 `public` | 专属分组 `exclusive` |
+| --- | --- | --- |
+| 已激活，自动访问公开组 | 自动获得所有已启用公开组，包括以后新增的组 | 仅已明确授权的组 |
+| 已激活，仅指定分组 | 只允许明确勾选的公开组 | 仅已明确授权的组 |
+| 待审核、已禁用、已删除 | 不可使用 | 不可使用 |
+
+公开组仍需登录、有效密钥和正常账号。只有启用的公开组可设为默认组，默认组只负责新建密钥时的预选。没有默认组权限时，必须明确选组。切换默认组不会修改已有权限或迁移密钥。
+
+「供应商分组」页面默认选中公开类型。专属组保存后，在「管理授权用户」中按用户名或用户 ID 搜索，支持分页、已授权筛选及跨页勾选，只提交有变化的用户。修改访问类型会保留显式授权。公开转专属时，仅自动获得该组的用户将失去访问权。专属转公开时，所有未受限的正常用户都能使用该组。
+
+1. 在「用户管理 → 访问权限」调整单个用户。关闭「自动访问所有公开分组」后可分别勾选允许的公开组和专属组，保存前可预览生效范围。关闭自动访问并清空所有勾选会撤销全部访问权限。
+2. 在「我的 API 密钥」创建或编辑密钥时选择已授权的分组。管理员可在「系统密钥管理 → 更换分组」将密钥移到所有者已获授权的组，保留额度、有效期、累计用量和白名单。模型白名单冲突时需由密钥所有者调整。
+3. 分组和密钥的模型白名单分别按客户端提交的模型 ID 或别名精确匹配，留空表示该层不限。请求须同时满足两层权限，再按路由改写上游模型。`GET /v1/models` 只展示当前密钥在组内可路由且渠道已列出的模型及其别名。
+4. 在「路由规则」或「负载均衡」选择适用分组。同一模型可在不同组配置不同策略。新请求先匹配组内规则，再匹配全局规则，最后选择组内同类型渠道。每层按精确路由、完整模型名策略组、最长匹配策略组前缀、前缀路由的顺序选择。全局规则只能使用当前分组成员。命中精确路由、策略组或前缀路由后，如果没有可用的组内目标，请求会失败。即使策略组最后一个成员已被删除，也不会改走全局或默认渠道。
+5. 分组专属策略组可开启「自动继承组内支持该模型的渠道」。手动成员会清空。实际请求按完整模型 ID 匹配渠道配置，未配置模型时查询上游目录。成功缓存 5 分钟，失败缓存 30 秒，单次探测批次最多等待 8 秒。未确认支持的渠道不参与自动继承。
+6. 「供应商分组」可查看渠道健康状态、实时并发和近 1、5、24 小时用量。请求按密钥当时的分组归属统计，共享渠道的用量不会重复算进多个分组。审计详情保留当时的分组名称和 ID，可按 `providerGroupId` 筛选。
+
+**查看模型与价格**时，在仪表盘按供应商分组筛选或搜索模型，点击组名可直接切换范围。个人的「系统设置 → 模型及费率」只列出自己获授权的分组。相同模型 ID 在「全部分组」中合并显示。若同一别名在不同组对应不同报价，可展开对比基础价和阶梯价。选定分组后可带入「创建密钥」，原有密钥仍受各自白名单限制。
+
+管理员的仪表盘和「模型费率」覆盖全平台已启用分组。分组旁的数字按调用名称去重，费率规则和待定价清单按路由后的计费目标匹配。选择分组可预览倍率后的单价。编辑模型费率会修改全局基础价格。
+
+#### 分组计费倍率
+
+管理员在「供应商分组 → 编辑 → 模型计费倍率」设置 `priceMultiplier`，范围为 0.000001 至 100，最多 6 位小数。新建时默认 1×，更新时省略保留原值。倍率只由网关读取，调用方不能通过推理请求指定。倍率不改变渠道并发、粘性会话、原始 Token 统计或近期用量调度分数。
+
+- 先按照实际路由目标匹配全局费率，再按原有上下文阈值选档。分组倍率同时作用于输入和输出单价，缓存的计量方式不变。没有匹配规则的模型费用仍为零。查价服务出错时，请求会在向上游发送之前失败。
+- `实际扣费 = (输入 Token × 输入基础单价 + 输出 Token × 输出基础单价) ÷ 1,000,000 × 分组倍率 + 工具费用`。使用十进制计算，合计后四舍五入至美元小数点后 8 位。例如模型基础费用 $0.30、分组 0.6×、工具 $0.01，最终扣费 $0.19。
+- 分组倍率在鉴权时确定，基础费率、阶梯和工具单价在确定路由后固定。故障转移和长流沿用本次报价，WebSocket 新一轮会重新取价。后台 Responses 将快照持久化，重启后仍按原价结算。升级前已创建且没有快照的后台任务沿用 1× 和结算时的基础费率。
+- 普通请求异步结算。钱包余额、扣费流水、仍存在的密钥累计用量和审计记录同一事务提交，后台任务的终态标记也在同一事务。已删除的 Key 不会重建。审计详情按请求快照展示输入费用、输出费用、基础费用、倍率、工具费用和实际扣费，旧记录不补算。
+- 分组卡片的近 1、5、24 小时实际消费从已提交的用量日志汇总，包含工具费用，按入账时间计入 Redis 快照。价格页展示各分组的实际 Token 单价，工具另计。旧接口 `GET /api/user/models-with-pricing?providerGroupId=2` 返回该组报价，未指定组时按模型优先返回已获授权的默认组报价，否则取首个可用组，并返回对应的组 ID 和倍率。
+
+**权限变更**会在下次请求及 WebSocket 下一轮生效。后台登录会话同样复核用户状态和角色。撤销授权或停用分组后，相关密钥返回 403。历史 Responses 和 WebSocket 续接必须仍有原分组、原渠道和模型权限。已开始执行的请求沿用原租约，后台结算沿用原分组。默认组不能停用或删除，有密钥或路由、负载均衡配置引用的组不能删除。
+
+**分组并发**按当前分组所有密钥和模型的在途推理请求合计，0 表示不限。开启 `scheduler.concurrency.enabled` 时，Redis 同时检查用户、网关密钥、供应商分组、渠道和共享上游账号的并发上限，整组满载返回 429。分组间的粘性会话相互隔离。同一渠道加入多个分组后，其渠道和共享账号名额仍跨组共用。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/admin/provider-groups`、`POST /api/admin/provider-groups` | 查看或创建分组。`accessMode` 取 `public` 或 `exclusive`。兼容旧客户端，创建时省略此字段按专属组处理。列表只返回人数 `userCount`，不返回全部用户 ID |
+| `PUT /api/admin/provider-groups/:id`、`DELETE /api/admin/provider-groups/:id` | 更新或删除。省略 `accessMode` 保留原类型。省略 `allowedModels`、`providerIds` 会保留相应名单，传 `[]` 清空。旧版 `userIds` 全量替换仅适用于专属组 |
+| `GET /api/admin/provider-groups/:id/users?q=alice&page=1&pageSize=20&grantedOnly=true` | 按用户名或 ID 分页查询专属组成员，省略 `grantedOnly` 时包含未授权用户 |
+| `PATCH /api/admin/provider-groups/:id/users` | 用 `{"addUserIds":[2],"removeUserIds":[3]}` 增量调整专属组授权，单次最多 1024 人 |
+| `GET /api/admin/provider-groups/load` | 获取实时并发、健康数、近期用量 |
+| `GET /api/admin/users/:id/provider-groups` | 返回账号状态、公开组限制、显式授权 `providerGroupIds` 和实际可用组 `availableGroupIds` |
+| `PUT /api/admin/users/:id/provider-groups` | `{"restrictPublicGroups":false,"providerGroupIds":[2]}` 自动开放公开组并授权专属组 2。限制设为 `true` 或省略时，数组表示完整白名单，空数组撤销全部 |
+| `PUT /api/admin/api-keys/:id/provider-group` | 用 `{"providerGroupId":2}` 修改单把密钥的分组 |
+| `GET /api/user/model-catalog` | 获取按授权分组组织的可用模型及其报价，不含上游渠道和路由目标 |
+| `GET /api/admin/model-catalog` | 获取已启用分组内的模型和实际计费目标，供管理员核对费率覆盖 |
+| `GET /api/user/provider-groups`、`GET /api/user/models?providerGroupId=2` | 查看个人可用分组及组内模型。省略分组时返回所获授权组的模型并集 |
+| `POST /api/user/api-keys`、`PUT /api/user/api-keys/:id` | 通过 `providerGroupId` 选组。创建时省略字段需要拥有默认组授权，编辑时省略则保留原组 |
+
+**升级**时先停止旧版本写入，统一更新所有网关实例及 `web/admin/dist`。启动时自动迁移，手工迁移请在 024 之后依次执行 [025_provider_groups.sql](scripts/mysql/025_provider_groups.sql)、[026_group_pricing.sql](scripts/mysql/026_group_pricing.sql)、[027_group_access.sql](scripts/mysql/027_group_access.sql) 和 [028_request_concurrency.sql](scripts/mysql/028_request_concurrency.sql)，每个脚本只执行一次。026 将存量分组初始化为 1×，Key 已用金额精度升级为 8 位小数。从未启用过分组的库首次升级时，原有渠道、密钥和历史响应引用归入公开默认组。已启用分组的库升级到 027 时，仅原默认组变为公开组，其他组保留专属授权。原来未获默认组授权的用户自动开启公开组限制，继续只使用原有白名单。重启不会恢复已撤销的权限。**升级后新建渠道必须显式加入分组才可供密钥使用**。若要隔离资源，记得从默认组移除专用渠道或撤销相应用户的默认组权限。
+
+### 用户与密钥并发
+
+「用户管理 → 编辑」设置用户总上限。「系统密钥管理 → 并发上限」设置单把密钥的管理员上限。「我的 API 密钥」支持在创建和编辑时设置持有人上限。所有上限取 0 到 1,000,000 的整数，0 仅表示当前这一项不限。升级时这三项默认均为 0。
+
+- 用户并发在同一用户的全部密钥、模型、协议和供应商分组之间共享。单把 Key 按数据库 ID 计数，取管理员与持有人上限中较小的非零值。密钥更名或换组不重置正在使用的名额。
+- 例如用户总上限 5，Key A 管理员限 2、持有人限 3，Key B 限 4。A 占用 2 个名额时，B 最多还能用 3 个。各密钥没有预留名额，仍需同时满足分组、渠道和共享账号上限。
+- HTTP 鉴权和 WebSocket 每轮从数据库读取配置。推理请求在选定候选渠道后用一次 Redis Lua 操作检查全部限制，任一项满载则不占用其他名额。用户、密钥、分组任一满载立即返回 429，类型为 `rate_limit_error`，审计记录对应原因。渠道或上游共享账号满载可按原策略换渠道。网关本地拒绝没有上游用量，不计费。
+- 计数按网关正在执行的上游请求计算，包含转发到上游的输入计数与压缩请求。后台响应的创建请求结束后释放，后续轮询、历史管理、模型目录及空闲 WebSocket 不占名额。同节点重试复用租约，跨渠道重试先释放再申请。降低上限时在途请求继续执行。超限的新请求不会排队，客户端可在名额释放后重试。
+- 共用 `scheduler.concurrency.enabled` 总开关。关闭时保留配置和可用的统计。开启且任一必需限制生效时，Redis 不可用返回 503。请求租约按用户和密钥的数字 ID 存储，Redis 键不包含密钥明文。即使配置为 0 也会在 Redis 可用时记录当前占用，便于从不限改为有限。
+- 负载面板每 5 秒刷新，统计有短暂延时，实际准入由 Redis 当次检查决定。`available=false` 或 `inFlight=null` 表示不能读取实时占用。多实例部署需先统一升级所有实例，待旧请求结束后再启用新限制。
+
+| 接口 | 作用 |
+| --- | --- |
+| `PUT /api/admin/users/:id` | `{"maxConcurrency":5}` 设置用户总上限，省略则保留原值 |
+| `PUT /api/admin/api-keys/:id/concurrency` | `{"maxConcurrency":2}` 仅修改该密钥的管理员上限 `adminMaxConcurrency` |
+| `POST /api/user/api-keys`、`PUT /api/user/api-keys/:id` | 密钥设置中增加 `maxConcurrency`。编辑时省略保留原值，持有人不能改写管理员上限。省略 `quota` 或 `expiresAt` 时保留已有值，显式传 `null` 清除对应限制 |
+| `GET /api/admin/users/load`、`GET /api/admin/api-keys/load` | 按 ID 返回用户或密钥自身的并发上限和在途量 |
+| `GET /api/user/api-keys/load` | 仅返回当前用户总并发和本人各把密钥并发 |
+
+### 渠道并发与粘性会话
+
+API Key 和 OAuth 渠道共用调度器。多实例部署应使用同一套 MySQL、Redis 数据库和调度配置。独立部署请使用不同 Redis 数据库。启动时 GORM 自动增加字段和共享并发组表，手工升级请在 022 之后依次执行 [023_channel_scheduler.sql](scripts/mysql/023_channel_scheduler.sql)、[024_sticky_usage.sql](scripts/mysql/024_sticky_usage.sql)、[025_provider_groups.sql](scripts/mysql/025_provider_groups.sql)、[026_group_pricing.sql](scripts/mysql/026_group_pricing.sql)、[027_group_access.sql](scripts/mysql/027_group_access.sql) 和 [028_request_concurrency.sql](scripts/mysql/028_request_concurrency.sql)，再切换所有实例。
+
+管理员可在「系统设置 → 粘性会话与调度」直接管理全局默认值和各策略组开关，地址为 `/settings?tab=scheduler`。「负载均衡」顶部也有快捷入口。组开关立即保存，其他设置需点击「保存设置」。配置保存在 `system_settings`，优先于 YAML 初始值。默认启用全局开关，已有策略组仍需逐组开启。使用内置后台时需部署最新的 `web/admin/dist` 和 Go 服务。
+
+1. 在「提供商管理」设置渠道并发上限。0 表示渠道自身不限，已有渠道默认为 0。Redis 可用时，后台新建订阅渠道会预填 2，保存前可修改。
+2. 多个渠道需要共享总额度时，在「负载均衡」创建共享并发组，再在各渠道选择该组。渠道上限和组上限必须同时满足，额度跨模型、跨策略组累计。手动选组会覆盖 OAuth 自动分组。被渠道引用的并发组无法删除。
+3. 在「负载均衡」新建或编辑策略组，选择成员、权重和优先级，按需打开粘性会话。需要根据近期消耗分配新会话时，选择「最低近期用量」。模型可填完整名称或以 `*` 结尾的前缀，如 `gpt-4*`。有历史引用时优先回到原渠道，其他请求按上面的分组规则调度。
+4. Codex 客户端的 `session-id` 可直接识别。其他调用方可在同一会话的每次推理请求中提供相同的 `X-Gateway-Session-Id`，不同会话使用不同值。浏览器跨域预检允许该头。
+
+```sh
+curl http://localhost:8081/v1/chat/completions \
+  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "X-Gateway-Session-Id: project-42-chat-1" \
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"你好"}]}'
+```
+
+会话标识依次读取 `X-Gateway-Session-Id`、`X-Session-Id`、`Session-Id`、`Session_id`，单值最多 256 字节。网关按用户、供应商分组、API Key、入口协议、模型和策略组隔离会话，Redis 使用摘要，审计日志不写原始会话标识，调度头不会传给上游。默认没有标识时走普通调度。可在系统设置中开启 `promptCacheKey` 或 `apiKeyFallback` 作为后备，开启 `prefix` 将粘性用于匹配多个渠道的前缀路由。绑定复用渠道，调用方仍需按协议提供上下文。
+
+| 设置 | 行为 |
+| --- | --- |
+| `stickyTTL` | 单位秒，0 继承全局时长，默认 30 分钟，最长 7 天。首次请求预占会话，成功或流式有效输出后确认，命中成功后续期 |
+| `stickyMaxLifetime` | 单位秒，留空继承全局值，0 不限制，默认 2 小时。从首次成功绑定算起，续期不能越过上限。到期后下一个可迁移请求重新选路，有可能再次选中原渠道 |
+| `stickyScope` | 默认 `session`。按线程 `thread` 优先读取 `thread-id` 或 `x-thread-id`，缺失时回退到会话标识。按密钥 `api_key` 在同一用户、密钥、模型、协议、策略组内共享 |
+| `stickyMode=soft` | 原渠道满载时借用其他可用渠道，保留原绑定。默认模式 |
+| `stickyMode=strict` | 原渠道满载时立即返回 429。渠道不可用或账号变更时允许重新选择 |
+| `least-connections` | 优先选择当前并发数较少的渠道，相同时轮询 |
+| `least-utilization` | 比较渠道与共享上限的较高占用比例，相同时轮询。无上限渠道用 `当前并发 / (当前并发 + 1)` 参与比较 |
+| `least-usage` | 已绑定请求优先沿用原渠道。新会话或需要重新选路时，综合近 5 小时加权用量（50%）、近 1 小时加权用量（30%）和并发使用率（20%），优先使用低分渠道，同分时轮询 |
+
+「最低近期用量」默认按普通输入 × 1、缓存读取 × 0.1、输出 × 4 计算，权重可在系统设置调整。OpenAI 的缓存读取从输入中扣除后单独计算，Anthropic 的缓存写入计入普通输入。每个窗口分别取渠道与其共享组或账号用量的较大值，除以成员权重，再按候选池最大值归一化。调度分数不改变计费，也不代表供应商剩余额度。
+
+每 15 秒由一个实例从已提交的 MySQL 用量记录生成 Redis 快照，按 5 分钟分桶，覆盖当前和上一桶，每小时校准最近 24 小时数据。各窗口含当前未结束的时间桶。首次启动会从数据库重建快照。日志异步写入和快照刷新会造成短暂延迟。快照缺失或超过 45 秒未更新时，回退到最低并发使用率。提供商列表可展开查看近 1、5、24 小时的原始 Token 和有用量的请求次数。
+
+未手动选组的 OAuth 渠道按厂商和账号 ID 自动共享最小的非零上限。无法取得账号 ID 的渠道只使用自身上限，需要共享时请手动选组。Claude 新授权会分开保存组织和账号 ID，历史组织标识可能要在刷新或重新授权后才能更新。
+
+网关用 Redis Lua 原子申请并发名额。租约默认 60 秒，每 20 秒续租，单次 Redis 操作超时默认 100 毫秒。普通请求占用到上游响应读取结束，SSE 占用到终态、超时或取消，WebSocket 按每轮推理计数。后台 Responses 的创建调用占用到上游返回，之后异步生成和轮询不占用推理连接名额。模型探测、凭据刷新和历史资源管理不计入并发。
+
+- 历史会话和固定路由始终遵守原渠道绑定。所有可用渠道满载时返回 429，跳过满载渠道不消耗上游故障转移次数，也不会触发渠道冷却。
+- Redis 不可用时，粘性和负载统计降级。没有可用的不限额渠道时，受限请求返回 503。受限长流无法续租时，网关在租约到期前取消上游。进程退出后，未释放名额由租约到期回收。启动时 Redis 不可用且未开启全局限流的实例，恢复 Redis 后需重启以重新接入。
+- 「提供商管理」每 5 秒更新并发数、共享用量、会话数和健康状态。审计详情显示粘性命中、调度耗时、跳过满载渠道次数和上游故障转移次数。配置变更对后续请求生效，已执行的请求沿用原租约。
+- 管理员可用 `GET/PUT /api/admin/settings/scheduler` 读取和更新全局设置，用 `PUT /api/admin/load-balance-groups/:id/sticky` 单独提交 `{"enabled":true}` 切换组开关。编辑组时 `stickyScope` 传空字符串继承，`stickyMaxLifetime` 传 -1 恢复继承，最大可设为 30 天。
+- 管理接口支持 `GET /api/admin/providers/load`、`GET/POST /api/admin/concurrency-groups` 和 `PUT/DELETE /api/admin/concurrency-groups/:id`。提供商使用 `maxConcurrency`、`concurrencyGroupId`，传 0 可清除设置。策略组使用 `stickyEnabled`、`stickyMode`、`stickyTTL` 和 `members`。成员包含 `providerName`、`weight`、`priority`。更新时省略成员会保留原配置。
 
 ### 供应商请求头策略
 
@@ -640,6 +766,7 @@ ai-gateway/
 │   └── template.md          # 代码模板
 ├── internal/
 │   ├── api/http/            # HTTP 层
+│   │   ├── ginx/            # 网关错误码与 HTTP 响应映射
 │   │   ├── handler/         # 请求处理器
 │   │   │   ├── openai.go    # OpenAI 接口
 │   │   │   ├── anthropic.go # Anthropic 接口
@@ -647,7 +774,8 @@ ai-gateway/
 │   │   │   ├── auth.go      # 认证接口
 │   │   │   └── user.go      # 用户接口
 │   │   ├── middleware/      # 中间件
-│   │   │   ├── auth.go      # 认证中间件
+│   │   │   ├── api_key_auth.go # 密钥鉴权
+│   │   │   ├── jwt.go       # 登录和账号状态校验
 │   │   │   ├── cors.go      # CORS
 │   │   │   └── logger.go    # 日志
 │   │   └── server.go        # HTTP 服务器
@@ -659,20 +787,26 @@ ai-gateway/
 │   │   ├── message.go       # 消息模型
 │   │   ├── user.go          # 用户模型
 │   │   ├── api_key.go       # API Key
+│   │   ├── concurrency.go   # 用户与密钥生效上限
+│   │   ├── pricing.go       # 请求报价和计费计算
+│   │   ├── provider_group.go # 供应商分组与授权
 │   │   ├── wallet.go        # 钱包
 │   │   └── usage.go         # 使用记录
 │   ├── errs/                # 错误定义
+│   ├── integration/         # 跨层 MySQL 集成测试
 │   ├── ioc/                 # 基础设施初始化
 │   ├── job/                 # 周期任务和统一调度器
 │   ├── pkg/                 # 内部通用包
 │   │   ├── loadbalancer/    # 负载均衡
-│   │   └── hash/            # 哈希工具
+│   │   ├── redislease/      # 多资源原子租约、续租和会话绑定
+│   │   └── upstreamproxy/   # 代理配置和连接池
 │   ├── providers/           # LLM 提供商适配器
 │   │   ├── provider.go      # Provider 接口
 │   │   ├── openai/
 │   │   └── anthropic/
 │   ├── repository/          # 数据访问层
-│   │   ├── dao/             # DAO 模型
+│   │   ├── cache/scheduling/ # 调度键、配置版本和用量快照
+│   │   ├── dao/             # DAO 模型和事务
 │   │   ├── user.go
 │   │   ├── api_key.go
 │   │   ├── wallet.go
@@ -680,13 +814,15 @@ ai-gateway/
 │   │   ├── routing_rule.go
 │   │   └── load_balance.go
 │   └── service/             # 业务逻辑层
-│       ├── gateway/         # 网关服务
+│       ├── catalog/         # 授权模型目录与分组报价
+│       ├── gateway/         # 选路、粘性会话、准入和执行
+│       ├── providergroup/   # 分组管理和授权
 │       ├── user/            # 用户服务
 │       ├── auth/            # 认证服务
 │       ├── wallet/          # 钱包服务
-│       └── usage/           # 使用统计
+│       └── usage/           # 结算和近期用量聚合
 ├── scripts/
-│   └── migrations/          # 数据库迁移脚本
+│   └── mysql/               # 数据库迁移脚本
 ├── web/
 │   └── admin/               # 管理后台前端
 │       ├── src/
@@ -708,6 +844,9 @@ ai-gateway/
 - **wallet_transactions**: 钱包交易记录
 - **usage_logs**: 使用记录表
 - **providers**: LLM 提供商配置
+- **provider_groups** 存储供应商分组、默认组、模型限制和并发上限
+- **provider_group_members** 记录渠道所属分组
+- **user_provider_groups** 记录专属组授权及受限用户的公开组白名单
 - **routing_rules**: 路由规则
 - **load_balance_groups**: 负载均衡组
 - **load_balance_members**: 负载均衡成员
@@ -724,6 +863,14 @@ ai-gateway/
 make setup
 # 或
 go mod tidy
+```
+
+### 调度和授权测试
+
+`make test` 会运行竞态检测和进程内 Redis 测试。设置 `AI_GATEWAY_TEST_MYSQL_DSN` 后还会执行 MySQL 集成测试。请使用独立的测试实例，测试账号需要建库和删库权限。每个测试创建独立的临时库并在结束时删除。未配置 DSN 时依赖 MySQL 的用例会跳过。
+
+```bash
+go test -race -count=1 ./internal/pkg/redislease ./internal/repository/cache/scheduling ./internal/service/gateway ./internal/integration
 ```
 
 ### 代码格式化
