@@ -135,3 +135,20 @@ rateLimit:
   rate: 60       # 窗口内允许请求数
   window: 1m     # 窗口大小 (1m, 1h 等)
 
+# 用户、密钥、分组及渠道的并发上限在后台设置，concurrency.enabled 控制是否执行
+scheduler:
+  sticky:
+    enabled: true
+    ttl: 30m
+    maxLifetime: 2h # 0 关闭绝对时长限制
+    scope: session # session / thread / api_key
+    mode: soft
+    prefix: false
+    promptCacheKey: false
+    apiKeyFallback: false
+  concurrency:
+    enabled: true
+    leaseTTL: 60s
+    renewInterval: 20s
+  redis:
+    operationTimeout: 100ms

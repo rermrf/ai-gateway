@@ -125,6 +125,11 @@ func (s *service) Resolve(ctx context.Context, modelName string) (domain.ModelRa
 		return domain.ModelRate{}, err
 	}
 
+	return Match(rates, modelName), nil
+}
+
+// Match 在同一批启用的规则中匹配，模型目录和单次计费共用优先级。
+func Match(rates []domain.ModelRate, modelName string) domain.ModelRate {
 	var bestMatch *domain.ModelRate
 	matchToLen := -1
 
@@ -134,7 +139,7 @@ func (s *service) Resolve(ctx context.Context, modelName string) (domain.ModelRa
 
 		// 1. 精确匹配
 		if pattern == modelName {
-			return *rate, nil
+			return *rate
 		}
 
 		// 空前缀 * 仅在没有更具体的匹配时生效。
@@ -146,8 +151,8 @@ func (s *service) Resolve(ctx context.Context, modelName string) (domain.ModelRa
 	}
 
 	if bestMatch != nil {
-		return *bestMatch, nil
+		return *bestMatch
 	}
 
-	return domain.ModelRate{}, nil
+	return domain.ModelRate{}
 }

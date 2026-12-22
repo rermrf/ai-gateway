@@ -24,14 +24,15 @@ func InitRedis(cfg *config.Config, l logger.Logger) (redis.Cmdable, error) {
 	}
 
 	rdb := redis.NewClient(&redis.Options{
-		Addr:         cfg.Redis.Addr,
-		Password:     cfg.Redis.Password,
-		DB:           cfg.Redis.DB,
-		DialTimeout:  10 * time.Second,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		PoolSize:     10,
-		MinIdleConns: 5,
+		Addr:                  cfg.Redis.Addr,
+		ContextTimeoutEnabled: true,
+		Password:              cfg.Redis.Password,
+		DB:                    cfg.Redis.DB,
+		DialTimeout:           10 * time.Second,
+		ReadTimeout:           30 * time.Second,
+		WriteTimeout:          30 * time.Second,
+		PoolSize:              10,
+		MinIdleConns:          5,
 	})
 
 	// 测试连接

@@ -10,12 +10,14 @@ import (
 
 // APIKeySettings 仅包括密钥所有者可以设置的字段。
 type APIKeySettings struct {
-	Name          string     `json:"name"`
-	Enabled       *bool      `json:"enabled"`
-	Quota         *float64   `json:"quota"`
-	ExpiresAt     *time.Time `json:"expiresAt"`
-	AllowedIPs    []string   `json:"allowedIps"`
-	AllowedModels []string   `json:"allowedModels"`
+	MaxConcurrency  *int       `json:"maxConcurrency" binding:"omitempty,min=0,max=1000000"`
+	ProviderGroupID *int64     `json:"providerGroupId" binding:"omitempty,gt=0"`
+	Name            string     `json:"name"`
+	Enabled         *bool      `json:"enabled"`
+	Quota           *float64   `json:"quota"`
+	ExpiresAt       *time.Time `json:"expiresAt"`
+	AllowedIPs      []string   `json:"allowedIps"`
+	AllowedModels   []string   `json:"allowedModels"`
 }
 
 func (k *APIKey) ApplySettings(settings APIKeySettings) error {
@@ -53,6 +55,12 @@ func (k *APIKey) ApplySettings(settings APIKeySettings) error {
 			models = append(models, model)
 			seen[model] = true
 		}
+	}
+	if !ValidConcurrency(settings.MaxConcurrency) {
+		return errs.New(errs.CodeInvalidParameter, "并发上限必须在 0 至 1000000 之间")
+	}
+	if settings.MaxConcurrency != nil {
+		k.MaxConcurrency = *settings.MaxConcurrency
 	}
 	k.Name, k.Quota, k.ExpiresAt = name, settings.Quota, settings.ExpiresAt
 	// 未提供名单时保留原限制，显式提交空数组时才清除。

@@ -62,8 +62,13 @@ const (
 	CodeInvalidModel        ErrorCode = 600007
 
 	// 限流错误
-	CodeRateLimited  ErrorCode = 600100
-	CodeStreamClosed ErrorCode = 600101
+	CodeRateLimited           ErrorCode = 600100
+	CodeStreamClosed          ErrorCode = 600101
+	CodeSchedulerUnavailable  ErrorCode = 600102
+	CodeConcurrencyLimit      ErrorCode = 600103
+	CodeUserConcurrencyLimit  ErrorCode = 600104
+	CodeKeyConcurrencyLimit   ErrorCode = 600105
+	CodeGroupConcurrencyLimit ErrorCode = 600106
 
 	// 转换错误 (7XXYYY)
 	CodeUnsupportedFeature ErrorCode = 700001
@@ -160,11 +165,11 @@ func (e *AppError) HTTPStatus() int {
 		switch e.Code {
 		case CodeProviderNotFound, CodeModelNotFound:
 			return http.StatusNotFound
-		case CodeRateLimited:
+		case CodeRateLimited, CodeConcurrencyLimit, CodeUserConcurrencyLimit, CodeKeyConcurrencyLimit, CodeGroupConcurrencyLimit:
 			return http.StatusTooManyRequests
 		case CodeProviderTimeout:
 			return http.StatusGatewayTimeout
-		case CodeProviderOverloaded:
+		case CodeProviderOverloaded, CodeSchedulerUnavailable:
 			return http.StatusServiceUnavailable
 		default:
 			return http.StatusBadGateway
@@ -188,7 +193,7 @@ func (e *AppError) APIErrorType() string {
 	case e.Code >= 500000 && e.Code < 600000:
 		return "invalid_request_error"
 	case e.Code >= 600000 && e.Code < 700000:
-		if e.Code == CodeRateLimited {
+		if e.HTTPStatus() == http.StatusTooManyRequests {
 			return "rate_limit_error"
 		}
 		return "api_error"
@@ -256,15 +261,20 @@ var (
 
 // 提供商错误
 var (
-	ErrProviderNotFound    = New(CodeProviderNotFound, "provider not found")
-	ErrProviderUnavailable = New(CodeProviderUnavailable, "no provider available")
-	ErrProviderTimeout     = New(CodeProviderTimeout, "provider timeout")
-	ErrProviderError       = New(CodeProviderError, "provider error")
-	ErrProviderOverloaded  = New(CodeProviderOverloaded, "provider overloaded")
-	ErrModelNotFound       = New(CodeModelNotFound, "model not found")
-	ErrInvalidModel        = New(CodeInvalidModel, "invalid model")
-	ErrRateLimited         = New(CodeRateLimited, "rate limited")
-	ErrStreamClosed        = New(CodeStreamClosed, "stream closed")
+	ErrProviderNotFound         = New(CodeProviderNotFound, "provider not found")
+	ErrProviderUnavailable      = New(CodeProviderUnavailable, "no provider available")
+	ErrProviderTimeout          = New(CodeProviderTimeout, "provider timeout")
+	ErrProviderError            = New(CodeProviderError, "provider error")
+	ErrProviderOverloaded       = New(CodeProviderOverloaded, "provider overloaded")
+	ErrModelNotFound            = New(CodeModelNotFound, "model not found")
+	ErrInvalidModel             = New(CodeInvalidModel, "invalid model")
+	ErrConcurrencyLimitExceeded = New(CodeConcurrencyLimit, "channel concurrency limit exceeded")
+	ErrUserConcurrencyLimit     = Wrap(CodeUserConcurrencyLimit, "user concurrency limit exceeded", ErrConcurrencyLimitExceeded)
+	ErrKeyConcurrencyLimit      = Wrap(CodeKeyConcurrencyLimit, "API key concurrency limit exceeded", ErrConcurrencyLimitExceeded)
+	ErrGroupConcurrencyLimit    = Wrap(CodeGroupConcurrencyLimit, "provider group concurrency limit exceeded", ErrConcurrencyLimitExceeded)
+	ErrSchedulerUnavailable     = New(CodeSchedulerUnavailable, "channel scheduler unavailable")
+	ErrRateLimited              = New(CodeRateLimited, "rate limited")
+	ErrStreamClosed             = New(CodeStreamClosed, "stream closed")
 )
 
 // 转换错误

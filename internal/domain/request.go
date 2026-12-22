@@ -91,6 +91,8 @@ type InboundRequest struct {
 
 // ChatRequest 在路由前只解析公共字段，跨协议时再填充消息和工具。
 type ChatRequest struct {
+	Scheduling ScheduleMeta `json:"-"`
+
 	Inbound            *InboundRequest   `json:"-"`
 	ResponseOperation  ResponseOperation `json:"-"`
 	ChannelFingerprint string            `json:"-"`
@@ -203,6 +205,7 @@ type StreamDelta struct {
 	// 原生 SSE 事件直接写出，额外提取的元数据只用于统计和超时判断。
 	NativeFrame []byte `json:"-"`
 	HasOutput   bool   `json:"-"`
+	LeaseLost   bool   `json:"-"`
 	TimedOut    bool   `json:"-"`
 	ResponseID  string `json:"-"`
 	// 原生事件独立于计费所需的统一增量，保留工具、推理及新事件字段。
@@ -224,4 +227,21 @@ type StreamDelta struct {
 // IsNative 仅在实际选定的上游协议和客户端入口相同时启用原生转发。
 func (r *ChatRequest) IsNative() bool {
 	return r.Inbound != nil && r.Inbound.Protocol == r.ChannelType
+}
+
+// ScheduleMeta 仅供网关内部使用。身份来自已认证的请求，不能从请求正文绑定。
+type ScheduleMeta struct {
+	Limits        ConcurrencyLimits `json:"-"`
+	Pricing       *PriceSnapshot    `json:"-"`
+	Group         *ProviderGroup    `json:"-"`
+	ThreadID      string            `json:"-"`
+	SharedKey     string            `json:"-"`
+	UserID        int64
+	APIKeyID      int64
+	Protocol      string
+	SessionID     string `json:"-"`
+	StickyHit     bool
+	CapacitySkips int
+	Failovers     int
+	ScheduleMs    int64
 }

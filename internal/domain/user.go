@@ -42,12 +42,14 @@ func (s UserStatus) IsActive() bool {
 
 // User 用户领域实体。
 type User struct {
-	ID           int64      `json:"id"`
-	Username     string     `json:"username"`
-	Email        string     `json:"email"`
-	PasswordHash string     `json:"-"` // 不序列化密码
-	Role         UserRole   `json:"role"`
-	Status       UserStatus `json:"status"`
+	MaxConcurrency       *int       `json:"maxConcurrency"`
+	RestrictPublicGroups bool       `json:"restrictPublicGroups"`
+	ID                   int64      `json:"id"`
+	Username             string     `json:"username"`
+	Email                string     `json:"email"`
+	PasswordHash         string     `json:"-"` // 不序列化密码
+	Role                 UserRole   `json:"role"`
+	Status               UserStatus `json:"status"`
 	// OAuth 关联信息
 	LinuxDoID       int64     `json:"linuxdoId,omitempty"`
 	LinuxDoUsername string    `json:"linuxdoUsername,omitempty"`

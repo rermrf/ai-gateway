@@ -29,23 +29,26 @@ const (
 
 // Provider 提供商领域实体。
 type Provider struct {
-	ID             int64                `json:"id"`
-	Name           string               `json:"name"`
-	Type           string               `json:"type"` // openai, anthropic
-	AuthType       string               `json:"authType"`
-	OpenAIProtocol string               `json:"openaiProtocol,omitempty"`
-	HeaderPolicy   HeaderPolicy         `json:"headerPolicy"`
-	APIKey         string               `json:"apiKey"`
-	BaseURL        string               `json:"baseURL"`
-	ProxyMode      string               `json:"proxyMode,omitempty"` // global, direct, custom
-	ProxyURL       string               `json:"proxyURL,omitempty"`
-	Models         []string             `json:"models"` // 支持的模型列表
-	TimeoutMs      int                  `json:"timeoutMs"`
-	IsDefault      bool                 `json:"isDefault"`
-	Enabled        bool                 `json:"enabled"`
-	OAuth          *ProviderOAuthStatus `json:"oauth,omitempty"`
-	CreatedAt      time.Time            `json:"createdAt"`
-	UpdatedAt      time.Time            `json:"updatedAt"`
+	ProviderGroupIDs   []int64              `json:"providerGroupIds,omitempty"`
+	MaxConcurrency     int                  `json:"maxConcurrency"`
+	ConcurrencyGroupID int64                `json:"concurrencyGroupId"`
+	ID                 int64                `json:"id"`
+	Name               string               `json:"name"`
+	Type               string               `json:"type"` // openai, anthropic
+	AuthType           string               `json:"authType"`
+	OpenAIProtocol     string               `json:"openaiProtocol,omitempty"`
+	HeaderPolicy       HeaderPolicy         `json:"headerPolicy"`
+	APIKey             string               `json:"apiKey"`
+	BaseURL            string               `json:"baseURL"`
+	ProxyMode          string               `json:"proxyMode,omitempty"` // global, direct, custom
+	ProxyURL           string               `json:"proxyURL,omitempty"`
+	Models             []string             `json:"models"` // 支持的模型列表
+	TimeoutMs          int                  `json:"timeoutMs"`
+	IsDefault          bool                 `json:"isDefault"`
+	Enabled            bool                 `json:"enabled"`
+	OAuth              *ProviderOAuthStatus `json:"oauth,omitempty"`
+	CreatedAt          time.Time            `json:"createdAt"`
+	UpdatedAt          time.Time            `json:"updatedAt"`
 }
 
 // EffectiveAuthType 返回规范化后的认证方式（兼容历史空值）。

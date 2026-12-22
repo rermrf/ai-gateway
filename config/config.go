@@ -12,6 +12,7 @@ import (
 
 // Config 代表应用程序配置。
 type Config struct {
+	Scheduler           SchedulerConfig    `yaml:"scheduler"`
 	Jobs                JobsConfig         `yaml:"jobs"`
 	Responses           ResponsesConfig    `yaml:"responses"`
 	ResponsesToolPrices map[string]float64 `yaml:"responsesToolPrices"`
@@ -230,6 +231,7 @@ func Load(path string) (*Config, error) {
 
 	// 先设置默认值再覆盖 YAML，保留显式的 enabled: false。
 	cfg := Config{
+		Scheduler: DefaultScheduler(),
 		Jobs:      defaultJobs(),
 		Responses: defaultResponses(),
 		Auth: AuthConfig{
@@ -241,6 +243,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	if err := cfg.Scheduler.validate(); err != nil {
+		return nil, err
+	}
 	if err := cfg.validateJobs(); err != nil {
 		return nil, err
 	}
@@ -417,6 +422,7 @@ func overrideFromEnv(cfg *Config) {
 // DefaultConfig 为开发环境返回默认配置。
 func DefaultConfig() *Config {
 	return &Config{
+		Scheduler: DefaultScheduler(),
 		Jobs:      defaultJobs(),
 		Responses: defaultResponses(),
 		Auth: AuthConfig{
