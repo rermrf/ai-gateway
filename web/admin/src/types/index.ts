@@ -119,6 +119,7 @@ export interface HeaderPolicy {
 }
 
 export interface Provider {
+    providerGroupIds?: number[]
     id: number
     name: string
     type: string // openai, anthropic
@@ -127,6 +128,8 @@ export interface Provider {
     headerPolicy?: HeaderPolicy
     apiKey: string
     baseURL: string
+    maxConcurrency?: number
+    concurrencyGroupId?: number
     proxyMode?: ProviderProxyMode
     proxyURL?: string
     models?: string[] // Optional list of models
@@ -139,6 +142,7 @@ export interface Provider {
 }
 
 export interface CreateProviderRequest {
+    providerGroupIds?: number[]
     name: string
     type: string
     authType?: ProviderAuthType
@@ -146,6 +150,8 @@ export interface CreateProviderRequest {
     headerPolicy?: HeaderPolicy
     apiKey: string
     baseURL: string
+    maxConcurrency?: number
+    concurrencyGroupId?: number
     proxyMode?: ProviderProxyMode
     proxyURL?: string
     models?: string[]
@@ -156,6 +162,7 @@ export interface CreateProviderRequest {
 
 // 路由规则类型定义
 export interface RoutingRule {
+    providerGroupId?: number
     id: number
     ruleType: string
     pattern: string
@@ -168,6 +175,7 @@ export interface RoutingRule {
 }
 
 export interface CreateRoutingRuleRequest {
+    providerGroupId?: number
     ruleType: string
     pattern: string
     providerName: string
@@ -177,7 +185,69 @@ export interface CreateRoutingRuleRequest {
 }
 
 // 负载均衡类型定义
-export interface LoadBalanceGroup {
+export interface ConcurrencyGroup {
+    id: number
+    name: string
+    maxConcurrency: number
+}
+
+export interface SchedulerPreferences {
+    enabled: boolean
+    ttl: number
+    maxLifetime: number
+    mode: string
+    scope: string
+    prefix: boolean
+    promptCacheKey: boolean
+    apiKeyFallback: boolean
+    inputWeight: number
+    cachedWeight: number
+    outputWeight: number
+}
+
+interface UsageTotals {
+    cost: number
+    input: number
+    cached: number
+    output: number
+    requests: number
+}
+
+export interface ChannelLoad {
+    recent?: { hour: UsageTotals; fiveHours: UsageTotals; day: UsageTotals }
+    weightedHour: number
+    weightedFiveHours: number
+    inFlight: number
+    limit: number
+    sharedInFlight: number
+    sharedLimit: number
+    sessions: number
+    health: {
+        isolated: boolean
+        isolatedReason?: string
+        cooldownUntil?: string
+        cooldownReason?: string
+    }
+}
+
+export interface LoadBalanceMember {
+    providerName: string
+    weight: number
+    priority: number
+}
+
+interface SchedulingSettings {
+    inheritProviders?: boolean
+    providerGroupId?: number
+    stickyScope: string
+    stickyMaxLifetime: number | null
+    stickyEnabled: boolean
+    stickyMode: string
+    stickyTTL: number
+    members: LoadBalanceMember[]
+}
+
+export interface LoadBalanceGroup extends SchedulingSettings {
     id: number
     name: string
     modelPattern: string
@@ -187,7 +257,7 @@ export interface LoadBalanceGroup {
     updatedAt: string
 }
 
-export interface CreateLoadBalanceGroupRequest {
+export interface CreateLoadBalanceGroupRequest extends SchedulingSettings {
     name: string
     modelPattern: string
     strategy: string
@@ -195,7 +265,22 @@ export interface CreateLoadBalanceGroupRequest {
 }
 
 // API Key 类型定义
+export interface RequestLoad {
+    limit: number
+    inFlight: number | null
+}
+
+export interface RequestLoads {
+    enabled: boolean
+    available: boolean
+    users: Record<number, RequestLoad>
+    keys: Record<number, RequestLoad>
+}
+
 export interface APIKey {
+    maxConcurrency: number
+    adminMaxConcurrency: number
+    providerGroupId?: number
     allowedIps?: string[] | null
     allowedModels?: string[] | null
     id: number
@@ -210,12 +295,14 @@ export interface APIKey {
 }
 
 export interface CreateAPIKeyRequest {
+    maxConcurrency?: number
+    providerGroupId?: number
     allowedIps?: string[]
     allowedModels?: string[]
     name: string
     enabled?: boolean
-    quota?: number
-    expiresAt?: string
+    quota?: number | null
+    expiresAt?: string | null
 }
 
 // 仪表盘统计类型定义
@@ -236,6 +323,8 @@ export interface ApiResponse<T> {
 // ========== Auth & User Types ==========
 
 export interface User {
+    maxConcurrency?: number
+    restrictPublicGroups?: boolean
     id: number
     username: string
     email: string
@@ -332,6 +421,27 @@ export interface ModelWithPricing {
     completionPrice: number
 }
 
+export interface CatalogModel {
+    modelName: string
+    actualModel?: string
+    basePrice?: Omit<ModelWithPricing, 'modelName'>
+    price?: Omit<ModelWithPricing, 'modelName'>
+}
+
+export interface CatalogGroup {
+    accessMode: GroupAccessMode
+    priceMultiplier: number
+    id: number
+    name: string
+    isDefault: boolean
+    models: CatalogModel[]
+}
+
+export interface ModelCatalog {
+    groups: CatalogGroup[]
+    pricingUnavailable?: boolean
+}
+
 // ========== Wallet ==========
 
 export interface WalletSummary {
@@ -365,6 +475,15 @@ export interface TopUpRequest {
 // ========== Audit Logs ==========
 
 export interface UsageLog {
+    priceMultiplier?: number
+    baseCost?: number
+    inputCost?: number
+    outputCost?: number
+    inputUnitPrice?: number
+    outputUnitPrice?: number
+    toolCost?: number
+    providerGroupName?: string
+    providerGroupId?: number
     tierAboveTokens?: number
     cost?: number
     id: number
@@ -374,6 +493,10 @@ export interface UsageLog {
     apiKeyMasked?: string
     channelId?: number
     channelName?: string
+    stickyHit?: boolean
+    capacitySkips?: number
+    failovers?: number
+    scheduleMs?: number
     clientProtocol?: string
     reasoningEffort?: string
     thinkingMode?: string
@@ -400,4 +523,40 @@ export interface PaginatedResponse<T> {
     total: number
     page: number
     size: number
+}
+
+export type GroupAccessMode = 'public' | 'exclusive'
+
+export interface GroupAccess {
+    status: User['status']
+    restrictPublicGroups: boolean
+    providerGroupIds: number[]
+    availableGroupIds: number[]
+}
+
+export interface GroupUser extends Pick<User, 'id' | 'username' | 'status'> {
+    granted: boolean
+}
+
+export interface ProviderGroup {
+    accessMode: GroupAccessMode
+    userCount?: number
+    priceMultiplier: number
+    id: number
+    name: string
+    description: string
+    enabled: boolean
+    isDefault: boolean
+    maxConcurrency: number
+    allowedModels: string[] | null
+    providerIds?: number[]
+    keyCount?: number
+}
+
+export type AvailableGroup = Pick<ProviderGroup, 'accessMode' | 'priceMultiplier' | 'id' | 'name' | 'isDefault' | 'allowedModels'>
+
+export interface ProviderGroupLoad {
+    inFlight: number
+    available: number
+    recent?: ChannelLoad['recent']
 }

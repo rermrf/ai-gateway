@@ -1,6 +1,12 @@
 import apiClient from './client'
 import type {
     Provider,
+    ProviderGroup,
+    GroupAccess,
+    GroupUser,
+    PaginatedResponse,
+    AvailableGroup,
+    ProviderGroupLoad,
     ProviderOAuthStatus,
     ProviderProxyMode,
     GlobalProxySettings,
@@ -12,12 +18,17 @@ import type {
     CreateProviderRequest,
     RoutingRule,
     CreateRoutingRuleRequest,
+    ChannelLoad,
+    SchedulerPreferences,
+    RequestLoads,
+    ConcurrencyGroup,
     LoadBalanceGroup,
     CreateLoadBalanceGroupRequest,
     APIKey,
     CreateAPIKeyRequest,
     DashboardStats,
     ApiResponse,
+    User,
     LoginRequest,
     LoginResponse,
     RegisterRequest,
@@ -32,24 +43,21 @@ import type {
     WalletSummary,
     WalletTransaction,
     ModelWithPricing,
-
+    ModelCatalog,
 } from '@/types'
 
 // ========== Auth API ==========
 
+type RegisteredUser = Pick<User, 'id' | 'username' | 'email' | 'role'>
+
 export const authApi = {
     login: async (data: LoginRequest): Promise<ApiResponse<LoginResponse>> => {
-        const res = await apiClient.post<ApiResponse<{ data: LoginResponse }>>('/auth/login', data)
-        // Backend returns: { data: { ... } }, but wait, let's check backend response structure.
-        // auth.go Login: c.JSON(http.StatusOK, gin.H{"data": LoginResponse{...}})
-        // So response.data is { data: { ... } }
-        // Our ApiResponse type is { data: T, ... }
-        // So existing type works if we just cast it right.
-        return res.data as any
+        const res = await apiClient.post<ApiResponse<LoginResponse>>('/auth/login', data)
+        return res.data
     },
 
-    register: async (data: RegisterRequest): Promise<ApiResponse<any>> => {
-        const res = await apiClient.post<ApiResponse<any>>('/auth/register', data)
+    register: async (data: RegisterRequest): Promise<ApiResponse<RegisteredUser>> => {
+        const res = await apiClient.post<ApiResponse<RegisteredUser>>('/auth/register', data)
         return res.data
     },
 }
@@ -57,6 +65,14 @@ export const authApi = {
 // ========== Model API (User) ==========
 
 export const modelApi = {
+    catalog: async (scope: 'admin' | 'user', signal: AbortSignal) => {
+        const res = await apiClient.get<ApiResponse<ModelCatalog>>(`/${scope}/model-catalog`, {
+            signal,
+            timeout: 15000,
+        })
+        return res.data.data
+    },
+
     listAvailable: async (): Promise<string[]> => {
         const res = await apiClient.get<ApiResponse<string[]>>('/user/models')
         return res.data.data
@@ -71,13 +87,13 @@ export const modelApi = {
 // ========== User API ==========
 
 export const userApi = {
-    getProfile: async (): Promise<UserResponse> => {
-        const res = await apiClient.get<ApiResponse<UserResponse>>('/user/profile')
+    getProfile: async (): Promise<User> => {
+        const res = await apiClient.get<ApiResponse<User>>('/user/profile')
         return res.data.data
     },
 
-    updateProfile: async (data: UpdateProfileRequest): Promise<UserResponse> => {
-        const res = await apiClient.put<ApiResponse<UserResponse>>('/user/profile', data)
+    updateProfile: async (data: UpdateProfileRequest): Promise<User> => {
+        const res = await apiClient.put<ApiResponse<User>>('/user/profile', data)
         return res.data.data
     },
 
@@ -118,8 +134,10 @@ export const userApi = {
         return res.data.data
     },
 
-    getTransactions: async (page = 1, size = 20): Promise<{ data: WalletTransaction[], total: number }> => {
-        const res = await apiClient.get<ApiResponse<{ data: WalletTransaction[], total: number }>>(`/user/wallet/transactions?page=${page}&size=${size}`)
+    getTransactions: async (page = 1, size = 20): Promise<{ data: WalletTransaction[]; total: number }> => {
+        const res = await apiClient.get<ApiResponse<{ data: WalletTransaction[]; total: number }>>(
+            `/user/wallet/transactions?page=${page}&size=${size}`,
+        )
         return res.data.data
     },
 
@@ -140,15 +158,6 @@ export const apiKeyApi = {
     update: userApi.updateKey,
     reveal: userApi.revealKey,
     delete: userApi.deleteKey,
-}
-
-interface UserResponse {
-    id: number
-    username: string
-    email: string
-    role: 'user' | 'admin'
-    status: 'active' | 'disabled' | 'pending'
-    createdAt: number
 }
 
 // ========== Admin API (Providers) ==========
@@ -288,9 +297,7 @@ export const providerApi = {
 
 export const oauthProvidersApi = {
     overview: async (): Promise<OAuthProvidersOverview> => {
-        const res = await apiClient.get<ApiResponse<OAuthProvidersOverview>>(
-            '/admin/oauth-providers',
-        )
+        const res = await apiClient.get<ApiResponse<OAuthProvidersOverview>>('/admin/oauth-providers')
         return res.data.data
     },
 
@@ -353,6 +360,42 @@ export const routingRuleApi = {
 
 // ========== Admin API (Load Balance) ==========
 
+export const schedulingApi = {
+    requestLoads: async (scope: 'admin/users' | 'admin/api-keys' | 'user/api-keys', signal: AbortSignal) =>
+        (await apiClient.get<ApiResponse<RequestLoads>>(`/${scope}/load`, { signal })).data.data,
+    setSticky: async ({ id, enabled }: { id: number; enabled: boolean }) => {
+        await apiClient.put(`/admin/load-balance-groups/${id}/sticky`, { enabled })
+    },
+    preferences: async () => {
+        const res = await apiClient.get<ApiResponse<SchedulerPreferences>>('/admin/settings/scheduler')
+        return res.data.data
+    },
+    updatePreferences: async (settings: SchedulerPreferences) => {
+        const res = await apiClient.put<ApiResponse<SchedulerPreferences>>(
+            '/admin/settings/scheduler',
+            settings,
+        )
+        return res.data.data
+    },
+    loads: async () => {
+        const res = await apiClient.get<ApiResponse<Record<number, ChannelLoad>>>('/admin/providers/load')
+        return res.data.data
+    },
+    groups: async () => {
+        const res = await apiClient.get<ApiResponse<ConcurrencyGroup[]>>('/admin/concurrency-groups')
+        return res.data.data
+    },
+    save: async ({ id, name, maxConcurrency }: ConcurrencyGroup) => {
+        const path = '/admin/concurrency-groups'
+        const data = { name, maxConcurrency }
+        if (id) await apiClient.put(`${path}/${id}`, data)
+        else await apiClient.post(path, data)
+    },
+    remove: async (id: number) => {
+        await apiClient.delete(`/admin/concurrency-groups/${id}`)
+    },
+}
+
 export const loadBalanceApi = {
     listGroups: async (): Promise<LoadBalanceGroup[]> => {
         const res = await apiClient.get<ApiResponse<LoadBalanceGroup[]>>('/admin/load-balance-groups')
@@ -365,7 +408,10 @@ export const loadBalanceApi = {
     },
 
     updateGroup: async (id: number, data: CreateLoadBalanceGroupRequest): Promise<LoadBalanceGroup> => {
-        const res = await apiClient.put<ApiResponse<LoadBalanceGroup>>(`/admin/load-balance-groups/${id}`, data)
+        const res = await apiClient.put<ApiResponse<LoadBalanceGroup>>(
+            `/admin/load-balance-groups/${id}`,
+            data,
+        )
         return res.data.data
     },
 
@@ -379,7 +425,8 @@ export const loadBalanceApi = {
 export const modelRateApi = {
     catalog: async (signal: AbortSignal): Promise<CatalogPrice[]> => {
         const res = await apiClient.get<ApiResponse<CatalogPrice[]>>('/admin/model-rates/catalog', {
-            signal, timeout: 20000,
+            signal,
+            timeout: 20000,
         })
         return res.data.data
     },
@@ -407,6 +454,13 @@ export const modelRateApi = {
 // ========== Admin API (API Keys) ==========
 
 export const adminApiKeyApi = {
+    setConcurrency: async ({ id, maxConcurrency }: { id: number; maxConcurrency: number }) => {
+        await apiClient.put(`/admin/api-keys/${id}/concurrency`, { maxConcurrency })
+    },
+    setGroup: async ({ id, providerGroupId }: { id: number; providerGroupId: number }) => {
+        await apiClient.put(`/admin/api-keys/${id}/provider-group`, { providerGroupId })
+    },
+
     list: async (): Promise<APIKey[]> => {
         const res = await apiClient.get<ApiResponse<APIKey[]>>('/admin/api-keys')
         return res.data.data
@@ -420,13 +474,16 @@ export const adminApiKeyApi = {
 // ========== Admin API (Users) ==========
 
 export const adminUserApi = {
-    list: async (): Promise<UserResponse[]> => {
-        const res = await apiClient.get<ApiResponse<UserResponse[]>>('/admin/users')
+    list: async (): Promise<User[]> => {
+        const res = await apiClient.get<ApiResponse<User[]>>('/admin/users')
         return res.data.data
     },
 
-    update: async (id: number, data: { email: string, role: string, status: string }): Promise<UserResponse> => {
-        const res = await apiClient.put<ApiResponse<UserResponse>>(`/admin/users/${id}`, data)
+    update: async (
+        id: number,
+        data: { email: string; role: string; status: string; maxConcurrency?: number },
+    ): Promise<User> => {
+        const res = await apiClient.put<ApiResponse<User>>(`/admin/users/${id}`, data)
         return res.data.data
     },
 
@@ -436,9 +493,8 @@ export const adminUserApi = {
 
     topUp: async (id: number, amount: number): Promise<void> => {
         await apiClient.post(`/admin/users/${id}/top-up`, { amount })
-    }
+    },
 }
-
 
 // ========== Dashboard API ==========
 
@@ -462,10 +518,7 @@ export const proxySettingsApi = {
         url: string
         noProxy: string
     }): Promise<GlobalProxySettings> => {
-        const res = await apiClient.put<ApiResponse<GlobalProxySettings>>(
-            '/admin/settings/proxy',
-            data,
-        )
+        const res = await apiClient.put<ApiResponse<GlobalProxySettings>>('/admin/settings/proxy', data)
         return res.data.data
     },
 
@@ -480,5 +533,49 @@ export const proxySettingsApi = {
             { timeout: 20000 },
         )
         return res.data.data
+    },
+}
+
+export const providerGroupApi = {
+    list: async () =>
+        (await apiClient.get<ApiResponse<ProviderGroup[]>>('/admin/provider-groups')).data.data,
+    available: async () =>
+        (await apiClient.get<ApiResponse<AvailableGroup[]>>('/user/provider-groups')).data.data,
+    models: async (providerGroupId: number) =>
+        (await apiClient.get<ApiResponse<string[]>>('/user/models', { params: { providerGroupId } })).data
+            .data,
+    loads: async () =>
+        (await apiClient.get<ApiResponse<Record<number, ProviderGroupLoad>>>('/admin/provider-groups/load'))
+            .data.data,
+    save: async ({ id, ...data }: ProviderGroup) => {
+        const res = id
+            ? await apiClient.put<ApiResponse<ProviderGroup>>(`/admin/provider-groups/${id}`, data)
+            : await apiClient.post<ApiResponse<ProviderGroup>>('/admin/provider-groups', data)
+        return res.data.data
+    },
+    remove: async (id: number) => {
+        await apiClient.delete(`/admin/provider-groups/${id}`)
+    },
+    access: async (id: number) =>
+        (await apiClient.get<ApiResponse<GroupAccess>>(`/admin/users/${id}/provider-groups`)).data.data,
+    authorize: async ({
+        id,
+        ...data
+    }: { id: number } & Pick<GroupAccess, 'providerGroupIds' | 'restrictPublicGroups'>) => {
+        await apiClient.put(`/admin/users/${id}/provider-groups`, data)
+    },
+    users: async (
+        id: number,
+        params: { q: string; page: number; pageSize: number; grantedOnly: boolean },
+        signal: AbortSignal,
+    ) =>
+        (
+            await apiClient.get<ApiResponse<PaginatedResponse<GroupUser>>>(
+                `/admin/provider-groups/${id}/users`,
+                { params, signal },
+            )
+        ).data.data,
+    changeUsers: async ({ id, ...data }: { id: number; addUserIds: number[]; removeUserIds: number[] }) => {
+        await apiClient.patch(`/admin/provider-groups/${id}/users`, data)
     },
 }

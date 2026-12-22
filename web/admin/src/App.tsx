@@ -19,12 +19,12 @@ import { OAuthCallback } from '@/pages/OAuthCallback'
 import { Users } from '@/pages/Users'
 import { AuditLogs } from '@/pages/AuditLogs'
 import { UsageLeaderboard } from '@/pages/UsageLeaderboard'
-import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import { useAuth } from '@/contexts/AuthContext'
+import { AuthProvider } from '@/contexts/AuthProvider'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { useTheme } from '@/contexts/theme'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { LoadingState } from '@/components/ui/empty-state'
 
 const queryClient = new QueryClient({
     defaultOptions: {
@@ -36,16 +36,8 @@ const queryClient = new QueryClient({
 })
 
 function RequireAuth({ children, roles }: { children: React.ReactNode; roles?: string[] }) {
-    const { isAuthenticated, isLoading, user } = useAuth()
+    const { isAuthenticated, user } = useAuth()
     const location = useLocation()
-
-    if (isLoading) {
-        return (
-            <div className="flex min-h-screen items-center justify-center bg-win">
-                <LoadingState label="正在验证登录状态…" />
-            </div>
-        )
-    }
 
     if (!isAuthenticated) {
         return <Navigate to="/login" state={{ from: location }} replace />

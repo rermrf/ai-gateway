@@ -1,24 +1,27 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { Pencil, Plus, Scale, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { loadBalanceApi } from '@/api'
+import { loadBalanceApi, providerGroupApi, providerApi, schedulingApi } from '@/api'
+import { ConcurrencyGroups } from '@/components/ConcurrencyGroups'
+import { PoolSettings } from '@/components/PoolSettings'
 import type { CreateLoadBalanceGroupRequest, LoadBalanceGroup } from '@/types'
+import { GroupScope } from '@/components/GroupPicker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
-import { Input } from '@/components/ui/input'
+import { Input, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { SegmentedControl } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 const STRATEGIES: Array<{
-    key: 'round-robin' | 'random' | 'weighted' | 'failover'
+    key: 'round-robin' | 'random' | 'weighted' | 'failover' | 'least-utilization' | 'least-connections' | 'least-usage'
     name: string
     tone: 'accent' | 'ok' | 'warn' | 'err' | 'neutral'
     desc: string
@@ -45,15 +48,41 @@ const STRATEGIES: Array<{
         key: 'failover',
         name: '故障转移',
         tone: 'warn',
-        desc: '优先使用主提供商，仅在超时或错误达到阈值时自动切换至备用渠道。',
+        desc: '按优先级选择可用渠道，主渠道满载或不可用时尝试备用渠道。',
+    },
+    {
+        key: 'least-usage',
+        name: '最低近期用量',
+        tone: 'accent',
+        desc: '综合最近 5 小时和 1 小时的加权用量及当前并发使用率。成员权重越大，可分担的用量越多。',
+    },
+    {
+        key: 'least-connections',
+        name: '最小并发',
+        tone: 'accent',
+        desc: '优先选择当前推理请求数最少的渠道，相同时轮询。',
+    },
+    {
+        key: 'least-utilization',
+        name: '最低使用率',
+        tone: 'ok',
+        desc: '比较渠道与共享组中较高的并发使用率，优先选择占用比例更低的渠道。',
     },
 ]
 
 const initialForm: CreateLoadBalanceGroupRequest = {
+    providerGroupId: 0,
+    inheritProviders: false,
     name: '',
     modelPattern: '',
     strategy: 'round-robin',
     enabled: true,
+    stickyEnabled: true,
+    stickyScope: '',
+    stickyMaxLifetime: -1,
+    stickyTTL: 0,
+    stickyMode: '',
+    members: [],
 }
 
 export function LoadBalance() {
@@ -68,16 +97,37 @@ export function LoadBalance() {
         queryFn: loadBalanceApi.listGroups,
     })
 
+    const scopes = useQuery({ queryKey: ['provider-groups'], queryFn: providerGroupApi.list, staleTime: 0 })
+    const { data: providers = [] } = useQuery({
+        queryKey: ['providers'],
+        queryFn: providerApi.list,
+    })
+
+    const { data: preferences, isError: preferencesError } = useQuery({
+        queryKey: ['scheduler-settings'],
+        queryFn: schedulingApi.preferences,
+    })
+
+    const scope = scopes.data?.find(g => g.id === formData.providerGroupId)
+    const scopedProviders = formData.providerGroupId ? providers.filter(p => scope?.providerIds?.includes(p.id)) : providers
+    const scopeReady = scopes.isSuccess && (!formData.providerGroupId || !!scope)
+
     const closeModal = () => {
         setModalOpen(false)
         setEditingId(null)
         setFormData(initialForm)
     }
 
+    const refreshRoutes = () => {
+        for (const key of ['load-balance-groups', 'key-editor-models', 'available-models']) {
+            queryClient.invalidateQueries({ queryKey: [key] })
+        }
+    }
+
     const createMutation = useMutation({
         mutationFn: loadBalanceApi.createGroup,
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['load-balance-groups'] })
+            refreshRoutes()
             toast.success('负载均衡组已创建')
             closeModal()
         },
@@ -93,7 +143,7 @@ export function LoadBalance() {
         mutationFn: ({ id, data }: { id: number; data: CreateLoadBalanceGroupRequest }) =>
             loadBalanceApi.updateGroup(id, data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['load-balance-groups'] })
+            refreshRoutes()
             toast.success('负载均衡组已更新')
             closeModal()
         },
@@ -108,7 +158,7 @@ export function LoadBalance() {
     const deleteMutation = useMutation({
         mutationFn: loadBalanceApi.deleteGroup,
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['load-balance-groups'] })
+            refreshRoutes()
             toast.success('负载均衡组已删除')
             setDeletingGroup(null)
         },
@@ -126,10 +176,18 @@ export function LoadBalance() {
     const openEdit = (group: LoadBalanceGroup) => {
         setEditingId(group.id)
         setFormData({
+            providerGroupId: group.providerGroupId ?? 0,
+            inheritProviders: group.inheritProviders ?? false,
             name: group.name,
             modelPattern: group.modelPattern,
             strategy: group.strategy,
             enabled: group.enabled,
+            stickyEnabled: group.stickyEnabled,
+            stickyScope: group.stickyScope ?? '',
+            stickyMaxLifetime: group.stickyMaxLifetime ?? -1,
+            stickyTTL: group.stickyTTL,
+            stickyMode: group.stickyMode,
+            members: group.members ?? [],
         })
         setModalOpen(true)
     }
@@ -138,7 +196,7 @@ export function LoadBalance() {
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
-        if (saving || !formData.name.trim() || !formData.modelPattern.trim()) return
+        if (saving || !scopeReady || (!formData.inheritProviders && !formData.members.length) || !formData.name.trim() || !formData.modelPattern.trim()) return
         if (editingId) {
             updateMutation.mutate({ id: editingId, data: formData })
         } else {
@@ -159,6 +217,22 @@ export function LoadBalance() {
                 }
             />
 
+            <Card className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-[14px] font-semibold">
+                        粘性会话
+                        <Badge variant={preferences?.enabled ? 'ok' : 'neutral'}>
+                            {preferencesError ? '全局状态不可用' : !preferences ? '读取中' : preferences.enabled ? '全局已开启' : '全局已关闭'}
+                        </Badge>
+                    </div>
+                    <p className="text-[12px] text-tx-2">
+                        {groups.filter(g => g.stickyEnabled && g.enabled).length} 个启用的策略组已勾选粘性。编辑策略组可单独调整。
+                    </p>
+                </div>
+                <Button asChild variant="surface" size="sm">
+                    <Link to="/settings?tab=scheduler">粘性会话设置</Link>
+                </Button>
+            </Card>
             <Card className="overflow-hidden">
                 <CardHeader className="flex-row items-center justify-between space-y-0 border-b border-line py-4">
                     <div className="flex items-center gap-2">
@@ -188,6 +262,7 @@ export function LoadBalance() {
                                 <TableHead>名称</TableHead>
                                 <TableHead>模型模式</TableHead>
                                 <TableHead>调度策略</TableHead>
+                                <TableHead>成员 / 粘性会话</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
@@ -197,14 +272,27 @@ export function LoadBalance() {
                                 <TableRow key={group.id}>
                                     <TableCell className="font-semibold text-tx">
                                         {group.name}
+                                        <div className="text-[12px] font-normal text-tx-2">
+                                            {group.providerGroupId ? scopes.data?.find(g => g.id === group.providerGroupId)?.name ?? '分组不可用' : '全局'}
+                                        </div>
                                     </TableCell>
                                     <TableCell className="font-mono text-[13px] text-tx-2">
                                         {group.modelPattern}
                                     </TableCell>
                                     <TableCell>
                                         <Badge variant="accent" className="font-mono">
-                                            {group.strategy}
+                                            {STRATEGIES.find(s => s.key === group.strategy)?.name ?? group.strategy}
                                         </Badge>
+                                    </TableCell>
+                                    <TableCell>
+                                        <div className="max-w-[200px] truncate" title={group.members?.map(m => m.providerName).join('、')}>
+                                            {group.inheritProviders ? '自动继承组内渠道' : (group.members?.length ?? 0) + ' 个渠道'}
+                                        </div>
+                                        <div className="text-[12px] text-tx-2">
+                                            {group.stickyEnabled
+                                                ? `${group.stickyMode === 'strict' ? '严格' : group.stickyMode === 'soft' ? '软粘性' : '全局模式'} · ${group.stickyTTL ? group.stickyTTL + ' 秒' : '默认时长'}`
+                                                : '未启用粘性'}
+                                        </div>
                                     </TableCell>
                                     <TableCell>
                                         <Badge variant={group.enabled ? 'ok' : 'err'} dot>
@@ -239,6 +327,7 @@ export function LoadBalance() {
                 )}
             </Card>
 
+            <ConcurrencyGroups providers={providers} />
             <Card>
                 <CardHeader>
                     <CardTitle>调度策略说明</CardTitle>
@@ -267,7 +356,7 @@ export function LoadBalance() {
                 open={modalOpen}
                 onClose={closeModal}
                 closeDisabled={saving}
-                size="md"
+                size="lg"
                 title={editingId ? '编辑负载均衡组' : '新建负载均衡组'}
                 description="为匹配的模型配置多上游调度与容灾策略。"
                 footer={
@@ -279,7 +368,7 @@ export function LoadBalance() {
                             type="submit"
                             form="load-balance-form"
                             disabled={
-                                saving || !formData.name.trim() || !formData.modelPattern.trim()
+                                saving || !scopeReady || (!formData.inheritProviders && !formData.members.length) || !formData.name.trim() || !formData.modelPattern.trim()
                             }
                         >
                             {saving ? '保存中…' : editingId ? '保存修改' : '创建策略组'}
@@ -288,6 +377,9 @@ export function LoadBalance() {
                 }
             >
                 <form id="load-balance-form" onSubmit={handleSubmit} className="space-y-4 pb-2">
+                    {scopes.isError && <p role="alert" className="text-warn">供应商分组读取失败，请刷新重试。</p>}
+                    <GroupScope groups={scopes.data ?? []} value={formData.providerGroupId}
+                        onChange={providerGroupId => setFormData({ ...formData, providerGroupId, members: [], inheritProviders: false })} />
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <Label htmlFor="lb-name" required>
@@ -325,15 +417,16 @@ export function LoadBalance() {
 
                     <div className="space-y-1.5">
                         <Label>调度策略</Label>
-                        <SegmentedControl
-                            equal
-                            size="form"
-                            ariaLabel="调度策略"
-                            value={formData.strategy}
-                            onChange={(strategy) => setFormData((prev) => ({ ...prev, strategy }))}
-                            options={STRATEGIES.map((s) => ({ value: s.key, label: s.name }))}
-                        />
+                        <Select id="strategy" aria-label="调度策略" value={formData.strategy}
+                            onChange={e => setFormData({ ...formData, strategy: e.target.value })}>
+                            {STRATEGIES.map(s => <option key={s.key} value={s.key}>{s.name}</option>)}
+                        </Select>
+                        <p className="text-[12px] text-tx-2">{STRATEGIES.find(s => s.key === formData.strategy)?.desc}</p>
                     </div>
+                    {!!formData.providerGroupId && <Switch label="自动继承组内支持该模型的渠道"
+                        checked={!!formData.inheritProviders}
+                        onCheckedChange={inheritProviders => setFormData({ ...formData, inheritProviders, members: [] })} />}
+                    <PoolSettings form={formData} onChange={setFormData} providers={scopedProviders} preferences={preferences} />
 
                     <div className="flex items-center justify-between rounded-[14px] bg-surface-2 px-4 py-3">
                         <div>
