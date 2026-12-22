@@ -204,3 +204,19 @@ func TestDisconnectCancelsProvider(t *testing.T) {
 	}
 	require.Equal(t, 499, logs.next(t).StatusCode)
 }
+
+func TestResponsesLeaseLoss(t *testing.T) {
+	for _, protocol := range []string{domain.ProtocolResponses, domain.ProtocolOpenAI} {
+		t.Run(protocol, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			ch := make(chan domain.StreamDelta, 1)
+			ch <- domain.StreamDelta{Type: "error", LeaseLost: true}
+			close(ch)
+			streamResponses(c, &domain.ChatRequest{Model: "test", ChannelType: protocol}, ch)
+			require.Contains(t, rec.Body.String(), "scheduler_unavailable")
+			require.NotContains(t, rec.Body.String(), "response.completed")
+		})
+	}
+}

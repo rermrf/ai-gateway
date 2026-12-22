@@ -52,3 +52,33 @@ func TestStreamUsageSnapshot(t *testing.T) {
 		t.Fatal("missing usage log")
 	}
 }
+
+func TestStreamCancellationPreservesBufferedUsage(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	gw := gatewaymocks.NewMockGatewayService(ctrl)
+	usage := usagemocks.NewMockService(ctrl)
+	svc := NewService(gw, nil, usage, logger.NewNopLogger())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	in := make(chan domain.StreamDelta, 32)
+	for range 31 {
+		in <- domain.StreamDelta{Type: "content"}
+	}
+	in <- domain.StreamDelta{Type: "done", Usage: &domain.TokenUsage{PromptTokens: 20, CompletionTokens: 3}}
+	close(in)
+	req := &domain.ChatRequest{Model: "test", Stream: true}
+	gw.EXPECT().ChatStream(gomock.Any(), req).Return((<-chan domain.StreamDelta)(in), "openai", nil)
+	recorded := make(chan domain.UsageLog, 1)
+	usage.EXPECT().LogRequest(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, log *domain.UsageLog) error { recorded <- *log; return nil })
+	_, _, err := svc.ChatStream(ctx, req, RequestMeta{UserID: 5, StartedAt: time.Now()})
+	require.NoError(t, err)
+	cancel()
+	select {
+	case log := <-recorded:
+		require.Equal(t, httpStatusClientClosed, log.StatusCode)
+		require.Equal(t, 20, log.InputTokens)
+		require.Equal(t, 3, log.OutputTokens)
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing usage after cancellation")
+	}
+}

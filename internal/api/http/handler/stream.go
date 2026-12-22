@@ -63,6 +63,9 @@ func (w *sseWriter) event(name string, payload any) {
 }
 
 func streamError(d domain.StreamDelta) string {
+	if d.LeaseLost {
+		return "Gateway scheduler unavailable"
+	}
 	if d.TimedOut {
 		return "Upstream response timed out"
 	}
@@ -137,7 +140,9 @@ func (w *sseWriter) native(protocol string) func(domain.StreamDelta) {
 			w.event("error", gin.H{"type": "error", "error": gin.H{"type": "api_error", "message": streamError(d)}})
 		case domain.ProtocolResponses:
 			code := "server_error"
-			if d.TimedOut {
+			if d.LeaseLost {
+				code = "scheduler_unavailable"
+			} else if d.TimedOut {
 				code = "timeout"
 			}
 			w.event("error", gin.H{"type": "error", "code": code, "message": streamError(d), "param": nil})

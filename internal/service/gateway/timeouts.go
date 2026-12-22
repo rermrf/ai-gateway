@@ -70,6 +70,9 @@ func (g *gatewayService) timedStream(parent context.Context, slot admission, req
 		delivered := false
 		terminal := func(d domain.StreamDelta) {
 			delivered = true
+			if d.Type == "error" && errors.Is(context.Cause(ctx), redislease.ErrLost) {
+				d = domain.StreamDelta{Type: "error", LeaseLost: true, Usage: d.Usage, FinishReason: domain.FinishReasonError}
+			}
 			cancel()
 			g.release(lease)
 			timer.Reset(idle)

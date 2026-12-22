@@ -183,7 +183,9 @@ func (s *ResponsesStream) WriteDelta(d domain.StreamDelta) {
 	case "done":
 		s.finish(d.FinishReason, d.Usage)
 	case "error":
-		if d.TimedOut {
+		if d.LeaseLost {
+			s.response["error"] = map[string]string{"code": "scheduler_unavailable", "message": "Gateway scheduler unavailable"}
+		} else if d.TimedOut {
 			s.response["error"] = map[string]string{"code": "timeout", "message": "Upstream response timed out"}
 		}
 		s.finish(domain.FinishReasonError, d.Usage)

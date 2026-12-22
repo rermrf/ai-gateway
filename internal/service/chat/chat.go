@@ -198,6 +198,14 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 		var tracked *domain.ResponseRef
 		defer func() {
 			if tracked == nil {
+				// 客户端断开时仍结算已到达缓冲区的最终用量，不等待新的上游数据。
+				if log.StatusCode == httpStatusClientClosed {
+					for range len(in) {
+						if d := <-in; d.Usage != nil {
+							setUsage(log, d.Usage)
+						}
+					}
+				}
 				s.recordAsync(log)
 			}
 		}()
