@@ -367,7 +367,7 @@ export function ModelRateEditor({
             closeDisabled={save.isPending}
             size="lg"
             title={rate ? '编辑模型费率' : '添加模型费率'}
-            description="支持精确模型 ID 与前缀通配符（如 claude-3-*），可从 models.dev 快速填入参考价。"
+            description="这里编辑全局基础单价，各分组会自动乘以计费倍率。支持精确模型 ID 与前缀通配符（如 claude-3-*）。"
             footer={
                 <>
                     <Button type="button" variant="plain" onClick={onClose} disabled={save.isPending}>

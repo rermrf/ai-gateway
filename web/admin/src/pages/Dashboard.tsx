@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
@@ -21,13 +20,14 @@ import {
 } from 'lucide-react'
 
 import apiClient from '@/api/client'
-import { dashboardApi, modelApi, userApi } from '@/api'
+import { dashboardApi, userApi } from '@/api'
 import { useAuth } from '@/contexts/AuthContext'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { SearchInput } from '@/components/ui/input'
+import { CatalogEmpty, CatalogSearch, ModelGroupFilter, ModelMemberships, ModelName } from '@/components/ModelGroups'
+import { useModelCatalog, type CatalogView } from '@/lib/modelCatalog'
 import { EmptyState, PageHeader } from '@/components/ui/empty-state'
 import type { ApiResponse, PaginatedResponse, UsageLog, WalletSummary } from '@/types'
 
@@ -111,6 +111,7 @@ export function Dashboard() {
     const { user } = useAuth()
     const isAdmin = user?.role === 'admin'
 
+    const catalog = useModelCatalog(isAdmin ? 'admin' : 'user')
     const wallet = useQuery({
         queryKey: ['wallet-summary', user?.id],
         queryFn: userApi.getWalletSummary,
@@ -144,7 +145,7 @@ export function Dashboard() {
 
     const stats = isAdmin ? adminStats : userStats
     const usage = isAdmin ? adminStats.data?.usage : userStats.data
-    const refreshing = wallet.isFetching || stats.isFetching || recentLogs.isFetching
+    const refreshing = wallet.isFetching || stats.isFetching || recentLogs.isFetching || catalog.query.isFetching
 
     const totalTokens = usage ? usage.totalInputTokens + usage.totalOutputTokens : undefined
     const successRate =
@@ -215,6 +216,7 @@ export function Dashboard() {
                             wallet.refetch()
                             stats.refetch()
                             recentLogs.refetch()
+                            catalog.query.refetch()
                         }}
                     >
                         <RefreshCw className={refreshing ? 'animate-spin' : undefined} />
@@ -289,14 +291,17 @@ export function Dashboard() {
             </section>
 
             {/* Lower Two-Column Activity & Overview (ShellMate Monitor-Overview Layout) */}
-            <div className="grid gap-3.5 xl:grid-cols-[1.55fr_1fr]">
+            <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
                 <RecentActivityCard
                     isAdmin={isAdmin}
                     logs={recentLogs.data?.data ?? []}
                     total={recentLogs.data?.total ?? 0}
                     loading={recentLogs.isLoading}
                 />
-                {isAdmin ? <AdminQuickOverview /> : <AvailableModels />}
+                <div className="flex min-w-0 flex-col gap-3.5">
+                    {isAdmin && <AdminQuickOverview />}
+                    <AvailableModels view={catalog} admin={isAdmin} />
+                </div>
             </div>
         </div>
     )
@@ -383,6 +388,7 @@ function RecentActivityCard({
                                             <div className="mt-0.5 text-[11.5px] text-tx-3 tabular-nums">
                                                 {format(new Date(log.createdAt), 'MM-dd HH:mm:ss')} ·
                                                 #{log.id}
+                                                {log.providerGroupName && <span className="inline-block max-w-36 truncate align-bottom" title={log.providerGroupName}>{' · '}{log.providerGroupName}</span>}
                                                 {log.apiKeyName ? ` · ${log.apiKeyName}` : ''}
                                             </div>
                                         </div>
@@ -411,12 +417,6 @@ function RecentActivityCard({
 }
 
 function AdminQuickOverview() {
-    const { data } = useQuery({
-        queryKey: ['available-models'],
-        queryFn: modelApi.listAvailable,
-    })
-
-    const models = data ?? []
     const shortcuts = [
         {
             to: '/providers',
@@ -449,141 +449,70 @@ function AdminQuickOverview() {
     ]
 
     return (
-        <div className="flex flex-col gap-3.5">
-            <Card>
-                <CardHeader className="pb-3">
-                    <CardTitle>快捷管理</CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-2.5 sm:grid-cols-2">
-                    {shortcuts.map(({ to, title, desc, icon: Icon, tone }) => (
-                        <Link
-                            key={to}
-                            to={to}
-                            className="group flex items-center gap-3 rounded-[14px] bg-surface-2 p-3 transition-colors duration-fast hover:bg-surface-3/80"
+        <Card>
+            <CardHeader className="pb-3">
+                <CardTitle>快捷管理</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-2.5 sm:grid-cols-2">
+                {shortcuts.map(({ to, title, desc, icon: Icon, tone }) => (
+                    <Link
+                        key={to}
+                        to={to}
+                        className="group flex items-center gap-3 rounded-[14px] bg-surface-2 p-3 transition-colors duration-fast hover:bg-surface-3/80"
+                    >
+                        <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${tone}`}
                         >
-                            <span
-                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${tone}`}
-                            >
-                                <Icon className="h-4 w-4" />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                                <div className="truncate text-[13px] font-semibold text-tx group-hover:text-acc">
-                                    {title}
-                                </div>
-                                <div className="truncate text-[11.5px] text-tx-3">{desc}</div>
+                            <Icon className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-semibold text-tx group-hover:text-acc">
+                                {title}
                             </div>
-                        </Link>
-                    ))}
-                </CardContent>
-            </Card>
-
-            <Card className="flex-1">
-                <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-                    <div className="flex items-center gap-2">
-                        <CardTitle>当前开放模型</CardTitle>
-                        <Badge variant="accent">{models.length}</Badge>
-                    </div>
-                    <Button asChild size="sm" variant="ghost">
-                        <Link to="/model-rates">
-                            费率设置
-                            <ArrowRight />
-                        </Link>
-                    </Button>
-                </CardHeader>
-                <CardContent>
-                    {models.length === 0 ? (
-                        <p className="py-4 text-center text-[12.5px] text-tx-3">
-                            尚未配置任何可用模型
-                        </p>
-                    ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                            {models.slice(0, 16).map((model) => (
-                                <span
-                                    key={model}
-                                    className="rounded-[8px] bg-surface-2 px-2.5 py-1 font-mono text-[12px] text-tx"
-                                >
-                                    {model}
-                                </span>
-                            ))}
-                            {models.length > 16 && (
-                                <Badge variant="neutral">+{models.length - 16} 个</Badge>
-                            )}
+                            <div className="truncate text-[11.5px] text-tx-3">{desc}</div>
                         </div>
-                    )}
-                </CardContent>
-            </Card>
-        </div>
+                    </Link>
+                ))}
+            </CardContent>
+        </Card>
     )
 }
 
-function AvailableModels() {
-    const [search, setSearch] = useState('')
-    const { data: models, isLoading, error } = useQuery({
-        queryKey: ['available-models'],
-        queryFn: modelApi.listAvailable,
-    })
-
-    const filtered = (models ?? []).filter((model) =>
-        model.toLowerCase().includes(search.trim().toLowerCase()),
-    )
-
+function AvailableModels({ view, admin }: { view: CatalogView; admin: boolean }) {
+    const params = new URLSearchParams()
+    if (!admin) params.set('tab', 'models')
+    if (view.selected) params.set('providerGroupId', String(view.selected.id))
+    if (view.search.trim()) params.set('model', view.search.trim())
     return (
-        <Card className="flex flex-col">
-            <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
-                <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-acc-soft text-acc">
-                        <Cpu className="h-4 w-4" />
+        <Card className="min-w-0 flex-1">
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+                <div className="flex items-center gap-2">
+                    <span className="flex size-8 items-center justify-center rounded-[10px] bg-acc-soft text-acc">
+                        <Cpu className="size-4" />
                     </span>
-                    <div>
-                        <CardTitle>可用模型</CardTitle>
-                        <p className="mt-0.5 text-[12px] text-tx-3">
-                            共 {models?.length ?? 0} 个开放模型
-                        </p>
-                    </div>
+                    <CardTitle>{admin ? '平台开放模型' : '可用模型'}</CardTitle>
+                    {view.query.isSuccess && !view.invalidGroup && <Badge variant="secondary">{view.matching.length}</Badge>}
                 </div>
-                {(models?.length ?? 0) > 6 && (
-                    <SearchInput
-                        compact
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onClear={() => setSearch('')}
-                        placeholder="筛选模型…"
-                        wrapperClassName="w-full sm:w-44"
-                    />
-                )}
+                <Button asChild size="sm" variant="light">
+                    <Link to={{ pathname: admin ? '/model-rates' : '/settings', search: params.toString() }}>
+                        {admin ? '管理费率' : '查看价格'}<ArrowRight />
+                    </Link>
+                </Button>
             </CardHeader>
-            <CardContent className="flex-1">
-                {isLoading ? (
-                    <div className="flex flex-wrap gap-2">
-                        {Array.from({ length: 6 }).map((_, i) => (
-                            <div
-                                key={i}
-                                className="h-7 w-28 animate-pulse rounded-[8px] bg-surface-2"
-                            />
+            <CardContent className="space-y-2.5">
+                {view.groups.length > 0 && <>
+                    <CatalogSearch view={view} />
+                    <ModelGroupFilter view={view} compact />
+                </>}
+                {view.invalidGroup || !view.matching.length ? <CatalogEmpty view={view} admin={admin} /> : (
+                    <ul key={view.selected?.id ?? 0} className="max-h-80 divide-y divide-line overflow-y-auto border-t border-line">
+                        {view.matching.map(row => (
+                            <li key={row.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2">
+                                <ModelName name={row.name} />
+                                {view.showGroups && <ModelMemberships groups={row.entries.map(e => e.group)} onSelect={view.select} limit={1} />}
+                            </li>
                         ))}
-                    </div>
-                ) : error ? (
-                    <Alert variant="destructive">
-                        <AlertCircle />
-                        <AlertDescription>可用模型加载失败，请刷新重试</AlertDescription>
-                    </Alert>
-                ) : filtered.length === 0 ? (
-                    <EmptyState
-                        icon={<Cpu className="h-5 w-5" />}
-                        title={search ? '没有匹配的模型' : '暂无可用模型'}
-                        className="py-8"
-                    />
-                ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                        {filtered.map((model) => (
-                            <span
-                                key={model}
-                                className="rounded-[8px] bg-surface-2 px-2.5 py-1 font-mono text-[12px] font-medium text-tx"
-                            >
-                                {model}
-                            </span>
-                        ))}
-                    </div>
+                    </ul>
                 )}
             </CardContent>
         </Card>

@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Coins, Download, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { modelApi, modelRateApi } from '@/api'
+import { modelRateApi } from '@/api'
 import { ModelRateEditor } from '@/components/ModelRateEditor'
+import { CatalogEmpty, ModelGroupFilter, ModelMemberships } from '@/components/ModelGroups'
+import { activeRates, factor, matches, previewPrice, usd } from '@/lib/pricing'
+import { useModelCatalog, type ModelRow } from '@/lib/modelCatalog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -22,29 +25,54 @@ interface EditorState {
     useCatalog: boolean
 }
 
-const price = new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 8,
-})
+// 先分配有效的精确规则，再按前缀长度分配剩余模型，避免把被覆盖的规则当作实际报价。
+function rateCoverage(rates: ModelRate[], rows: ModelRow[]) {
+    const sorted = activeRates(rates)
+    const applied = new Map(rows.map(row => [row, sorted.find(rate => matches(rate.modelPattern, row.name))]))
+    return {
+        coverage: rates.map(rate => {
+            const covered = rows.filter(row => rate.enabled
+                ? applied.get(row) === rate : matches(rate.modelPattern, row.name))
+            const groups = covered.flatMap(row => row.entries.map(e => e.group))
+            return { rate, covered, groups }
+        }),
+        unpriced: new Set(rows.filter(row => !applied.get(row))),
+    }
+}
 
-function matches(pattern: string, model: string) {
-    return pattern.endsWith('*') ? model.startsWith(pattern.slice(0, -1)) : pattern === model
+function CoveredModels({ rows, wildcard }: { rows: ModelRow[]; wildcard: boolean }) {
+    const names = rows.flatMap(row => {
+        const aliases = [...new Set(row.entries.map(e => e.model.modelName).filter(name => name !== row.name))]
+        return aliases.length ? [row.name + ' · 别名 ' + aliases.join('、')] : wildcard ? [row.name] : []
+    })
+    if (!names.length) return null
+    return (
+        <details className="mt-1 max-w-xs whitespace-normal text-[12px] text-tx-2">
+            <summary className="cursor-pointer text-acc">{wildcard ? '匹配 ' + rows.length + ' 个计费模型' : '查看调用别名'}</summary>
+            <ul className="mt-1 max-h-32 space-y-1 overflow-y-auto break-all font-mono">
+                {names.map(name => <li key={name}>{name}</li>)}
+            </ul>
+        </details>
+    )
 }
 
 export function ModelRates() {
+    const view = useModelCatalog('admin', true)
+    const multiplier = view.selected?.priceMultiplier ?? 1
+    const { query: modelsQuery, search, setSearch } = view
     const [editor, setEditor] = useState<EditorState | null>(null)
     const [deletingRate, setDeletingRate] = useState<ModelRate | null>(null)
-    const [search, setSearch] = useState('')
     const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
 
     const queryClient = useQueryClient()
     const ratesQuery = useQuery({ queryKey: ['modelRates'], queryFn: modelRateApi.list })
-    const modelsQuery = useQuery({ queryKey: ['available-models'], queryFn: modelApi.listAvailable })
 
     const rates = ratesQuery.data ?? []
-    const models = modelsQuery.data ?? []
-    const refresh = () => queryClient.invalidateQueries({ queryKey: ['modelRates'] })
+    const models = view.rows.map(row => row.name)
+    const refresh = () => {
+        queryClient.invalidateQueries({ queryKey: ['available-models'] })
+        return queryClient.invalidateQueries({ queryKey: ['modelRates'] })
+    }
 
     const toggle = useMutation({
         mutationFn: (rate: ModelRate) =>
@@ -73,17 +101,15 @@ export function ModelRates() {
     })
 
     const pending = toggle.isPending || remove.isPending
-    const enabled = rates.filter((rate) => rate.enabled)
-    const unpriced = models.filter(
-        (model) => !enabled.some((rate) => matches(rate.modelPattern, model)),
-    )
     const query = search.trim().toLowerCase()
-    const visible = rates.filter(
-        (rate) =>
-            rate.modelPattern.toLowerCase().includes(query) &&
-            (filter === 'all' || rate.enabled === (filter === 'enabled')),
+    const { coverage, unpriced } = useMemo(() => rateCoverage(ratesQuery.data ?? [], view.rows), [ratesQuery.data, view.rows])
+    const matchesSearch = new Set(view.matching)
+    const scoped = coverage.filter(({ covered }) => !view.selected || covered.length)
+    const visible = scoped.filter(({ rate, covered }) =>
+        (filter === 'all' || rate.enabled === (filter === 'enabled')) &&
+        (rate.modelPattern.toLowerCase().includes(query) || covered.some(row => matchesSearch.has(row))),
     )
-    const missing = unpriced.filter((model) => model.toLowerCase().includes(query))
+    const missing = view.matching.filter(row => unpriced.has(row))
     const open = (model = '', useCatalog = false, rate?: ModelRate) =>
         setEditor({ initialModel: model, useCatalog, rate })
 
@@ -91,7 +117,7 @@ export function ModelRates() {
         <div className="space-y-5">
             <PageHeader
                 title="模型费率"
-                description="计价单位为美元 / 百万 Token；精确匹配规则优先，其次按最长前缀匹配（如 gpt-*）。"
+                description="按实际计费模型匹配全局费率。精确规则优先，其次匹配最长前缀。价格单位为美元 / 百万 Token。"
                 actions={
                     <>
                         <Button variant="surface" onClick={() => open('', true)}>
@@ -107,38 +133,51 @@ export function ModelRates() {
             />
 
             <Card className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-                    <SegmentedControl
-                        ariaLabel="按费率状态筛选"
-                        value={filter}
-                        onChange={setFilter}
-                        options={[
-                            { value: 'all', label: '全部', badge: rates.length },
-                            {
-                                value: 'enabled',
-                                label: '启用中',
-                                badge: enabled.length,
-                                badgeTone: 'ok',
-                            },
-                            {
-                                value: 'disabled',
-                                label: '已停用',
-                                badge: rates.length - enabled.length,
-                            },
-                        ]}
-                    />
-                    <SearchInput
-                        compact
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onClear={() => setSearch('')}
-                        aria-label="搜索规则和模型"
-                        placeholder="搜索规则和模型…"
-                        wrapperClassName="w-full sm:w-72"
-                    />
+                <div className="space-y-3 border-b border-line px-5 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-[1_1_22rem]">
+                            {modelsQuery.isError ? (
+                                <p className="text-[12px] text-warn">分组加载失败，请重试。</p>
+                            ) : <ModelGroupFilter view={view} />}
+                        </div>
+                        <SearchInput compact value={search} onChange={e => setSearch(e.target.value)}
+                            onClear={() => setSearch('')} aria-label="搜索规则和模型" placeholder="搜索规则、计费模型或别名…"
+                            wrapperClassName="w-full sm:w-64" />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <SegmentedControl
+                            ariaLabel="按费率状态筛选"
+                            size="sm"
+                            value={filter}
+                            onChange={setFilter}
+                            options={[
+                                { value: 'all', label: '全部', badge: scoped.length },
+                                {
+                                    value: 'enabled',
+                                    label: '启用中',
+                                    badge: scoped.filter(({ rate }) => rate.enabled).length,
+                                    badgeTone: 'ok',
+                                },
+                                {
+                                    value: 'disabled',
+                                    label: '已停用',
+                                    badge: scoped.filter(({ rate }) => !rate.enabled).length,
+                                },
+                            ]}
+                        />
+                        <span className="text-[12px] text-tx-2">
+                            {view.selected ? '显示分组单价（' + factor(multiplier) + '），编辑会修改全局基础费率' : '当前为全局基础单价，选择分组查看实际报价'}
+                        </span>
+                    </div>
                 </div>
 
-                {ratesQuery.isLoading ? (
+                {view.hasGroupFilter && modelsQuery.isError ? (
+                    <CatalogEmpty view={view} admin />
+                ) : modelsQuery.isLoading && view.hasGroupFilter ? (
+                    <LoadingState label="正在读取分组…" />
+                ) : view.invalidGroup ? (
+                    <CatalogEmpty view={view} admin />
+                ) : ratesQuery.isLoading ? (
                     <LoadingState />
                 ) : ratesQuery.isError ? (
                     <div className="py-12 text-center text-[13px] text-err">
@@ -155,19 +194,19 @@ export function ModelRates() {
                         }
                     />
                 ) : (
-                    <Table className="whitespace-nowrap">
+                    <Table className="rate-coverage-table whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>模型 / 匹配规则</TableHead>
                                 <TableHead>输入上下文</TableHead>
-                                <TableHead className="text-right">输入价</TableHead>
-                                <TableHead className="text-right">输出价</TableHead>
+                                <TableHead className="text-right">{view.selected ? '分组输入价' : '基础输入价'}</TableHead>
+                                <TableHead className="text-right">{view.selected ? '分组输出价' : '基础输出价'}</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {visible.map((rate) => (
+                            {visible.map(({ rate, groups, covered }) => (
                                 <TableRow key={rate.id}>
                                     <TableCell>
                                         <div className="flex items-center gap-2">
@@ -178,8 +217,15 @@ export function ModelRates() {
                                                 <Badge variant="accent">前缀</Badge>
                                             )}
                                         </div>
+                                        <CoveredModels rows={covered} wildcard={rate.modelPattern.endsWith('*')} />
+                                        {view.showGroups && !!groups.length && (
+                                            <div className="mt-1.5 max-w-64">
+                                                <ModelMemberships groups={groups} onSelect={view.select} />
+                                            </div>
+                                        )}
                                     </TableCell>
                                     <TableCell className="text-[12px] leading-6 text-tx-2">
+                                        <span className="rate-mobile-title hidden text-[11px] text-tx-3">输入上下文</span>
                                         <div>{rate.tiers?.length ? '基础价' : '全部长度'}</div>
                                         {rate.tiers?.map((tier) => (
                                             <div key={tier.aboveTokens} className="font-mono">
@@ -192,12 +238,14 @@ export function ModelRates() {
                                             key={field}
                                             className="text-right font-mono leading-6 tabular-nums"
                                         >
+                                            <span className="rate-mobile-title hidden font-sans text-[11px] text-tx-3">{field === 'promptPrice' ? '输入价' : '输出价'}</span>
                                             <div className="font-medium text-tx">
-                                                {price.format(rate[field])}
+                                                {multiplier !== 1 && <span className="mr-1.5 hidden text-[11px] font-normal text-tx-3 md:inline">{usd.format(rate[field])} →</span>}
+                                                {previewPrice(rate[field], multiplier)}
                                             </div>
                                             {rate.tiers?.map((tier) => (
                                                 <div key={tier.aboveTokens} className="text-tx-2">
-                                                    {price.format(tier[field])}
+                                                    {previewPrice(tier[field], multiplier)}
                                                 </div>
                                             ))}
                                         </TableCell>
@@ -248,26 +296,24 @@ export function ModelRates() {
                 )}
             </Card>
 
-            {ratesQuery.isSuccess && (
+            {ratesQuery.isSuccess && !view.invalidGroup && (!view.hasGroupFilter || modelsQuery.isSuccess) && (
                 <Card className="overflow-hidden">
                     <div
                         className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${missing.length > 0 || modelsQuery.isLoading || modelsQuery.isError ? 'border-b border-line' : ''}`}
                     >
                         <div className="flex flex-wrap items-center gap-2.5">
                             <h2 className="text-[14.5px] font-semibold text-tx">待定价模型</h2>
-                            <Badge variant={missing.length > 0 ? 'warn' : 'ok'} dot>
+                            <Badge variant={missing.length > 0 ? 'warn' : view.matching.length ? 'ok' : 'neutral'} dot>
                                 {missing.length > 0
                                     ? `${missing.length} 个未定价`
-                                    : models.length
-                                        ? '已全部覆盖'
-                                        : '0'}
+                                    : modelsQuery.isError ? '加载失败' : modelsQuery.isLoading ? '加载中'
+                                        : !view.matching.length ? '无模型' : '已全部覆盖'}
                             </Badge>
                             <span className="text-[12px] text-tx-3">
                                 {missing.length > 0
                                     ? '未匹配启用规则的模型按免费处理，已被通配符覆盖的不在此列'
-                                    : query
-                                        ? '当前搜索下无待定价模型'
-                                        : '所有可用模型均已匹配有效费率规则'}
+                                    : query ? '当前搜索下无待定价模型'
+                                        : view.matching.length ? '当前范围内的计费模型均已匹配有效规则' : ''}
                             </span>
                         </div>
                         <Button
@@ -285,16 +331,19 @@ export function ModelRates() {
 
                     {(missing.length > 0 || modelsQuery.isLoading || modelsQuery.isError) && (
                         <div className="max-h-80 divide-y divide-line overflow-y-auto">
-                            {missing.map((model) => {
+                            {missing.map(({ name: model, entries }) => {
+                                const aliases = [...new Set(entries.map(e => e.model.modelName).filter(name => name !== model))]
                                 const existing = rates.find((rate) => rate.modelPattern === model)
                                 return (
                                     <div
                                         key={model}
                                         className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 transition-colors hover:bg-surface-2/60"
                                     >
-                                        <span className="break-all font-mono text-[13px] text-tx">
-                                            {model}
-                                        </span>
+                                        <div className="min-w-0 space-y-1">
+                                            <div className="break-all font-mono text-[13px] font-medium text-tx">{model}</div>
+                                            {!!aliases.length && <div className="break-all text-[12px] text-tx-2">调用别名 · {aliases.join('、')}</div>}
+                                            {view.showGroups && <ModelMemberships groups={entries.map(e => e.group)} onSelect={view.select} />}
+                                        </div>
                                         <div className="flex items-center gap-1.5">
                                             <Button
                                                 size="sm"

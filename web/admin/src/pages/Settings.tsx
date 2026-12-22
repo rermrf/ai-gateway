@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import {
@@ -20,6 +21,7 @@ import {
 import { toast } from 'sonner'
 
 import { proxySettingsApi, userApi } from '@/api'
+import { SchedulerSettings } from '@/components/SchedulerSettings'
 import { ModelPricingList } from '@/components/ModelPricingList'
 import { useAuth } from '@/contexts/AuthContext'
 import { useTheme, type ThemeMode } from '@/contexts/theme'
@@ -34,7 +36,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
-type SettingsTab = 'profile' | 'password' | 'appearance' | 'proxy' | 'models' | 'about'
+type SettingsTab = 'profile' | 'password' | 'appearance' | 'scheduler' | 'proxy' | 'models' | 'about'
 
 const SECTIONS: Array<{
     id: SettingsTab
@@ -42,6 +44,7 @@ const SECTIONS: Array<{
     icon: typeof UserIcon
     adminOnly?: boolean
 }> = [
+    { id: 'scheduler', label: '粘性会话与调度', icon: Activity, adminOnly: true },
     { id: 'profile', label: '个人资料', icon: UserIcon },
     { id: 'password', label: '安全与密码', icon: KeyRound },
     { id: 'appearance', label: '外观偏好', icon: Palette },
@@ -52,23 +55,33 @@ const SECTIONS: Array<{
 
 export function Settings() {
     const { user, updateUser } = useAuth()
-    const [activeTab, setActiveTab] = useState<SettingsTab>('profile')
+    const [params, setParams] = useSearchParams()
 
     const isAdmin = user?.role === 'admin'
     const visibleSections = SECTIONS.filter((sec) => !sec.adminOnly || isAdmin)
+    const activeTab = visibleSections.find((sec) => sec.id === params.get('tab'))?.id ?? 'profile'
+
+    const activeSection = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        const item = activeSection.current
+        const nav = item?.parentElement
+        if (item && nav && nav.scrollWidth > nav.clientWidth) {
+            nav.scrollLeft = item.offsetLeft - (nav.clientWidth - item.offsetWidth) / 2
+        }
+    }, [activeTab, isAdmin])
 
     return (
         <div className="space-y-5">
             <PageHeader
                 title="系统设置"
-                description="管理个人账号资料、登录密码、全局出站代理、界面外观以及模型参考定价。"
+                description={isAdmin ? "管理粘性会话、渠道调度、全局代理和个人偏好。" : "管理个人资料、登录密码、界面外观和模型参考定价。"}
             />
 
             <div className="flex flex-col gap-5 md:flex-row md:items-start">
                 {/* Left Section Navigation */}
                 <nav
                     aria-label="设置分类"
-                    className="flex shrink-0 gap-1 overflow-x-auto pb-1 md:w-[210px] md:flex-col md:overflow-visible md:pb-0"
+                    className="relative flex min-w-0 shrink-0 gap-1 overflow-x-auto pb-1 md:w-[210px] md:flex-col md:overflow-visible md:pb-0"
                 >
                     {visibleSections.map((sec) => {
                         const Icon = sec.icon
@@ -76,8 +89,10 @@ export function Settings() {
                         return (
                             <button
                                 key={sec.id}
+                                ref={active ? activeSection : undefined}
+                                aria-current={active ? 'page' : undefined}
                                 type="button"
-                                onClick={() => setActiveTab(sec.id)}
+                                onClick={() => setParams({ tab: sec.id })}
                                 className={cn(
                                     'flex h-[38px] shrink-0 items-center gap-2.5 rounded-[12px] px-3 text-[13.5px] transition-all duration-fast ease-flyme',
                                     active
@@ -94,6 +109,7 @@ export function Settings() {
 
                 {/* Right Section Body */}
                 <div className="min-w-0 flex-1 space-y-4">
+                    {activeTab === 'scheduler' && isAdmin && <SchedulerSettings />}
                     {activeTab === 'profile' && (
                         <ProfileSettings
                             key={user?.id ?? 'guest'}
