@@ -35,6 +35,20 @@ func (m *MockService) EXPECT() *MockServiceMockRecorder {
 	return m.recorder
 }
 
+// BindLinuxDo mocks base method.
+func (m *MockService) BindLinuxDo(ctx context.Context, userID, linuxDoID int64, linuxDoUsername string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BindLinuxDo", ctx, userID, linuxDoID, linuxDoUsername)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// BindLinuxDo indicates an expected call of BindLinuxDo.
+func (mr *MockServiceMockRecorder) BindLinuxDo(ctx, userID, linuxDoID, linuxDoUsername interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BindLinuxDo", reflect.TypeOf((*MockService)(nil).BindLinuxDo), ctx, userID, linuxDoID, linuxDoUsername)
+}
+
 // ChangePassword mocks base method.
 func (m *MockService) ChangePassword(ctx context.Context, userID int64, oldPassword, newPassword string) error {
 	m.ctrl.T.Helper()
@@ -61,6 +75,21 @@ func (m *MockService) Delete(ctx context.Context, userID int64) error {
 func (mr *MockServiceMockRecorder) Delete(ctx, userID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockService)(nil).Delete), ctx, userID)
+}
+
+// FindOrCreateByLinuxDo mocks base method.
+func (m *MockService) FindOrCreateByLinuxDo(ctx context.Context, linuxDoID int64, username, email, avatarURL string) (*domain.User, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindOrCreateByLinuxDo", ctx, linuxDoID, username, email, avatarURL)
+	ret0, _ := ret[0].(*domain.User)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindOrCreateByLinuxDo indicates an expected call of FindOrCreateByLinuxDo.
+func (mr *MockServiceMockRecorder) FindOrCreateByLinuxDo(ctx, linuxDoID, username, email, avatarURL interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindOrCreateByLinuxDo", reflect.TypeOf((*MockService)(nil).FindOrCreateByLinuxDo), ctx, linuxDoID, username, email, avatarURL)
 }
 
 // GetByID mocks base method.
@@ -169,16 +198,16 @@ func (mr *MockServiceMockRecorder) UpdateProfile(ctx, userID, email interface{})
 }
 
 // UpdateUser mocks base method.
-func (m *MockService) UpdateUser(ctx context.Context, userID int64, role domain.UserRole, status domain.UserStatus) (*domain.User, error) {
+func (m *MockService) UpdateUser(ctx context.Context, userID int64, role domain.UserRole, status domain.UserStatus, maxConcurrency *int) (*domain.User, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateUser", ctx, userID, role, status)
+	ret := m.ctrl.Call(m, "UpdateUser", ctx, userID, role, status, maxConcurrency)
 	ret0, _ := ret[0].(*domain.User)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UpdateUser indicates an expected call of UpdateUser.
-func (mr *MockServiceMockRecorder) UpdateUser(ctx, userID, role, status interface{}) *gomock.Call {
+func (mr *MockServiceMockRecorder) UpdateUser(ctx, userID, role, status, maxConcurrency interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUser", reflect.TypeOf((*MockService)(nil).UpdateUser), ctx, userID, role, status)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUser", reflect.TypeOf((*MockService)(nil).UpdateUser), ctx, userID, role, status, maxConcurrency)
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"ai-gateway/internal/domain"
@@ -39,20 +40,23 @@ type Service interface {
 	// --- 管理员级 API Key 管理 ---
 	// List 获取所有 API Key（管理员）
 	List(ctx context.Context) ([]domain.APIKey, error)
+	// SetAdminConcurrency 设置由管理员控制的单把密钥上限，不改动密钥持有人的设置。
+	SetAdminConcurrency(ctx context.Context, keyID int64, limit int) error
 	// DeleteByID 直接删除 API Key（管理员，无需验证所有权）
 	DeleteByID(ctx context.Context, keyID int64) error
 }
 
 // service API Key 服务实现（小写，不导出）。
 type service struct {
+	groups GroupAuthorizer
 	repo   repository.APIKeyRepository
 	logger logger.Logger
 }
 
 // NewService 创建 API Key 服务实例。
-func NewService(repo repository.APIKeyRepository, l logger.Logger) Service {
+func NewService(repo repository.APIKeyRepository, groups GroupAuthorizer, l logger.Logger) Service {
 	return &service{
-		repo:   repo,
+		groups: groups, repo: repo,
 		logger: l.With(logger.String("service", "apikey")),
 	}
 }
@@ -111,6 +115,17 @@ func (s *service) ValidateAPIKey(ctx context.Context, key string) (*domain.APIKe
 		return nil, errs.ErrAPIKeyQuotaExceeded
 	}
 
+	if s.groups == nil || apiKey.ProviderGroupID <= 0 {
+		return nil, errs.ErrForbidden
+	}
+	group, err := s.groups.Authorized(ctx, apiKey.UserID, apiKey.ProviderGroupID)
+	if err != nil {
+		return nil, err
+	}
+	if group == nil || !group.Enabled || group.ID != apiKey.ProviderGroupID {
+		return nil, errs.ErrForbidden
+	}
+	apiKey.Group = group
 	s.logger.Info("API key validated successfully",
 		logger.Int64("key_id", apiKey.ID),
 		logger.Int64("user_id", apiKey.UserID),
@@ -185,6 +200,9 @@ func (s *service) Create(ctx context.Context, userID int64, settings domain.APIK
 		return nil, "", err
 	}
 
+	if err := s.bindGroup(ctx, apiKey, settings.ProviderGroupID, true); err != nil {
+		return nil, "", err
+	}
 	if err := s.repo.Create(ctx, apiKey); err != nil {
 		s.logger.Error("failed to create api key", logger.Error(err))
 		return nil, "", err
@@ -200,6 +218,9 @@ func (s *service) Update(ctx context.Context, userID, keyID int64, settings doma
 		return err
 	}
 	if err := key.ApplySettings(settings); err != nil {
+		return err
+	}
+	if err := s.bindGroup(ctx, key, settings.ProviderGroupID, false); err != nil {
 		return err
 	}
 	return s.repo.Update(ctx, key)
@@ -254,4 +275,41 @@ func (s *service) List(ctx context.Context) ([]domain.APIKey, error) {
 // DeleteByID 直接删除 API Key（管理员，无需验证所有权）。
 func (s *service) DeleteByID(ctx context.Context, keyID int64) error {
 	return s.repo.Delete(ctx, keyID)
+}
+
+func (s *service) SetAdminConcurrency(ctx context.Context, keyID int64, limit int) error {
+	if keyID <= 0 || !domain.ValidConcurrency(&limit) {
+		return errs.ErrInvalidParameter
+	}
+	return s.repo.SetAdminConcurrency(ctx, keyID, limit)
+}
+
+func (s *service) bindGroup(ctx context.Context, k *domain.APIKey, id *int64, create bool) error {
+	if s.groups == nil {
+		return errs.ErrForbidden
+	}
+	if id != nil {
+		k.ProviderGroupID = *id
+	}
+	var group *domain.ProviderGroup
+	var err error
+	if id == nil && create {
+		group, err = s.groups.Default(ctx, k.UserID)
+	} else {
+		group, err = s.groups.Authorized(ctx, k.UserID, k.ProviderGroupID)
+	}
+	if err != nil {
+		// 授权撤销后仍允许所有者停用原密钥。
+		if !create && !k.Enabled && id == nil && errors.Is(err, errs.ErrForbidden) {
+			return nil
+		}
+		return err
+	}
+	for _, model := range k.AllowedModels {
+		if !group.AllowsModel(model) {
+			return errs.New(errs.CodeInvalidParameter, "所选模型超出分组允许范围")
+		}
+	}
+	k.ProviderGroupID = group.ID
+	return nil
 }

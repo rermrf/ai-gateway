@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/apikey"
@@ -44,6 +45,10 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 				logger.String("ip", c.ClientIP()),
 			)
 
+			if errors.Is(err, errs.ErrForbidden) {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": "账号未激活或密钥所属分组不可用", "type": "permission_error"}})
+				return
+			}
 			var message string
 			switch {
 			case errors.Is(err, errs.ErrAPIKeyInvalid):
@@ -72,6 +77,8 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 			return
 		}
 		// 只保留调用所需的信息，不在上下文中传递密钥明文。
+		c.Set("api_key_limits", apiKey.ConcurrencyLimits())
+		c.Set("api_key_group", apiKey.Group)
 		c.Set("api_key_models", apiKey.AllowedModels)
 		c.Set("api_key_id", apiKey.ID)
 		c.Set("user_id", apiKey.UserID)
@@ -95,6 +102,10 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 
 // ModelAllowed 对客户端请求的模型 ID 精确匹配，先于路由别名转换和上游请求。
 func ModelAllowed(c *gin.Context, model string) bool {
+	value, _ := c.Get("api_key_group")
+	if group, _ := value.(*domain.ProviderGroup); group != nil && !group.AllowsModel(model) {
+		return false
+	}
 	allowed := c.GetStringSlice("api_key_models")
 	return len(allowed) == 0 || slices.Contains(allowed, model)
 }

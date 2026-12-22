@@ -171,6 +171,12 @@ func (h *OAuthHandler) LinuxDoCallback(c *gin.Context) {
 		return
 	}
 
+	// 第三方账号仍可登录不代表本地网关账号已通过审核。
+	if !u.CanLogin() {
+		ginx.Fail(c, errs.CodeForbidden, "本地账号未激活或已禁用")
+		return
+	}
+
 	// 生成 JWT
 	token, err := h.authService.GenerateToken(u.ID, u.Username, string(u.Role))
 	if err != nil {

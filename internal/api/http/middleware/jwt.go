@@ -10,6 +10,7 @@ import (
 
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/user"
 )
 
 // ContextKey 用于在 Context 中存储值的键类型。
@@ -59,6 +60,22 @@ func JWTAuth(authService *auth.AuthService) gin.HandlerFunc {
 		c.Set(string(UsernameKey), claims.Username)
 		c.Set(string(UserRoleKey), claims.Role)
 
+		c.Next()
+	}
+}
+
+// ActiveAccount 复核登录后的停用、删除及角色变更，避免旧会话继续操作密钥和授权。
+func ActiveAccount(users user.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u, err := users.GetByID(c.Request.Context(), GetUserID(c))
+		if err != nil && !errors.Is(err, errs.ErrUserNotFound) {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "无法核验用户状态"})
+			return
+		}
+		if u == nil || !u.CanLogin() || u.Role.String() != GetUserRole(c) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "账号状态或权限已变更，请重新登录"})
+			return
+		}
 		c.Next()
 	}
 }

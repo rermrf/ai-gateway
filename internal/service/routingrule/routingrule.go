@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
 )
@@ -13,6 +14,7 @@ import (
 //
 //go:generate mockgen -source=./routingrule.go -destination=./mocks/routingrule.mock.go -package=routingrulemocks Service
 type Service interface {
+	GetByID(ctx context.Context, id int64) (*domain.RoutingRule, error)
 	// List 获取所有路由规则
 	List(ctx context.Context) ([]domain.RoutingRule, error)
 	// Create 创建路由规则
@@ -38,6 +40,14 @@ func NewService(
 		routingRuleRepo: routingRuleRepo,
 		logger:          l.With(logger.String("service", "routingrule")),
 	}
+}
+
+func (s *service) GetByID(ctx context.Context, id int64) (*domain.RoutingRule, error) {
+	rule, err := s.routingRuleRepo.GetByID(ctx, id)
+	if err == nil && rule == nil {
+		return nil, errs.ErrNotFound
+	}
+	return rule, err
 }
 
 // List 获取所有路由规则。

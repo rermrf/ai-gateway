@@ -2,7 +2,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,8 +15,9 @@ import (
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/gateway"
-	"ai-gateway/internal/service/modelrate"
+	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/user"
 	"ai-gateway/internal/service/wallet"
@@ -22,14 +25,15 @@ import (
 
 // UserHandler 处理用户自助服务 API 请求。
 type UserHandler struct {
-	usageSvc     usage.Service
-	jwtAuth      gin.HandlerFunc
-	svc          user.Service
-	apiKeySvc    apikey.Service
-	walletSvc    wallet.Service
-	gw           gateway.GatewayService
-	modelRateSvc modelrate.Service
-	logger       logger.Logger
+	groups    providergroup.Service
+	usageSvc  usage.Service
+	jwtAuth   gin.HandlerFunc
+	svc       user.Service
+	apiKeySvc apikey.Service
+	walletSvc wallet.Service
+	gw        gateway.GatewayService
+	catalog   catalog.Service
+	logger    logger.Logger
 }
 
 // NewUserHandler 创建一个新的 UserHandler。
@@ -38,27 +42,36 @@ func NewUserHandler(
 	apiKeySvc apikey.Service,
 	walletSvc wallet.Service,
 	gw gateway.GatewayService,
-	modelRateSvc modelrate.Service,
+	directory catalog.Service,
+	groups providergroup.Service,
 	usageSvc usage.Service,
 	authService *auth.AuthService,
 	l logger.Logger,
 ) *UserHandler {
 	return &UserHandler{
-		usageSvc:     usageSvc,
-		jwtAuth:      middleware.JWTAuth(authService),
-		svc:          svc,
-		apiKeySvc:    apiKeySvc,
-		walletSvc:    walletSvc,
-		gw:           gw,
-		modelRateSvc: modelRateSvc,
-		logger:       l.With(logger.String("handler", "user")),
+		usageSvc:  usageSvc,
+		jwtAuth:   middleware.JWTAuth(authService),
+		svc:       svc,
+		apiKeySvc: apiKeySvc,
+		walletSvc: walletSvc,
+		gw:        gw,
+		catalog:   directory,
+		groups:    groups,
+		logger:    l.With(logger.String("handler", "user")),
 	}
 }
 
 // RegisterRoutes 注册用户自助服务路由。
 func (h *UserHandler) RegisterRoutes(server *gin.Engine) {
 	g := server.Group("/api/user", h.jwtAuth)
+	if h.svc != nil {
+		g.Use(middleware.ActiveAccount(h.svc))
+	}
 
+	if h.groups != nil {
+		g.GET("/provider-groups", h.availableGroups)
+		g.GET("/model-catalog", h.userModelCatalog)
+	}
 	// 个人信息
 	g.GET("/profile", h.GetProfile)
 	g.PUT("/profile", h.UpdateProfile)
@@ -66,6 +79,7 @@ func (h *UserHandler) RegisterRoutes(server *gin.Engine) {
 
 	// API Key 管理
 	g.GET("/api-keys", h.ListMyAPIKeys)
+	g.GET("/api-keys/load", h.myKeyLoads)
 	g.POST("/api-keys", h.CreateMyAPIKey)
 	g.PUT("/api-keys/:id", h.UpdateMyAPIKey)
 	g.POST("/api-keys/:id/reveal", h.RevealMyAPIKey)
@@ -85,60 +99,6 @@ func (h *UserHandler) RegisterRoutes(server *gin.Engine) {
 	g.GET("/models", h.ListAvailableModels)
 	g.GET("/models-with-pricing", h.ListModelsWithPricing)
 }
-
-// ... existing methods ...
-
-// ListAvailableModels 获取可用模型列表。
-func (h *UserHandler) ListAvailableModels(c *gin.Context) {
-	models, err := h.gw.ListModels(c.Request.Context())
-	if err != nil {
-		h.handleError(c, err)
-		return
-	}
-	ginx.OK(c, models)
-}
-
-// ModelWithPricing 模型及定价信息。
-type ModelWithPricing struct {
-	Tiers           []domain.RateTier `json:"tiers"`
-	ModelName       string            `json:"modelName"`       // 模型名称
-	PromptPrice     float64           `json:"promptPrice"`     // 输入价格（每 1M tokens）
-	CompletionPrice float64           `json:"completionPrice"` // 输出价格（每 1M tokens）
-}
-
-// ListModelsWithPricing 获取带价格信息的模型列表。
-func (h *UserHandler) ListModelsWithPricing(c *gin.Context) {
-	// 1. 获取所有可用模型
-	models, err := h.gw.ListModels(c.Request.Context())
-	if err != nil {
-		h.handleError(c, err)
-		return
-	}
-
-	// 2. 为每个模型匹配价格
-	result := make([]ModelWithPricing, 0, len(models))
-	for _, model := range models {
-		// 获取模型对应的费率
-		rate, err := h.modelRateSvc.Resolve(c.Request.Context(), model)
-		if err != nil {
-			h.logger.Warn("failed to get rate for model",
-				logger.String("model", model),
-				logger.Error(err))
-			// 继续处理，使用默认价格 0
-		}
-
-		result = append(result, ModelWithPricing{
-			ModelName:       model,
-			Tiers:           rate.Tiers,
-			PromptPrice:     rate.PromptPrice,
-			CompletionPrice: rate.CompletionPrice,
-		})
-	}
-
-	ginx.OK(c, result)
-}
-
-// ... existing methods ...
 
 // GetProfile 获取当前用户信息。
 func (h *UserHandler) GetProfile(c *gin.Context) {
@@ -231,19 +191,38 @@ func (h *UserHandler) CreateMyAPIKey(c *gin.Context) {
 	})
 }
 
-// UpdateMyAPIKey 替换本人的密钥设置，不回传明文密钥。
+// nullableField 区分省略和显式 null，只有后者会清空已有额度或过期时间。
+type nullableField[T any] struct {
+	value   *T
+	present bool
+}
+
+func (f *nullableField[T]) UnmarshalJSON(data []byte) error {
+	f.present = true
+	return json.Unmarshal(data, &f.value)
+}
+
+// UpdateMyAPIKey 更新本人的密钥设置，不回传明文密钥。
 func (h *UserHandler) UpdateMyAPIKey(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		ginx.Fail(c, errs.CodeInvalidParameter, "无效的 ID")
 		return
 	}
-	var req domain.APIKeySettings
+	var req struct {
+		domain.APIKeySettings
+		Quota     nullableField[float64]   `json:"quota"`
+		ExpiresAt nullableField[time.Time] `json:"expiresAt"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		ginx.Fail(c, errs.CodeInvalidParameter, "请检查密钥设置")
 		return
 	}
-	if err := h.apiKeySvc.Update(c.Request.Context(), middleware.GetUserID(c), id, req); err != nil {
+	settings := req.APIKeySettings
+	settings.Quota, settings.ExpiresAt = req.Quota.value, req.ExpiresAt.value
+	settings.ClearQuota = req.Quota.present && settings.Quota == nil
+	settings.ClearExpiresAt = req.ExpiresAt.present && settings.ExpiresAt == nil
+	if err := h.apiKeySvc.Update(c.Request.Context(), middleware.GetUserID(c), id, settings); err != nil {
 		h.handleError(c, err)
 		return
 	}
@@ -361,23 +340,25 @@ func (h *UserHandler) GetMyDailyUsage(c *gin.Context) {
 
 // UserResponse 用户响应 DTO。
 type UserResponse struct {
-	ID        int64  `json:"id"`
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
-	Status    string `json:"status"`
-	CreatedAt int64  `json:"createdAt"`
+	MaxConcurrency *int   `json:"maxConcurrency"`
+	ID             int64  `json:"id"`
+	Username       string `json:"username"`
+	Email          string `json:"email"`
+	Role           string `json:"role"`
+	Status         string `json:"status"`
+	CreatedAt      int64  `json:"createdAt"`
 }
 
 // toResponse 将 domain.User 转换为 UserResponse。
 func (h *UserHandler) toResponse(u *domain.User) UserResponse {
 	return UserResponse{
-		ID:        u.ID,
-		Username:  u.Username,
-		Email:     u.Email,
-		Role:      u.Role.String(),
-		Status:    u.Status.String(),
-		CreatedAt: u.CreatedAt.UnixMilli(),
+		MaxConcurrency: u.MaxConcurrency,
+		ID:             u.ID,
+		Username:       u.Username,
+		Email:          u.Email,
+		Role:           u.Role.String(),
+		Status:         u.Status.String(),
+		CreatedAt:      u.CreatedAt.UnixMilli(),
 	}
 }
 

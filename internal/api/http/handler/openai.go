@@ -154,7 +154,18 @@ func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 
 // ListModels 处理 GET /v1/models
 func (h *OpenAIHandler) ListModels(c *gin.Context) {
-	models, err := h.gw.ListModels(c.Request.Context())
+	var models []string
+	var err error
+	if group := chatRequestMeta(c, "").Group; group != nil {
+		catalog, ok := h.gw.(gatewaysvc.GroupGateway)
+		if !ok {
+			writeOpenAIError(c, errs.ErrSchedulerUnavailable)
+			return
+		}
+		models, err = catalog.GroupModels(c.Request.Context(), group)
+	} else {
+		models, err = h.gw.ListModels(c.Request.Context())
+	}
 	if err != nil {
 		h.logger.Error("failed to list models", logger.Error(err))
 		writeOpenAIError(c, err)

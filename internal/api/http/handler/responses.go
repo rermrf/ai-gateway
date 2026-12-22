@@ -35,7 +35,7 @@ func (h *OpenAIHandler) runResponse(c *gin.Context, op domain.ResponseOperation)
 		return
 	}
 	// 计数允许省略模型。有历史引用时由服务层按原模型再次检查权限。
-	if req.Model == "" && req.PreviousResponseID == "" && len(c.GetStringSlice("api_key_models")) > 0 {
+	if req.Model == "" && req.PreviousResponseID == "" && !middleware.ModelAllowed(c, "") {
 		writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, "model is required for restricted API keys"))
 		return
 	}

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,7 @@ const maxSocketBytes = 16 << 20
 // 仅连接内缓存最近一次无状态请求的显式历史，断开即释放。
 type socketHistory struct {
 	id, model string
+	groupID   int64
 	items     []json.RawMessage
 	route     *domain.ResponseRef
 }
@@ -82,9 +84,14 @@ func (h *OpenAIHandler) refreshSocketAuth(c *gin.Context, first bool) error {
 		return errs.ErrRateLimited
 	}
 	key, err := h.keys.ValidateAPIKey(c.Request.Context(), middleware.RequestAPIKey(c))
+	if errors.Is(err, errs.ErrForbidden) {
+		return errs.ErrForbidden
+	}
 	if err != nil || key == nil || key.ID != c.GetInt64("api_key_id") || key.UserID != c.GetInt64("user_id") || !key.AllowsIP(c.ClientIP()) {
 		return errs.ErrUnauthorized
 	}
+	c.Set("api_key_limits", key.ConcurrencyLimits())
+	c.Set("api_key_group", key.Group)
 	c.Set("api_key_models", key.AllowedModels)
 	c.Set("api_key_name", key.Name)
 	if first {
@@ -149,6 +156,10 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 		return errs.ErrInvalidRequest
 	}
 	if req.PreviousResponseID != "" && history.id == req.PreviousResponseID {
+		group := chatRequestMeta(c, "").Group
+		if history.groupID != metaGroupID(c) || (group != nil && history.route != nil && !group.Contains(history.route.ChannelID)) {
+			return errs.ErrForbidden
+		}
 		if history.model != model {
 			return errs.ErrInvalidRequest
 		}
@@ -185,9 +196,9 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 			if json.Unmarshal(data, &final) == nil && !req.StoreResponse && req.PreviousResponseID == "" && final.Response.ID != "" {
 				items := append(input, final.Response.Output...)
 				if encoded, _ := json.Marshal(items); len(encoded) <= maxSocketBytes {
-					*history = socketHistory{id: final.Response.ID, model: model, items: items}
+					*history = socketHistory{id: final.Response.ID, model: model, items: items, groupID: metaGroupID(c)}
 					if req.ChannelID != 0 {
-						history.route = &domain.ResponseRef{ActualModel: req.Model, ChannelID: req.ChannelID, ChannelFingerprint: req.ChannelFingerprint}
+						history.route = &domain.ResponseRef{ProviderGroupID: metaGroupID(c), ActualModel: req.Model, ChannelID: req.ChannelID, ChannelFingerprint: req.ChannelFingerprint}
 					}
 				} else {
 					*history = socketHistory{}
@@ -241,6 +252,8 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 			}
 			if converted != nil {
 				converted.WriteDelta(d)
+			} else if d.LeaseLost {
+				return errs.ErrSchedulerUnavailable
 			} else if d.TimedOut {
 				return errs.ErrProviderTimeout
 			} else if d.EventData != nil {

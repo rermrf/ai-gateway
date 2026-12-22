@@ -20,12 +20,14 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/oauth/linuxdo"
 	"ai-gateway/internal/service/provider"
+	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
@@ -67,40 +69,48 @@ func InitApp(cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	gatewayService := gateway.NewGatewayWithProxy(providerRepository, routingRuleRepository, loadBalanceRepository, service, manager, logger, cfg)
+	schedulingDAO := dao.NewSchedulingDAO(db)
+	schedulingRepository := repository.NewSchedulingRepository(systemSettingDAO, schedulingDAO)
+	modelRateDAO := dao.NewGormModelRateDAO(db)
+	modelRateCache := provideModelRateCache(cmdable)
+	modelRateRepository := repository.NewModelRateRepository(modelRateDAO, modelRateCache)
+	modelrateService := modelrate.NewServiceWithProxy(modelRateRepository, manager, logger)
+	gatewayService := gateway.NewManagedGateway(providerRepository, routingRuleRepository, loadBalanceRepository, service, manager, logger, cfg, cmdable, schedulingRepository, modelrateService)
 	walletDAO := dao.NewGormWalletDAO(db)
 	walletRepository := repository.NewWalletRepository(walletDAO)
 	walletService := wallet.NewService(walletRepository, logger)
 	usageLogDAO := dao.NewGormUsageLogDAO(db)
 	usageLogRepository := repository.NewUsageLogRepository(usageLogDAO)
-	modelRateDAO := dao.NewGormModelRateDAO(db)
-	modelRateCache := provideModelRateCache(cmdable)
-	modelRateRepository := repository.NewModelRateRepository(modelRateDAO, modelRateCache)
-	modelrateService := modelrate.NewServiceWithProxy(modelRateRepository, manager, logger)
 	apiKeyDAO := dao.NewGormAPIKeyDAO(db)
 	apiKeyCache := provideAPIKeyCache(cmdable)
 	apiKeyRepository := repository.NewAPIKeyRepository(apiKeyDAO, apiKeyCache)
-	apikeyService := apikey.NewService(apiKeyRepository, logger)
+	providerGroupDAO := dao.NewProviderGroupDAO(db)
+	providerGroupRepository := repository.NewProviderGroupRepository(providerGroupDAO)
+	providergroupService := providergroup.NewService(providerGroupRepository)
+	apikeyService := apikey.NewService(apiKeyRepository, providergroupService, logger)
 	usageService := usage.NewPricedService(usageLogRepository, walletService, modelrateService, apikeyService, logger, cfg)
 	responseRefDAO := dao.NewResponseRefDAO(db)
 	responseRefRepository := repository.NewResponseRefRepository(responseRefDAO)
 	responsesConfig := provideResponsesConfig(cfg)
 	persistentService := chat.NewPersistentService(gatewayService, walletService, usageService, logger, responseRefRepository, responsesConfig)
-	v := provideJobs(persistentService, service, cfg)
+	snapshotService := usage.NewSnapshotService(schedulingRepository, cmdable, cfg)
+	usageSnapshotJob := job.NewUsageSnapshotJob(snapshotService)
+	v := provideJobs(persistentService, service, usageSnapshotJob, cfg)
 	scheduler := job.NewScheduler(v, logger)
 	chatService := provideChatService(persistentService)
 	openAIHandler := handler.NewOpenAIHandler(gatewayService, chatService, apikeyService, logger)
 	anthropicHandler := handler.NewAnthropicHandler(chatService, apikeyService, logger)
+	catalogService := catalog.NewService(providergroupService, gatewayService, modelrateService, logger)
 	providerService := provider.NewServiceWithProxy(providerRepository, service, manager, logger)
 	routingruleService := routingrule.NewService(routingRuleRepository, logger)
-	loadbalanceService := loadbalance.NewService(loadBalanceRepository, logger)
+	loadbalanceService := loadbalance.NewService(loadBalanceRepository, providerRepository, logger)
 	userDAO := dao.NewGormUserDAO(db)
 	userRepository := repository.NewUserRepository(userDAO)
 	userService := user.NewService(userRepository, usageLogRepository, logger)
 	authService := provideAuthService(cfg)
-	adminHandler := provideAdminHandler(providerService, service, routingruleService, loadbalanceService, apikeyService, userService, usageService, gatewayService, modelrateService, walletService, authService, manager, systemSettingDAO, logger)
+	adminHandler := provideAdminHandler(catalogService, providergroupService, providerService, service, routingruleService, loadbalanceService, apikeyService, userService, usageService, gatewayService, modelrateService, walletService, authService, manager, systemSettingDAO, logger)
 	authHandler := handler.NewAuthHandler(userService, authService, logger)
-	userHandler := handler.NewUserHandler(userService, apikeyService, walletService, gatewayService, modelrateService, usageService, authService, logger)
+	userHandler := handler.NewUserHandler(userService, apikeyService, walletService, gatewayService, catalogService, providergroupService, usageService, authService, logger)
 	healthHandler := handler.NewHealthHandler(db, cmdable, logger)
 	linuxdoService := provideLinuxDoService(cfg, logger)
 	oAuthHandler := provideOAuthHandler(linuxdoService, userService, authService, cfg, logger)
@@ -231,6 +241,8 @@ func provideProxyManager(cfg *config.Config, settingDAO dao.SystemSettingDAO, l 
 }
 
 func provideAdminHandler(
+	directory catalog.Service,
+	groups providergroup.Service,
 	providerSvc provider.Service,
 	providerOAuthSvc provideroauth.Service,
 	routingRuleSvc routingrule.Service,
@@ -259,7 +271,7 @@ func provideAdminHandler(
 		walletSvc,
 		authService,
 		l,
-	).WithProxy(proxyMgr, settingDAO)
+	).WithProxy(proxyMgr, settingDAO).WithProviderGroups(groups, directory)
 }
 
 func provideOAuthHandler(

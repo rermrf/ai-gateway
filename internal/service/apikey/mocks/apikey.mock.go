@@ -152,6 +152,20 @@ func (mr *MockServiceMockRecorder) Reveal(ctx, userID, keyID interface{}) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reveal", reflect.TypeOf((*MockService)(nil).Reveal), ctx, userID, keyID)
 }
 
+// SetAdminConcurrency mocks base method.
+func (m *MockService) SetAdminConcurrency(ctx context.Context, keyID int64, limit int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetAdminConcurrency", ctx, keyID, limit)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetAdminConcurrency indicates an expected call of SetAdminConcurrency.
+func (mr *MockServiceMockRecorder) SetAdminConcurrency(ctx, keyID, limit interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetAdminConcurrency", reflect.TypeOf((*MockService)(nil).SetAdminConcurrency), ctx, keyID, limit)
+}
+
 // Update mocks base method.
 func (m *MockService) Update(ctx context.Context, userID, keyID int64, settings domain.APIKeySettings) error {
 	m.ctrl.T.Helper()

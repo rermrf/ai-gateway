@@ -205,7 +205,7 @@ func TestUpdateUserOnlyWritesRequestedFields(t *testing.T) {
 	repo.EXPECT().GetByID(ctx, original.ID).Return(original, nil)
 	repo.EXPECT().Update(ctx, &domain.User{ID: original.ID, Status: domain.UserStatusActive}).Return(nil)
 
-	updated, err := svc.UpdateUser(ctx, original.ID, "", domain.UserStatusActive)
+	updated, err := svc.UpdateUser(ctx, original.ID, "", domain.UserStatusActive, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, domain.UserStatusActive, updated.Status)
 	assert.Equal(t, domain.UserRoleUser, updated.Role)

@@ -75,7 +75,14 @@ type ownerKeys struct{ responseKeys }
 
 func (ownerKeys) ValidateAPIKey(ctx context.Context, key string) (*domain.APIKey, error) {
 	k, _ := (responseKeys{}).ValidateAPIKey(ctx, key)
+	k.Group = &domain.ProviderGroup{ID: 4, Name: "history", Enabled: true, ProviderIDs: []int64{3, 999}}
 	switch key {
+	case "moved":
+		k.Group.ID = 5
+	case "removed":
+		k.Group.ProviderIDs = nil
+	case "policy":
+		k.Group.AllowedModels = []string{"other"}
 	case "other":
 		k.UserID++
 	case "different":
@@ -136,6 +143,11 @@ func TestStoredResponseLifecycle(t *testing.T) {
 	require.Equal(t, 404, management(engine, "GET", "resp_1", "other").Code)
 	require.Equal(t, 404, management(engine, "DELETE", "resp_1", "different").Code)
 	require.Equal(t, 403, management(engine, "POST", "resp_1/cancel", "restricted").Code)
+	for _, key := range []string{"moved", "removed", "policy"} {
+		require.Equal(t, 403, management(engine, "GET", "resp_1", key).Code)
+		require.Equal(t, 403, management(engine, "GET", "resp_1/input_items", key).Code)
+		require.Equal(t, 403, management(engine, "DELETE", "resp_1", key).Code)
+	}
 	require.Equal(t, int64(1), requests.Load())
 	require.JSONEq(t, exampleResponse, management(engine, "GET", "resp_1", "client").Body.String())
 	serveResponse(t, engine, "responses", `{"model":"example","input":"more","previous_response_id":"resp_1"}`, 200)
@@ -145,10 +157,10 @@ func TestStoredResponseLifecycle(t *testing.T) {
 	require.Equal(t, 404, management(engine, "GET", "resp_1", "client").Code)
 	serveResponse(t, engine, "responses", `{"model":"example","input":"x","previous_response_id":"resp_1"}`, 404)
 	require.Equal(t, int64(4), requests.Load())
-	require.NoError(t, refs.Create(t.Context(), &domain.ResponseRef{ResponseID: "old", UserID: 8, APIKeyID: 11, Model: "example", ActualModel: "old", ChannelID: 999}))
+	require.NoError(t, refs.Create(t.Context(), &domain.ResponseRef{ProviderGroupID: 4, ResponseID: "old", UserID: 8, APIKeyID: 11, Model: "example", ActualModel: "old", ChannelID: 999}))
 	serveResponse(t, engine, "responses", `{"model":"example","input":"x","previous_response_id":"old"}`, 502)
 	require.Equal(t, int64(4), requests.Load())
-	require.NoError(t, refs.Create(t.Context(), &domain.ResponseRef{ResponseID: "rotated", UserID: 8, APIKeyID: 11, Model: "example", ActualModel: "old", ChannelID: 3, ChannelFingerprint: "removed-account"}))
+	require.NoError(t, refs.Create(t.Context(), &domain.ResponseRef{ProviderGroupID: 4, ResponseID: "rotated", UserID: 8, APIKeyID: 11, Model: "example", ActualModel: "old", ChannelID: 3, ChannelFingerprint: "removed-account"}))
 	require.Equal(t, 502, management(engine, "GET", "rotated", "client").Code)
 	require.Equal(t, int64(4), requests.Load())
 }
@@ -189,6 +201,7 @@ func TestBackgroundResponseLifecycle(t *testing.T) {
 			}
 			wg.Wait()
 			log := logs.next(t)
+			require.Equal(t, "history", log.ProviderGroupName)
 			require.True(t, log.Background)
 			if cancel {
 				require.Zero(t, log.InputTokens)
@@ -309,6 +322,7 @@ func TestBackgroundStreamRecovery(t *testing.T) {
 	svc := chat.NewPersistentService(gw, nil, logs, l, refs, config.DefaultConfig().Responses)
 	require.NoError(t, svc.PollPendingResponses(t.Context()))
 	log := logs.next(t)
+	require.Equal(t, "history", log.ProviderGroupName)
 	require.True(t, log.Background)
 	require.Equal(t, 8, log.OutputTokens)
 	require.Equal(t, "upstream-model", log.Model)

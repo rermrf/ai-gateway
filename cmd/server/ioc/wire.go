@@ -23,12 +23,14 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/oauth/linuxdo"
 	"ai-gateway/internal/service/provider"
+	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
@@ -64,9 +66,11 @@ func InitApp(cfg *config.Config) (*App, error) {
 		provideModelRateCache,
 
 		// DAO
+		dao.NewProviderGroupDAO,
 		dao.NewGormProviderDAO,
 		dao.NewGormProviderOAuthDAO,
 		dao.NewGormSystemSettingDAO,
+		dao.NewSchedulingDAO,
 		dao.NewResponseRefDAO,
 		dao.NewGormRoutingRuleDAO,
 		dao.NewGormAPIKeyDAO,
@@ -77,12 +81,14 @@ func InitApp(cfg *config.Config) (*App, error) {
 		dao.NewGormModelRateDAO,
 
 		// Repository
+		repository.NewProviderGroupRepository,
 		repository.NewProviderRepository,
 		repository.NewProviderOAuthRepository,
 		repository.NewResponseRefRepository,
 		repository.NewRoutingRuleRepository,
 		repository.NewAPIKeyRepository,
 		repository.NewLoadBalanceRepository,
+		repository.NewSchedulingRepository,
 		repository.NewUserRepository,
 		repository.NewUsageLogRepository,
 		repository.NewWalletRepository,
@@ -90,6 +96,8 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 		// Service
 		provideProxyManager,
+		providergroup.NewService,
+		wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)),
 		apikey.NewService,
 		modelrate.NewServiceWithProxy,
 		wallet.NewService,
@@ -99,13 +107,16 @@ func InitApp(cfg *config.Config) (*App, error) {
 		provider.NewServiceWithProxy,
 		routingrule.NewService,
 		loadbalance.NewService,
-		gateway.NewGatewayWithProxy,
+		gateway.NewManagedGateway,
 		provideResponsesConfig,
 		chat.NewPersistentService,
 		provideChatService,
 		provideLinuxDoService,
 
 		// 周期任务
+		usage.NewSnapshotService,
+		wire.Bind(new(job.UsageRefresher), new(*usage.SnapshotService)),
+		job.NewUsageSnapshotJob,
 		provideJobs,
 		job.NewScheduler,
 
@@ -113,6 +124,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 		handler.NewOpenAIHandler,
 		handler.NewAnthropicHandler,
 		handler.NewAuthHandler,
+		catalog.NewService,
 		handler.NewUserHandler,
 		provideAdminHandler,
 		handler.NewHealthHandler,
@@ -238,6 +250,8 @@ func provideProxyManager(cfg *config.Config, settingDAO dao.SystemSettingDAO, l 
 }
 
 func provideAdminHandler(
+	directory catalog.Service,
+	groups providergroup.Service,
 	providerSvc provider.Service,
 	providerOAuthSvc provideroauth.Service,
 	routingRuleSvc routingrule.Service,
@@ -266,7 +280,7 @@ func provideAdminHandler(
 		walletSvc,
 		authService,
 		l,
-	).WithProxy(proxyMgr, settingDAO)
+	).WithProxy(proxyMgr, settingDAO).WithProviderGroups(groups, directory)
 }
 
 func provideOAuthHandler(

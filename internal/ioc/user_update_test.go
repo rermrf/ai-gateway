@@ -23,7 +23,7 @@ func TestUserUpdatesPreserveLinuxDoID(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, second))
 	// 模拟旧版保存用户后留下的 0，即使还未清理，编辑另一个用户也应成功。
 	require.NoError(t, db.Exec("UPDATE users SET linux_do_id = 0 WHERE id = ?", first.ID).Error)
-	_, err := svc.UpdateUser(ctx, second.ID, "", domain.UserStatusActive)
+	_, err := svc.UpdateUser(ctx, second.ID, "", domain.UserStatusActive, nil)
 	require.NoError(t, err)
 	_, err = svc.UpdateProfile(ctx, second.ID, "updated@example.org")
 	require.NoError(t, err)
@@ -32,7 +32,7 @@ func TestUserUpdatesPreserveLinuxDoID(t *testing.T) {
 	require.Equal(t, int64(1), count)
 
 	require.NoError(t, svc.BindLinuxDo(ctx, second.ID, 123, "linked"))
-	_, err = svc.UpdateUser(ctx, second.ID, domain.UserRoleAdmin, "")
+	_, err = svc.UpdateUser(ctx, second.ID, domain.UserRoleAdmin, "", nil)
 	require.NoError(t, err)
 	linked, err := repo.GetByLinuxDoID(ctx, 123)
 	require.NoError(t, err)

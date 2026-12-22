@@ -4,6 +4,7 @@ package user
 import (
 	"context"
 	"fmt"
+
 	"golang.org/x/crypto/bcrypt"
 
 	"ai-gateway/internal/domain"
@@ -23,7 +24,7 @@ type Service interface {
 	UpdateProfile(ctx context.Context, userID int64, email string) (*domain.User, error)
 	ChangePassword(ctx context.Context, userID int64, oldPassword, newPassword string) error
 	List(ctx context.Context) ([]domain.User, error)
-	UpdateUser(ctx context.Context, userID int64, role domain.UserRole, status domain.UserStatus) (*domain.User, error)
+	UpdateUser(ctx context.Context, userID int64, role domain.UserRole, status domain.UserStatus, maxConcurrency *int) (*domain.User, error)
 	Delete(ctx context.Context, userID int64) error
 
 	// OAuth 登录
@@ -172,17 +173,23 @@ func (s *service) List(ctx context.Context) ([]domain.User, error) {
 }
 
 // UpdateUser 更新用户（管理员）。
-func (s *service) UpdateUser(ctx context.Context, userID int64, role domain.UserRole, status domain.UserStatus) (*domain.User, error) {
+func (s *service) UpdateUser(ctx context.Context, userID int64, role domain.UserRole, status domain.UserStatus, maxConcurrency *int) (*domain.User, error) {
 	user, err := s.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
-	if role == "" && status == "" {
+	if !domain.ValidConcurrency(maxConcurrency) {
+		return nil, errs.ErrInvalidParameter
+	}
+	if role == "" && status == "" && maxConcurrency == nil {
 		return user, nil
 	}
-	if err := s.userRepo.Update(ctx, &domain.User{ID: userID, Role: role, Status: status}); err != nil {
+	if err := s.userRepo.Update(ctx, &domain.User{ID: userID, Role: role, Status: status, MaxConcurrency: maxConcurrency}); err != nil {
 		return nil, err
+	}
+	if maxConcurrency != nil {
+		user.MaxConcurrency = maxConcurrency
 	}
 	if role != "" {
 		user.Role = role

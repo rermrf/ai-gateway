@@ -19,8 +19,10 @@ import (
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository/repositorytest"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/provider"
+	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
 )
 
@@ -507,9 +509,13 @@ func TestAdminOAuthCenterOverviewBatchRefreshProbeAndToggle(t *testing.T) {
 	require.False(t, p4.Enabled)
 }
 
+type emptyGroups struct{ providergroup.Service }
+
+func (emptyGroups) Available(context.Context, int64) ([]domain.ProviderGroup, error) { return nil, nil }
+
 func TestAvailableModelsWithoutProvidersReturnsArray(t *testing.T) {
 	gw := gateway.NewGatewayService(newMemProviderRepo(), responseRules{}, responseGroups{}, logger.NewNopLogger())
-	h := UserHandler{gw: gw}
+	h := UserHandler{catalog: catalog.NewService(emptyGroups{}, gw, nil, logger.NewNopLogger())}
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/user/models", nil)

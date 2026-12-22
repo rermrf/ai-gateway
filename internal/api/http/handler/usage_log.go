@@ -39,7 +39,7 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 	if owner != nil {
 		filters["user_id"] = *owner
 	}
-	for key, column := range map[string]string{"apiKeyId": "api_key_id", "statusCode": "status_code", "userId": "user_id"} {
+	for key, column := range map[string]string{"providerGroupId": "provider_group_id", "apiKeyId": "api_key_id", "statusCode": "status_code", "userId": "user_id"} {
 		if key == "userId" && owner != nil {
 			continue
 		}

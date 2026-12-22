@@ -49,6 +49,20 @@ func (mr *MockServiceMockRecorder) CreateGroup(ctx, group interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateGroup", reflect.TypeOf((*MockService)(nil).CreateGroup), ctx, group)
 }
 
+// DeleteConcurrencyGroup mocks base method.
+func (m *MockService) DeleteConcurrencyGroup(ctx context.Context, id int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteConcurrencyGroup", ctx, id)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteConcurrencyGroup indicates an expected call of DeleteConcurrencyGroup.
+func (mr *MockServiceMockRecorder) DeleteConcurrencyGroup(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConcurrencyGroup", reflect.TypeOf((*MockService)(nil).DeleteConcurrencyGroup), ctx, id)
+}
+
 // DeleteGroup mocks base method.
 func (m *MockService) DeleteGroup(ctx context.Context, id int64) error {
 	m.ctrl.T.Helper()
@@ -78,6 +92,21 @@ func (mr *MockServiceMockRecorder) GetGroupByID(ctx, id interface{}) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGroupByID", reflect.TypeOf((*MockService)(nil).GetGroupByID), ctx, id)
 }
 
+// ListConcurrencyGroups mocks base method.
+func (m *MockService) ListConcurrencyGroups(ctx context.Context) ([]domain.ConcurrencyGroup, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListConcurrencyGroups", ctx)
+	ret0, _ := ret[0].([]domain.ConcurrencyGroup)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListConcurrencyGroups indicates an expected call of ListConcurrencyGroups.
+func (mr *MockServiceMockRecorder) ListConcurrencyGroups(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListConcurrencyGroups", reflect.TypeOf((*MockService)(nil).ListConcurrencyGroups), ctx)
+}
+
 // ListGroups mocks base method.
 func (m *MockService) ListGroups(ctx context.Context) ([]domain.LoadBalanceGroup, error) {
 	m.ctrl.T.Helper()
@@ -91,6 +120,34 @@ func (m *MockService) ListGroups(ctx context.Context) ([]domain.LoadBalanceGroup
 func (mr *MockServiceMockRecorder) ListGroups(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListGroups", reflect.TypeOf((*MockService)(nil).ListGroups), ctx)
+}
+
+// SaveConcurrencyGroup mocks base method.
+func (m *MockService) SaveConcurrencyGroup(ctx context.Context, group *domain.ConcurrencyGroup) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SaveConcurrencyGroup", ctx, group)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SaveConcurrencyGroup indicates an expected call of SaveConcurrencyGroup.
+func (mr *MockServiceMockRecorder) SaveConcurrencyGroup(ctx, group interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveConcurrencyGroup", reflect.TypeOf((*MockService)(nil).SaveConcurrencyGroup), ctx, group)
+}
+
+// SetStickyEnabled mocks base method.
+func (m *MockService) SetStickyEnabled(ctx context.Context, id int64, enabled bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetStickyEnabled", ctx, id, enabled)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetStickyEnabled indicates an expected call of SetStickyEnabled.
+func (mr *MockServiceMockRecorder) SetStickyEnabled(ctx, id, enabled interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetStickyEnabled", reflect.TypeOf((*MockService)(nil).SetStickyEnabled), ctx, id, enabled)
 }
 
 // UpdateGroup mocks base method.

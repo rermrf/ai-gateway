@@ -12,6 +12,7 @@ import (
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/provideroauth"
+	"ai-gateway/internal/service/usage"
 )
 
 type maintenanceStub struct {
@@ -38,8 +39,9 @@ func TestRegisteredJobs(t *testing.T) {
 	cfg.Jobs.ProviderOAuthRefresh.Interval = time.Hour
 	svc := maintenanceStub{poll: make(chan struct{}), cleanup: make(chan struct{})}
 	oauthSvc := oauthRefreshStub{refreshed: make(chan struct{})}
-	entries := provideJobs(svc, oauthSvc, cfg)
-	require.Len(t, entries, 3)
+	entries := provideJobs(svc, oauthSvc, job.NewUsageSnapshotJob(usage.NewSnapshotService(nil, nil, cfg)), cfg)
+	require.Len(t, entries, 4)
+	require.Equal(t, "scheduling_usage", entries[3].Job.Name())
 	require.Equal(t, "response_poll", entries[0].Job.Name())
 	require.Equal(t, "response_cleanup", entries[1].Job.Name())
 	require.Equal(t, "provider_oauth_refresh", entries[2].Job.Name())

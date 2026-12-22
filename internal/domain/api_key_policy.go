@@ -10,6 +10,8 @@ import (
 
 // APIKeySettings 仅包括密钥所有者可以设置的字段。
 type APIKeySettings struct {
+	ClearQuota      bool       `json:"-"`
+	ClearExpiresAt  bool       `json:"-"`
 	MaxConcurrency  *int       `json:"maxConcurrency" binding:"omitempty,min=0,max=1000000"`
 	ProviderGroupID *int64     `json:"providerGroupId" binding:"omitempty,gt=0"`
 	Name            string     `json:"name"`
@@ -54,7 +56,13 @@ func (k *APIKey) ApplySettings(settings APIKeySettings) error {
 	if settings.MaxConcurrency != nil {
 		k.MaxConcurrency = *settings.MaxConcurrency
 	}
-	k.Name, k.Quota, k.ExpiresAt = name, settings.Quota, settings.ExpiresAt
+	k.Name = name
+	if settings.Quota != nil || settings.ClearQuota {
+		k.Quota = settings.Quota
+	}
+	if settings.ExpiresAt != nil || settings.ClearExpiresAt {
+		k.ExpiresAt = settings.ExpiresAt
+	}
 	// 未提供名单时保留原限制，显式提交空数组时才清除。
 	if settings.AllowedIPs != nil {
 		k.AllowedIPs = ips

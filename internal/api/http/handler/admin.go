@@ -18,10 +18,12 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
 	"ai-gateway/internal/service/provider"
+	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
@@ -31,6 +33,8 @@ import (
 
 // AdminHandler 处理管理后台 API 请求。
 type AdminHandler struct {
+	catalog          catalog.Service
+	groups           providergroup.Service
 	jwtAuth          gin.HandlerFunc
 	providerSvc      provider.Service
 	providerOAuthSvc provideroauth.Service
@@ -90,8 +94,15 @@ func (h *AdminHandler) WithProxy(proxyMgr *upstreamproxy.Manager, settingDAO dao
 
 // RegisterRoutes 注册管理员接口路由。
 func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
-	g := server.Group("/api/admin", h.jwtAuth, middleware.RequireAdmin())
+	g := server.Group("/api/admin", h.jwtAuth)
+	if h.userSvc != nil {
+		g.Use(middleware.ActiveAccount(h.userSvc))
+	}
+	g.Use(middleware.RequireAdmin())
 
+	if h.groups != nil {
+		h.registerProviderGroups(g)
+	}
 	// Provider 管理
 	g.GET("/providers", h.ListProviders)
 	g.POST("/providers", h.CreateProvider)
@@ -122,8 +133,14 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	g.DELETE("/routing-rules/:id", h.DeleteRoutingRule)
 
 	// 负载均衡管理
+	g.GET("/providers/load", h.ChannelLoads)
+	g.GET("/concurrency-groups", h.ListConcurrencyGroups)
+	g.POST("/concurrency-groups", h.SaveConcurrencyGroup)
+	g.PUT("/concurrency-groups/:id", h.SaveConcurrencyGroup)
+	g.DELETE("/concurrency-groups/:id", h.DeleteConcurrencyGroup)
 	g.GET("/load-balance-groups", h.ListLoadBalanceGroups)
 	g.POST("/load-balance-groups", h.CreateLoadBalanceGroup)
+	g.PUT("/load-balance-groups/:id/sticky", h.SetStickyEnabled)
 	g.PUT("/load-balance-groups/:id", h.UpdateLoadBalanceGroup)
 	g.DELETE("/load-balance-groups/:id", h.DeleteLoadBalanceGroup)
 
@@ -140,10 +157,13 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 
 	// API Key 管理（全局）
 	g.GET("/api-keys", h.ListAPIKeys)
+	g.GET("/api-keys/load", h.keyLoads)
+	g.PUT("/api-keys/:id/concurrency", h.setKeyConcurrency)
 	g.DELETE("/api-keys/:id", h.DeleteAPIKey)
 
 	// 用户管理
 	g.GET("/users", h.ListUsers)
+	g.GET("/users/load", h.userLoads)
 	g.GET("/users/:id", h.GetUser)
 	g.PUT("/users/:id", h.UpdateUser)
 	g.DELETE("/users/:id", h.DeleteUser)
@@ -161,6 +181,8 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	g.GET("/usage/leaderboard", h.GetUsageLeaderboard)
 
 	// 全局代理设置与连通性检测
+	g.GET("/settings/scheduler", h.SchedulingSettings)
+	g.PUT("/settings/scheduler", h.SchedulingSettings)
 	g.GET("/settings/proxy", h.GetProxySettings)
 	g.PUT("/settings/proxy", h.UpdateProxySettings)
 	g.POST("/settings/proxy/test", h.TestProxySettings)
@@ -429,6 +451,12 @@ func (h *AdminHandler) ListProviders(c *gin.Context) {
 		ginx.FromErr(c, err)
 		return
 	}
+	if h.groups != nil {
+		if err := h.groups.PopulateMemberships(c.Request.Context(), providers); err != nil {
+			ginx.FromErr(c, err)
+			return
+		}
+	}
 	ginx.OK(c, providers)
 }
 
@@ -450,24 +478,35 @@ func (h *AdminHandler) GetProvider(c *gin.Context) {
 		ginx.Fail(c, errs.CodeNotFound, "provider not found")
 		return
 	}
+	if h.groups != nil {
+		rows := []domain.Provider{*provider}
+		if err := h.groups.PopulateMemberships(c.Request.Context(), rows); err != nil {
+			ginx.FromErr(c, err)
+			return
+		}
+		provider = &rows[0]
+	}
 	ginx.OK(c, provider)
 }
 
 // CreateProviderRequest 创建提供商的请求体。
 type CreateProviderRequest struct {
-	HeaderPolicy   *domain.HeaderPolicy `json:"headerPolicy"`
-	AuthType       string               `json:"authType" binding:"omitempty,oneof=api_key openai_oauth anthropic_oauth"`
-	OpenAIProtocol string               `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
-	Name           string               `json:"name" binding:"required"`
-	Type           string               `json:"type" binding:"required,oneof=openai anthropic"` // openai, anthropic
-	APIKey         string               `json:"apiKey"`
-	BaseURL        string               `json:"baseURL"`
-	ProxyMode      string               `json:"proxyMode" binding:"omitempty,oneof=global direct custom"`
-	ProxyURL       string               `json:"proxyURL" binding:"max=512"`
-	Models         []string             `json:"models"` // Optional list of supported models
-	TimeoutMs      int                  `json:"timeoutMs" binding:"min=0,max=9223372036854"`
-	IsDefault      bool                 `json:"isDefault"`
-	Enabled        bool                 `json:"enabled"`
+	ProviderGroupIDs   []int64              `json:"providerGroupIds" binding:"omitempty,max=1024,dive,gt=0"`
+	MaxConcurrency     *int                 `json:"maxConcurrency" binding:"omitempty,min=0,max=1000000"`
+	ConcurrencyGroupID *int64               `json:"concurrencyGroupId" binding:"omitempty,min=0"`
+	HeaderPolicy       *domain.HeaderPolicy `json:"headerPolicy"`
+	AuthType           string               `json:"authType" binding:"omitempty,oneof=api_key openai_oauth anthropic_oauth"`
+	OpenAIProtocol     string               `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
+	Name               string               `json:"name" binding:"required"`
+	Type               string               `json:"type" binding:"required,oneof=openai anthropic"` // openai, anthropic
+	APIKey             string               `json:"apiKey"`
+	BaseURL            string               `json:"baseURL"`
+	ProxyMode          string               `json:"proxyMode" binding:"omitempty,oneof=global direct custom"`
+	ProxyURL           string               `json:"proxyURL" binding:"max=512"`
+	Models             []string             `json:"models"` // Optional list of supported models
+	TimeoutMs          int                  `json:"timeoutMs" binding:"min=0,max=9223372036854"`
+	IsDefault          bool                 `json:"isDefault"`
+	Enabled            bool                 `json:"enabled"`
 }
 
 // CreateProvider 创建新的提供商。
@@ -493,6 +532,13 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 		Enabled:        req.Enabled,
 	}
 
+	provider.ProviderGroupIDs = req.ProviderGroupIDs
+	if req.MaxConcurrency != nil {
+		provider.MaxConcurrency = *req.MaxConcurrency
+	}
+	if req.ConcurrencyGroupID != nil {
+		provider.ConcurrencyGroupID = *req.ConcurrencyGroupID
+	}
 	if req.HeaderPolicy != nil {
 		provider.HeaderPolicy = *req.HeaderPolicy
 	}
@@ -501,9 +547,8 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	c.Status(http.StatusCreated)
 	ginx.OK(c, provider)
@@ -545,6 +590,13 @@ func (h *AdminHandler) UpdateProvider(c *gin.Context) {
 	if req.OpenAIProtocol != "" || req.Type != "openai" {
 		provider.OpenAIProtocol = req.OpenAIProtocol
 	}
+	provider.ProviderGroupIDs = req.ProviderGroupIDs
+	if req.MaxConcurrency != nil {
+		provider.MaxConcurrency = *req.MaxConcurrency
+	}
+	if req.ConcurrencyGroupID != nil {
+		provider.ConcurrencyGroupID = *req.ConcurrencyGroupID
+	}
 	if req.HeaderPolicy != nil {
 		provider.HeaderPolicy = *req.HeaderPolicy
 	}
@@ -562,9 +614,8 @@ func (h *AdminHandler) UpdateProvider(c *gin.Context) {
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	ginx.OK(c, provider)
 }
@@ -582,9 +633,8 @@ func (h *AdminHandler) DeleteProvider(c *gin.Context) {
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	ginx.OK(c, gin.H{"message": "deleted"})
 }
@@ -604,12 +654,13 @@ func (h *AdminHandler) ListRoutingRules(c *gin.Context) {
 
 // CreateRoutingRuleRequest 创建路由规则的请求体。
 type CreateRoutingRuleRequest struct {
-	RuleType     string `json:"ruleType" binding:"required"` // exact, prefix, wildcard
-	Pattern      string `json:"pattern" binding:"required"`
-	ProviderName string `json:"providerName" binding:"required"`
-	ActualModel  string `json:"actualModel"`
-	Priority     int    `json:"priority"`
-	Enabled      bool   `json:"enabled"`
+	ProviderGroupID *int64 `json:"providerGroupId" binding:"omitempty,min=0"`
+	RuleType        string `json:"ruleType" binding:"required"` // exact, prefix, wildcard
+	Pattern         string `json:"pattern" binding:"required"`
+	ProviderName    string `json:"providerName" binding:"required"`
+	ActualModel     string `json:"actualModel"`
+	Priority        int    `json:"priority"`
+	Enabled         bool   `json:"enabled"`
 }
 
 // CreateRoutingRule 创建新的路由规则。
@@ -629,14 +680,16 @@ func (h *AdminHandler) CreateRoutingRule(c *gin.Context) {
 		Enabled:      req.Enabled,
 	}
 
+	if req.ProviderGroupID != nil {
+		rule.ProviderGroupID = *req.ProviderGroupID
+	}
 	if err := h.routingRuleSvc.Create(c.Request.Context(), rule); err != nil {
 		h.logger.Error("failed to create routing rule", logger.Error(err))
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	c.Status(http.StatusCreated)
 	ginx.OK(c, rule)
@@ -656,24 +709,32 @@ func (h *AdminHandler) UpdateRoutingRule(c *gin.Context) {
 		return
 	}
 
+	current, err := h.routingRuleSvc.GetByID(c.Request.Context(), id)
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
 	rule := &domain.RoutingRule{
-		ID:           id,
-		RuleType:     req.RuleType,
-		Pattern:      req.Pattern,
-		ProviderName: req.ProviderName,
-		ActualModel:  req.ActualModel,
-		Priority:     req.Priority,
-		Enabled:      req.Enabled,
+		ID:              id,
+		ProviderGroupID: current.ProviderGroupID,
+		RuleType:        req.RuleType,
+		Pattern:         req.Pattern,
+		ProviderName:    req.ProviderName,
+		ActualModel:     req.ActualModel,
+		Priority:        req.Priority,
+		Enabled:         req.Enabled,
 	}
 
+	if req.ProviderGroupID != nil {
+		rule.ProviderGroupID = *req.ProviderGroupID
+	}
 	if err := h.routingRuleSvc.Update(c.Request.Context(), rule); err != nil {
 		h.logger.Error("failed to update routing rule", logger.Error(err))
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	ginx.OK(c, rule)
 }
@@ -691,9 +752,8 @@ func (h *AdminHandler) DeleteRoutingRule(c *gin.Context) {
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	ginx.OK(c, gin.H{"message": "deleted"})
 }
@@ -713,10 +773,46 @@ func (h *AdminHandler) ListLoadBalanceGroups(c *gin.Context) {
 
 // CreateLoadBalanceGroupRequest 创建负载均衡组的请求体。
 type CreateLoadBalanceGroupRequest struct {
-	Name         string `json:"name" binding:"required"`
-	ModelPattern string `json:"modelPattern" binding:"required"`
-	Strategy     string `json:"strategy" binding:"required"` // round-robin, random, failover, weighted
-	Enabled      bool   `json:"enabled"`
+	ProviderGroupID   *int64                     `json:"providerGroupId" binding:"omitempty,min=0"`
+	InheritProviders  *bool                      `json:"inheritProviders"`
+	StickyScope       *string                    `json:"stickyScope"`
+	StickyMaxLifetime *int                       `json:"stickyMaxLifetime"` // -1 还原继承
+	Members           []domain.LoadBalanceMember `json:"members" binding:"omitempty,max=512"`
+	StickyEnabled     *bool                      `json:"stickyEnabled"`
+	StickyMode        *string                    `json:"stickyMode"`
+	StickyTTL         *int                       `json:"stickyTTL"`
+	Name              string                     `json:"name" binding:"required"`
+	ModelPattern      string                     `json:"modelPattern" binding:"required"`
+	Strategy          string                     `json:"strategy" binding:"required"` // round-robin, random, failover, weighted
+	Enabled           bool                       `json:"enabled"`
+}
+
+func (req CreateLoadBalanceGroupRequest) applyScheduling(group *domain.LoadBalanceGroup) {
+	group.Members = req.Members
+	if req.ProviderGroupID != nil {
+		group.ProviderGroupID = *req.ProviderGroupID
+	}
+	if req.InheritProviders != nil {
+		group.InheritProviders = *req.InheritProviders
+	}
+	if req.StickyScope != nil {
+		group.StickyScope = *req.StickyScope
+	}
+	if v := req.StickyMaxLifetime; v != nil {
+		group.StickyMaxLifetime = v
+		if *v == -1 {
+			group.StickyMaxLifetime = nil
+		}
+	}
+	if req.StickyEnabled != nil {
+		group.StickyEnabled = *req.StickyEnabled
+	}
+	if req.StickyMode != nil {
+		group.StickyMode = *req.StickyMode
+	}
+	if req.StickyTTL != nil {
+		group.StickyTTL = *req.StickyTTL
+	}
 }
 
 // CreateLoadBalanceGroup 创建新的负载均衡组。
@@ -734,14 +830,14 @@ func (h *AdminHandler) CreateLoadBalanceGroup(c *gin.Context) {
 		Enabled:      req.Enabled,
 	}
 
+	req.applyScheduling(group)
 	if err := h.loadBalanceSvc.CreateGroup(c.Request.Context(), group); err != nil {
 		h.logger.Error("failed to create load balance group", logger.Error(err))
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	c.Status(http.StatusCreated)
 	ginx.OK(c, group)
@@ -777,14 +873,14 @@ func (h *AdminHandler) UpdateLoadBalanceGroup(c *gin.Context) {
 	group.Strategy = req.Strategy
 	group.Enabled = req.Enabled
 
+	req.applyScheduling(group)
 	if err := h.loadBalanceSvc.UpdateGroup(c.Request.Context(), group); err != nil {
 		h.logger.Error("failed to update load balance group", logger.Error(err))
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	ginx.OK(c, group)
 }
@@ -802,9 +898,8 @@ func (h *AdminHandler) DeleteLoadBalanceGroup(c *gin.Context) {
 		ginx.FromErr(c, err)
 		return
 	}
-	// Reload gateway configuration
-	if err := h.gatewaySvc.Reload(c.Request.Context()); err != nil {
-		h.logger.Warn("failed to reload gateway configuration", logger.Error(err))
+	if !h.reloadScheduling(c) {
+		return
 	}
 	ginx.OK(c, gin.H{"message": "deleted"})
 }
@@ -877,9 +972,10 @@ func (h *AdminHandler) GetUser(c *gin.Context) {
 
 // UpdateUserRequest 更新用户的请求体。
 type UpdateUserRequest struct {
-	Email  string `json:"email"`
-	Role   string `json:"role"`   // user, admin
-	Status string `json:"status"` // active, disabled
+	MaxConcurrency *int   `json:"maxConcurrency" binding:"omitempty,min=0,max=1000000"`
+	Email          string `json:"email"`
+	Role           string `json:"role"`   // user, admin
+	Status         string `json:"status"` // active, disabled
 }
 
 // UpdateUser 更新用户信息。
@@ -896,7 +992,7 @@ func (h *AdminHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
-	u, err := h.userSvc.UpdateUser(c.Request.Context(), id, domain.UserRole(req.Role), domain.UserStatus(req.Status))
+	u, err := h.userSvc.UpdateUser(c.Request.Context(), id, domain.UserRole(req.Role), domain.UserStatus(req.Status), req.MaxConcurrency)
 	if err != nil {
 		h.logger.Error("failed to update user", logger.Error(err))
 		ginx.FromErr(c, err)
@@ -963,13 +1059,15 @@ func (h *AdminHandler) DashboardStats(c *gin.Context) {
 // toUserResponse 将 domain.User 转换为响应格式。
 func (h *AdminHandler) toUserResponse(u *domain.User) map[string]interface{} {
 	return map[string]interface{}{
-		"id":        u.ID,
-		"username":  u.Username,
-		"email":     u.Email,
-		"role":      u.Role.String(),
-		"status":    u.Status.String(),
-		"createdAt": u.CreatedAt.UnixMilli(),
-		"updatedAt": u.UpdatedAt.UnixMilli(),
+		"id":                   u.ID,
+		"restrictPublicGroups": u.RestrictPublicGroups,
+		"maxConcurrency":       u.MaxConcurrency,
+		"username":             u.Username,
+		"email":                u.Email,
+		"role":                 u.Role.String(),
+		"status":               u.Status.String(),
+		"createdAt":            u.CreatedAt.UnixMilli(),
+		"updatedAt":            u.UpdatedAt.UnixMilli(),
 	}
 }
 

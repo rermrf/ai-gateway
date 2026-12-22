@@ -45,7 +45,7 @@ func TestResponseSettlement(t *testing.T) {
 	require.Empty(t, leased)
 	l := logger.NewNopLogger()
 	w := wallet.NewService(repository.NewWalletRepository(dao.NewGormWalletDAO(db)), l)
-	keys := apikey.NewService(repository.NewAPIKeyRepository(dao.NewGormAPIKeyDAO(db), nil), l)
+	keys := apikey.NewService(repository.NewAPIKeyRepository(dao.NewGormAPIKeyDAO(db), nil), nil, l)
 	rates := modelrate.NewService(repository.NewModelRateRepository(dao.NewGormModelRateDAO(db), nil), l)
 	u := usage.NewPricedService(repository.NewUsageLogRepository(dao.NewGormUsageLogDAO(db)), w, rates, keys, l, &config.Config{ResponsesToolPrices: map[string]float64{"web_search_call": 0.01}})
 	require.NoError(t, db.Create(&dao.ModelRate{ModelPattern: "model", PromptPrice: 1, CompletionPrice: 2}).Error)
