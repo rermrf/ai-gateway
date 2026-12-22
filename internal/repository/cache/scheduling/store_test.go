@@ -22,8 +22,11 @@ func TestConcurrentUserAndKeyAdmission(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			buckets := []redislease.Bucket{
-				{User(11), 5}, {APIKey(int64(i%4 + 1)), 2}, {ProviderGroup(int64(i%3 + 1)), 10},
-				{Channel(int64(i + 1)), 1}, {"group:1", 10},
+				{Key: User(11), Limit: 5},
+				{Key: APIKey(int64(i%4 + 1)), Limit: 2},
+				{Key: ProviderGroup(int64(i%3 + 1)), Limit: 10},
+				{Key: Channel(int64(i + 1)), Limit: 1},
+				{Key: "group:1", Limit: 10},
 			}
 			_, lease, err := stores[i%2].Acquire(ctx, buckets, redislease.Affinity{})
 			if err == nil {
