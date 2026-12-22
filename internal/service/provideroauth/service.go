@@ -33,6 +33,7 @@ type PKCEStartResult struct {
 
 // AccessToken 表示可用于上游订阅请求的明文运行时凭据（仅存在于进程内存）。
 type AccessToken struct {
+	BindingID   string
 	AccessToken string
 	AccountID   string
 	ExpiresAt   time.Time
@@ -409,7 +410,7 @@ func (s *service) persistToken(
 	authMethod string,
 	tok *tokenResponse,
 	fallback jwtClaims,
-	expectedRevision *string,
+	previous *domain.ProviderOAuthCredential,
 ) (*domain.ProviderOAuthStatus, error) {
 	accessClaims := decodeJWTClaims(tok.AccessToken)
 	idClaims := decodeJWTClaims(tok.IDToken)
@@ -453,7 +454,7 @@ func (s *service) persistToken(
 		RetryCount:       0,
 		NextRefreshAfter: nil,
 	}
-	return s.saveCredential(ctx, cred, expectedRevision)
+	return s.saveCredential(ctx, cred, previous)
 }
 
 func (s *service) refreshBeforeFor(providerType string) time.Duration {

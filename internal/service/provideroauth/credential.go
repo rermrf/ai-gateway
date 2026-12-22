@@ -13,13 +13,15 @@ import (
 
 // 只有授权和导入能新增记录。刷新成功、失败都必须匹配读取时的版本，
 // 避免旧请求恢复已解绑的账号或覆盖管理员新导入的凭据。
-func (s *service) saveCredential(ctx context.Context, cred *domain.ProviderOAuthCredential, expected *string) (*domain.ProviderOAuthStatus, error) {
+func (s *service) saveCredential(ctx context.Context, cred *domain.ProviderOAuthCredential, expected *domain.ProviderOAuthCredential) (*domain.ProviderOAuthStatus, error) {
 	var err error
 	if expected == nil {
+		cred.BindingID = uuid.NewString()
 		cred.Revision = uuid.NewString()
 		err = s.oauthRepo.Upsert(ctx, cred)
 	} else {
-		err = s.updateCredential(ctx, cred, *expected)
+		cred.BindingID = expected.BindingID
+		err = s.updateCredential(ctx, cred, expected.Revision)
 	}
 	if err != nil {
 		if errs.GetCode(err) == errs.CodeProviderUnavailable {
@@ -78,7 +80,7 @@ func (s *service) accessToken(cred *domain.ProviderOAuthCredential) (*AccessToke
 		s.logger.Error("failed to decrypt provider access token", logger.Int64("providerId", cred.ProviderID), logger.Error(err))
 		return nil, errs.New(errs.CodeProviderUnavailable, "无法解密供应商 OAuth 凭据，请重新授权")
 	}
-	return &AccessToken{AccessToken: token, AccountID: cred.AccountID, ExpiresAt: cred.ExpiresAt}, nil
+	return &AccessToken{BindingID: cred.BindingID, AccessToken: token, AccountID: cred.AccountID, ExpiresAt: cred.ExpiresAt}, nil
 }
 
 func (s *service) GetAccessToken(ctx context.Context, providerID int64) (*AccessToken, error) {

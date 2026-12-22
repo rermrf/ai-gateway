@@ -85,7 +85,7 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 		return nil, err
 	}
 	if cred.Revision != initial.Revision {
-		if cred.ProviderType == initial.ProviderType && cred.AccountID == initial.AccountID &&
+		if cred.ProviderType == initial.ProviderType && cred.AccountID == initial.AccountID && cred.BindingID == initial.BindingID &&
 			cred.Status == domain.OAuthStatusActive && cred.NextRefreshAfter == nil && s.now().Before(cred.ExpiresAt) {
 			return s.accessToken(cred)
 		}
@@ -136,7 +136,7 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 		if tok.RefreshToken == "" {
 			tok.RefreshToken = refreshToken
 		}
-		status, err := s.persistAnthropicToken(ctx, providerID, cred.AuthMethod, tok, cred.AccountID, cred.Email, cred.PlanType, time.Time{}, &cred.Revision)
+		status, err := s.persistAnthropicToken(ctx, providerID, cred.AuthMethod, tok, cred.AccountID, cred.OrganizationID, cred.Email, cred.PlanType, time.Time{}, cred)
 		if err != nil {
 			return nil, err
 		}
@@ -147,6 +147,7 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 		return &AccessToken{
 			AccessToken: tok.AccessToken,
 			AccountID:   status.AccountID,
+			BindingID:   status.BindingID,
 			ExpiresAt:   exp,
 		}, nil
 	}
@@ -162,7 +163,7 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 
 	status, err := s.persistToken(ctx, providerID, cred.AuthMethod, tok, jwtClaims{
 		AccountID: cred.AccountID, Email: cred.Email, PlanType: cred.PlanType,
-	}, &cred.Revision)
+	}, cred)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +174,7 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 	return &AccessToken{
 		AccessToken: tok.AccessToken,
 		AccountID:   status.AccountID,
+		BindingID:   status.BindingID,
 		ExpiresAt:   exp,
 	}, nil
 }

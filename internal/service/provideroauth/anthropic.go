@@ -228,7 +228,7 @@ func (s *service) CompleteAnthropicPKCE(ctx context.Context, providerID, adminUs
 	if err != nil {
 		return nil, err
 	}
-	return s.persistAnthropicToken(ctx, providerID, domain.OAuthMethodPKCE, tok, "", "", "", time.Time{}, nil)
+	return s.persistAnthropicToken(ctx, providerID, domain.OAuthMethodPKCE, tok, "", "", "", "", time.Time{}, nil)
 }
 
 type importedAnthropicCreds struct {
@@ -298,7 +298,7 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 		tok := &anthropicTokenResponse{AccessToken: rawInput}
 		return s.persistAnthropicToken(
 			ctx, providerID, domain.OAuthMethodSetupToken, tok,
-			"", "", "", time.Now().Add(defaultAnthropicSetupTokenTTL), nil,
+			"", "", "", "", time.Now().Add(defaultAnthropicSetupTokenTTL), nil,
 		)
 	}
 
@@ -349,7 +349,7 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 		if tok.RefreshToken == "" {
 			tok.RefreshToken = refreshToken
 		}
-		return s.persistAnthropicToken(ctx, providerID, domain.OAuthMethodImport, tok, accountID, email, planType, time.Time{}, nil)
+		return s.persistAnthropicToken(ctx, providerID, domain.OAuthMethodImport, tok, accountID, "", email, planType, time.Time{}, nil)
 	}
 
 	if expiresAt.IsZero() {
@@ -367,7 +367,7 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}
-	return s.persistAnthropicToken(ctx, providerID, method, tok, accountID, email, planType, expiresAt, nil)
+	return s.persistAnthropicToken(ctx, providerID, method, tok, accountID, "", email, planType, expiresAt, nil)
 }
 
 func (s *service) persistAnthropicToken(
@@ -375,18 +375,16 @@ func (s *service) persistAnthropicToken(
 	providerID int64,
 	authMethod string,
 	tok *anthropicTokenResponse,
-	explicitAccountID, explicitEmail, explicitPlanType string,
+	explicitAccountID, organizationID, explicitEmail, explicitPlanType string,
 	explicitExpiresAt time.Time,
-	expectedRevision *string,
+	previous *domain.ProviderOAuthCredential,
 ) (*domain.ProviderOAuthStatus, error) {
 	var respAccountID, respEmail string
 	if tok.Organization != nil {
-		respAccountID = strings.TrimSpace(tok.Organization.UUID)
+		organizationID = firstNonEmpty(tok.Organization.UUID, organizationID)
 	}
 	if tok.Account != nil {
-		if respAccountID == "" {
-			respAccountID = strings.TrimSpace(tok.Account.UUID)
-		}
+		respAccountID = strings.TrimSpace(tok.Account.UUID)
 		respEmail = strings.TrimSpace(tok.Account.EmailAddress)
 	}
 
@@ -417,6 +415,7 @@ func (s *service) persistAnthropicToken(
 		ProviderType:     domain.ProtocolAnthropic,
 		AuthMethod:       authMethod,
 		AccountID:        accountID,
+		OrganizationID:   organizationID,
 		Email:            email,
 		PlanType:         planType,
 		AccessTokenEnc:   accessEnc,
@@ -428,7 +427,7 @@ func (s *service) persistAnthropicToken(
 		RetryCount:       0,
 		NextRefreshAfter: nil,
 	}
-	return s.saveCredential(ctx, cred, expectedRevision)
+	return s.saveCredential(ctx, cred, previous)
 }
 
 func (s *service) requestAnthropicRefreshToken(ctx context.Context, client *http.Client, proxyLabel, refreshToken string) (*anthropicTokenResponse, bool, error) {

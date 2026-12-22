@@ -10,6 +10,8 @@ import (
 
 // ProviderOAuthCredential 存储供应商的加密 OAuth 凭据。
 type ProviderOAuthCredential struct {
+	BindingID         string     `gorm:"size:36;not null;default:''"`
+	OrganizationID    string     `gorm:"size:128;not null;default:''"`
 	RefreshLeaseUntil *time.Time `gorm:"column:refresh_lease_until"`
 	Revision          string     `gorm:"size:36;not null;default:''"`
 	ProviderID        int64      `gorm:"primaryKey;autoIncrement:false"`
@@ -65,6 +67,8 @@ func (d *GormProviderOAuthDAO) Upsert(ctx context.Context, cred *ProviderOAuthCr
 			"provider_type",
 			"auth_method",
 			"account_id",
+			"organization_id",
+			"binding_id",
 			"email",
 			"plan_type",
 			"access_token_enc",

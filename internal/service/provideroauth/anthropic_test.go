@@ -88,7 +88,8 @@ func TestAnthropicPKCEFlowAndHashCallback(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, status.Connected)
 	require.Equal(t, "claude@example.com", status.Email)
-	require.Equal(t, "org_uuid_1", status.AccountID)
+	require.Equal(t, "acc_uuid_1", status.AccountID)
+	require.Equal(t, "org_uuid_1", status.OrganizationID)
 	require.Equal(t, domain.OAuthMethodPKCE, status.AuthMethod)
 
 	// 确认密文落库

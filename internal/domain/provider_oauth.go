@@ -14,6 +14,8 @@ const (
 
 // ProviderOAuthStatus 是对外安全展示的供应商 OAuth 绑定状态（不含任何 Token）。
 type ProviderOAuthStatus struct {
+	BindingID        string     `json:"-"`
+	OrganizationID   string     `json:"organizationId,omitempty"`
 	Connected        bool       `json:"connected"`
 	HasRefreshToken  bool       `json:"hasRefreshToken"`
 	AuthMethod       string     `json:"authMethod,omitempty"`
@@ -36,6 +38,8 @@ type ProviderOAuthStatus struct {
 // ProviderOAuthCredential 是数据库持久化的加密 OAuth 凭据实体。
 // 密文字段显式禁止 JSON 序列化，避免误透传到响应或缓存。
 type ProviderOAuthCredential struct {
+	BindingID      string `json:"-"`
+	OrganizationID string `json:"organizationId"`
 	// 每次写入生成新版本，解绑后重新授权也不能复用旧版本。
 	Revision         string     `json:"-"`
 	ProviderID       int64      `json:"providerId"`
@@ -79,6 +83,8 @@ func (c *ProviderOAuthCredential) ToStatus() *ProviderOAuthStatus {
 		HasRefreshToken:  c.RefreshTokenEnc != "",
 		AuthMethod:       c.AuthMethod,
 		AccountID:        c.AccountID,
+		OrganizationID:   c.OrganizationID,
+		BindingID:        c.BindingID,
 		Email:            c.Email,
 		PlanType:         c.PlanType,
 		ExpiresAt:        &exp,
