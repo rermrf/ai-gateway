@@ -9,8 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/errs"
-	"ai-gateway/internal/pkg/ginx"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/oauth/linuxdo"

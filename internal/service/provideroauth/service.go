@@ -178,7 +178,7 @@ func (s *service) httpClientForProvider(p *domain.Provider) (*http.Client, strin
 	}
 	client, err := s.proxyMgr.ClientFor(p.ProxyMode, p.ProxyURL, 30*time.Second, true)
 	if err != nil {
-		return nil, "", err
+		return nil, "", errs.Wrap(errs.CodeInvalidParameter, err.Error(), err)
 	}
 	return client, s.proxyMgr.EffectiveProxyLabel(p.ProxyMode, p.ProxyURL), nil
 }

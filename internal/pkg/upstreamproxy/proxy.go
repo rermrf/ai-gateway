@@ -15,9 +15,12 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"ai-gateway/internal/errs"
 )
+
+// ValidationError 只包含可展示的参数错误，不包含原始代理地址。
+type ValidationError string
+
+func (e ValidationError) Error() string { return string(e) }
 
 const (
 	// ModeGlobal 跟随全局代理配置（若全局代理未启用，则回退环境变量 HTTP_PROXY/HTTPS_PROXY）。
@@ -57,7 +60,7 @@ func NormalizeMode(mode string) (string, error) {
 	case ModeCustom:
 		return ModeCustom, nil
 	default:
-		return "", errs.New(errs.CodeInvalidParameter, "不支持的代理模式，仅支持 global、direct 或 custom")
+		return "", ValidationError("不支持的代理模式，仅支持 global、direct 或 custom")
 	}
 }
 
@@ -65,29 +68,29 @@ func NormalizeMode(mode string) (string, error) {
 func ValidateURL(raw string) (*url.URL, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, "", errs.New(errs.CodeInvalidParameter, "代理地址不能为空")
+		return nil, "", ValidationError("代理地址不能为空")
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return nil, "", errs.New(errs.CodeInvalidParameter, "代理地址格式无效，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080")
+		return nil, "", ValidationError("代理地址格式无效，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "http", "https", "socks5", "socks5h":
 	default:
-		return nil, "", errs.New(errs.CodeInvalidParameter, "代理协议仅支持 http、https、socks5 或 socks5h")
+		return nil, "", ValidationError("代理协议仅支持 http、https、socks5 或 socks5h")
 	}
 	if u.Hostname() == "" {
-		return nil, "", errs.New(errs.CodeInvalidParameter, "代理地址缺少主机名")
+		return nil, "", ValidationError("代理地址缺少主机名")
 	}
 	if port := u.Port(); port != "" {
 		n, convErr := strconv.Atoi(port)
 		if convErr != nil || n < 1 || n > 65535 {
-			return nil, "", errs.New(errs.CodeInvalidParameter, "代理端口无效，范围应为 1-65535")
+			return nil, "", ValidationError("代理端口无效，范围应为 1-65535")
 		}
 	}
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, "", errs.New(errs.CodeInvalidParameter, "代理地址不能包含查询参数或片段")
+		return nil, "", ValidationError("代理地址不能包含查询参数或片段")
 	}
 	u.Scheme = scheme
 	return u, u.String(), nil
@@ -123,7 +126,7 @@ func ValidateGlobalConfig(cfg Config) (Config, error) {
 		NoProxy: normalizeNoProxy(cfg.NoProxy),
 	}
 	if out.Enabled && out.URL == "" {
-		return Config{}, errs.New(errs.CodeInvalidParameter, "启用全局代理时必须填写代理地址")
+		return Config{}, ValidationError("启用全局代理时必须填写代理地址")
 	}
 	if out.URL != "" {
 		_, normURL, err := ValidateURL(out.URL)
@@ -297,7 +300,7 @@ func (m *Manager) TestConnectivity(ctx context.Context, mode, proxyURL, targetUR
 	}
 	tu, err := url.Parse(targetURL)
 	if err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Hostname() == "" {
-		return nil, errs.New(errs.CodeInvalidParameter, "目标检测地址必须为有效的 HTTP(S) URL")
+		return nil, ValidationError("目标检测地址必须为有效的 HTTP(S) URL")
 	}
 
 	normMode, normURL, err := NormalizeChannelProxy(mode, proxyURL)
@@ -343,7 +346,7 @@ func (m *Manager) TestConnectivity(ctx context.Context, mode, proxyURL, targetUR
 
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return nil, errs.New(errs.CodeInvalidParameter, "无法构造探测请求")
+		return nil, ValidationError("无法构造探测请求")
 	}
 	req.Header.Set("User-Agent", "ai-gateway-proxy-probe/1.0")
 

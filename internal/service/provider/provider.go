@@ -139,7 +139,7 @@ func (s *service) FetchModels(ctx context.Context, providerType, baseURL, apiKey
 	}
 	client, err := s.proxyMgr.ClientFor(proxyMode, proxyURL, 0, false)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap(errs.CodeInvalidParameter, err.Error(), err)
 	}
 	var p providers.Provider
 	switch providerType {
@@ -171,7 +171,7 @@ func (s *service) FetchModelsByProviderID(ctx context.Context, id int64) ([]stri
 	}
 	client, err := s.proxyMgr.ClientFor(p.ProxyMode, p.ProxyURL, 0, false)
 	if err != nil {
-		return nil, err
+		return nil, errs.Wrap(errs.CodeInvalidParameter, err.Error(), err)
 	}
 	if p.IsOpenAIOAuth() {
 		if s.oauthSvc == nil {
@@ -291,7 +291,7 @@ func (s *service) normalizeProvider(p *domain.Provider) error {
 	}
 	proxyMode, proxyURL, err := upstreamproxy.NormalizeChannelProxy(p.ProxyMode, p.ProxyURL)
 	if err != nil {
-		return err
+		return errs.Wrap(errs.CodeInvalidParameter, err.Error(), err)
 	}
 	p.ProxyMode = proxyMode
 	p.ProxyURL = proxyURL

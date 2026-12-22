@@ -6,10 +6,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/api/http/middleware"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
-	"ai-gateway/internal/pkg/ginx"
 	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/providergroup"

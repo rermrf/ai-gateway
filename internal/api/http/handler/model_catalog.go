@@ -5,9 +5,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/api/http/middleware"
 	"ai-gateway/internal/errs"
-	"ai-gateway/internal/pkg/ginx"
 )
 
 func catalogGroupID(c *gin.Context) (int64, bool) {

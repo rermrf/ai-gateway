@@ -2,16 +2,26 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/errs"
-	"ai-gateway/internal/pkg/ginx"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/upstreamproxy"
 )
 
 const SettingKeyGlobalProxy = "global_proxy"
+
+func writeProxyError(c *gin.Context, err error) {
+	var invalid upstreamproxy.ValidationError
+	if errors.As(err, &invalid) {
+		ginx.Fail(c, errs.CodeInvalidParameter, invalid.Error())
+		return
+	}
+	ginx.FromErr(c, err)
+}
 
 type proxySettingsResponse struct {
 	Enabled     bool   `json:"enabled"`
@@ -52,7 +62,7 @@ func (h *AdminHandler) UpdateProxySettings(c *gin.Context) {
 		NoProxy: req.NoProxy,
 	})
 	if err != nil {
-		ginx.FromErr(c, err)
+		writeProxyError(c, err)
 		return
 	}
 
@@ -71,7 +81,7 @@ func (h *AdminHandler) UpdateProxySettings(c *gin.Context) {
 
 	if h.proxyMgr != nil {
 		if err := h.proxyMgr.SetGlobalConfig(norm); err != nil {
-			ginx.FromErr(c, err)
+			writeProxyError(c, err)
 			return
 		}
 	}
@@ -115,7 +125,7 @@ func (h *AdminHandler) TestProxySettings(c *gin.Context) {
 
 	res, err := mgr.TestConnectivity(c.Request.Context(), req.Mode, req.ProxyURL, req.TargetURL)
 	if err != nil {
-		ginx.FromErr(c, err)
+		writeProxyError(c, err)
 		return
 	}
 	ginx.OK(c, res)

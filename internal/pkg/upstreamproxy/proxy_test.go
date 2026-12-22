@@ -66,7 +66,8 @@ func TestValidateURLAndMasking(t *testing.T) {
 		"socks5://127.0.0.1:1080#frag",
 	} {
 		_, _, err := ValidateURL(invalid)
-		require.Error(t, err, invalid)
+		var invalidConfig ValidationError
+		require.ErrorAs(t, err, &invalidConfig, invalid)
 	}
 
 	require.Equal(t, "socks5://alice:****@10.0.0.2:1080", MaskURL("socks5://alice:s3cr3t@10.0.0.2:1080"))

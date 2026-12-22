@@ -5,8 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/errs"
-	"ai-gateway/internal/pkg/ginx"
 )
 
 func (h *AdminHandler) userGroupAccess(c *gin.Context) {
