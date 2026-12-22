@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -42,6 +43,7 @@ func TestContextTierBilling(t *testing.T) {
 			rates.EXPECT().Resolve(ctx, log.Model).Return(rate, nil).Times(1)
 			wallet.EXPECT().Deduct(ctx, log, tc.amount).Return(nil)
 			keys.EXPECT().IncrementUsage(ctx, keyID, tc.amount).Return(nil)
+			repo.EXPECT().Transaction(ctx, gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 			repo.EXPECT().Create(ctx, log).Return(nil)
 			require.NoError(t, svc.LogRequest(ctx, log))
 			require.Equal(t, &tc.threshold, log.TierAboveTokens)
@@ -59,5 +61,6 @@ func TestContextCountsCacheOnce(t *testing.T) {
 	flat := domain.ModelRate{PromptPrice: 1, CompletionPrice: 3}
 	price := flat.PriceFor(contextLength(log))
 	require.Zero(t, price.AboveTokens)
-	require.Equal(t, 0.45, charge(price, log.InputTokens, log.OutputTokens))
+	require.NoError(t, domain.NewPriceSnapshot(flat, 1, nil).Apply(log, contextLength(log)))
+	require.Equal(t, 0.45, *log.Cost)
 }

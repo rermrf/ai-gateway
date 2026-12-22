@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"ai-gateway/internal/domain"
@@ -156,7 +157,7 @@ func (s *service) Deduct(ctx context.Context, log *domain.UsageLog, totalCost fl
 		Type:          domain.TransactionTypeDeduct,
 		Amount:        -totalCost,
 		BalanceBefore: balanceBefore,
-		BalanceAfter:  balanceBefore - totalCost,
+		BalanceAfter:  decimal.NewFromFloat(balanceBefore).Sub(decimal.NewFromFloat(totalCost)).InexactFloat64(),
 		ReferenceID:   log.RequestID,
 		Description:   fmt.Sprintf("Usage: %s (In:%d, Out:%d)", log.Model, log.InputTokens, log.OutputTokens),
 	}

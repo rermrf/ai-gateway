@@ -3,7 +3,6 @@ package usage
 
 import (
 	"context"
-	"math"
 
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
@@ -85,56 +84,42 @@ func (s *service) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.D
 	return []domain.DailyUsage{}, nil
 }
 
-// LogRequest 记录请求使用情况。
+// LogRequest 在同一事务中扣减钱包、记录流水、增加密钥用量并写入审计。
 func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
-	if log.UserID > 0 && (log.InputTokens > 0 || log.OutputTokens > 0 || len(log.ToolCalls) > 0) {
-		if err := s.bill(ctx, log); err != nil && log.Background {
+	if log.UserID <= 0 || (log.InputTokens == 0 && log.OutputTokens == 0 && len(log.ToolCalls) == 0) {
+		return s.usageLogRepo.Create(ctx, log)
+	}
+	pricing := log.Pricing
+	if pricing == nil {
+		// 升级前已发出的后台任务没有快照，沿用原有费率查找方式和 1 倍价格。
+		rate, err := s.rates.Resolve(ctx, log.Model)
+		if err != nil {
 			return err
 		}
+		multiplier := 1.0
+		if log.PriceMultiplier != nil {
+			multiplier = *log.PriceMultiplier
+		}
+		pricing = domain.NewPriceSnapshot(rate, multiplier, s.toolPrices)
 	}
-	if err := s.usageLogRepo.Create(ctx, log); err != nil {
-		s.logger.Error("failed to log request usage", logger.Error(err))
+	if err := pricing.Apply(log, contextLength(log)); err != nil {
 		return err
 	}
-	return nil
-}
-
-// 每次调用只取一次价格，钱包、密钥和日志使用同一金额。
-func (s *service) bill(ctx context.Context, log *domain.UsageLog) error {
-	rate, err := s.rates.Resolve(ctx, log.Model)
-	if err != nil {
-		s.logger.Error("failed to resolve usage rate", logger.Error(err))
-		return err
+	cost := *log.Cost
+	if cost == 0 {
+		return s.usageLogRepo.Create(ctx, log)
 	}
-	price := rate.PriceFor(contextLength(log))
-	cost := charge(price, log.InputTokens, log.OutputTokens)
-	if len(log.ToolCalls) > 0 {
-		var units float64
-		for kind, count := range log.ToolCalls {
-			units += math.Round(s.toolPrices[kind]*1e8) * float64(count)
-		}
-		toolCost := units / 1e8
-		log.ToolCost = &toolCost
-		cost = (math.Round(cost*1e8) + units) / 1e8
-	}
-	log.Cost = &cost
-	log.TierAboveTokens = &price.AboveTokens
-	if cost <= 0 {
-		return nil
-	}
-	if err := s.walletSvc.Deduct(ctx, log, cost); err != nil {
-		s.logger.Error("failed to deduct wallet balance", logger.Int64("userID", log.UserID), logger.Error(err))
-		if log.Background {
+	return s.usageLogRepo.Transaction(ctx, func(tx context.Context) error {
+		if err := s.walletSvc.Deduct(tx, log, cost); err != nil {
 			return err
 		}
-	}
-	if log.APIKeyID != nil {
-		if err := s.keys.IncrementUsage(ctx, *log.APIKeyID, cost); err != nil {
-			s.logger.Error("failed to increment api key usage", logger.Int64("keyID", *log.APIKeyID), logger.Error(err))
-			return err
+		if log.APIKeyID != nil {
+			if err := s.keys.IncrementUsage(tx, *log.APIKeyID, cost); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return s.usageLogRepo.Create(tx, log)
+	})
 }
 
 // 上游为 Anthropic 时，缓存读写与普通输入分开上报。它们只参与选档，沿用原有输入计费口径。
@@ -149,11 +134,6 @@ func contextLength(log *domain.UsageLog) int {
 		}
 	}
 	return n
-}
-
-func charge(price domain.RateTier, input, output int) float64 {
-	// 与钱包的 DECIMAL(20,8) 一致，对整次请求的合计费用取整。
-	return math.Round((float64(input)*price.PromptPrice+float64(output)*price.CompletionPrice)*100) / 1e8
 }
 
 // ListLogs 获取日志列表。
