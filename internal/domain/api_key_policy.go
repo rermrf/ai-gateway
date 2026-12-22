@@ -44,17 +44,9 @@ func (k *APIKey) ApplySettings(settings APIKeySettings) error {
 			ips = append(ips, value)
 		}
 	}
-	models := make([]string, 0, len(settings.AllowedModels))
-	seen := make(map[string]bool)
-	for _, raw := range settings.AllowedModels {
-		model := strings.TrimSpace(raw)
-		if model == "" || strings.ContainsAny(model, "*\r\n") {
-			return errs.New(errs.CodeInvalidParameter, "请填写完整的模型 ID，不支持空值或通配符")
-		}
-		if !seen[model] {
-			models = append(models, model)
-			seen[model] = true
-		}
+	models, err := NormalizeAllowedModels(settings.AllowedModels)
+	if err != nil {
+		return err
 	}
 	if !ValidConcurrency(settings.MaxConcurrency) {
 		return errs.New(errs.CodeInvalidParameter, "并发上限必须在 0 至 1000000 之间")
@@ -95,4 +87,25 @@ func (k *APIKey) AllowsIP(ip string) bool {
 		}
 	}
 	return false
+}
+
+// NormalizeAllowedModels 统一密钥与分组的模型白名单，区分省略和显式清空。
+func NormalizeAllowedModels(rawModels []string) ([]string, error) {
+	if rawModels == nil {
+		return nil, nil
+	}
+	models := make([]string, 0, len(rawModels))
+	seen := make(map[string]bool)
+	for _, raw := range rawModels {
+		model := strings.TrimSpace(raw)
+		if model == "" || strings.ContainsAny(model, "*\r\n") {
+			return nil, errs.New(errs.CodeInvalidParameter, "请填写完整的模型 ID，不支持空值或通配符")
+		}
+		if !seen[model] {
+			models = append(models, model)
+			seen[model] = true
+		}
+	}
+
+	return models, nil
 }

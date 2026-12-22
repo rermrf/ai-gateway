@@ -93,21 +93,6 @@ func (mr *MockUserRepositoryMockRecorder) GetByID(arg0, arg1 interface{}) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByID", reflect.TypeOf((*MockUserRepository)(nil).GetByID), arg0, arg1)
 }
 
-// GetByUsername mocks base method.
-func (m *MockUserRepository) GetByUsername(arg0 context.Context, arg1 string) (*domain.User, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByUsername", arg0, arg1)
-	ret0, _ := ret[0].(*domain.User)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetByUsername indicates an expected call of GetByUsername.
-func (mr *MockUserRepositoryMockRecorder) GetByUsername(arg0, arg1 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByUsername", reflect.TypeOf((*MockUserRepository)(nil).GetByUsername), arg0, arg1)
-}
-
 // GetByLinuxDoID mocks base method.
 func (m *MockUserRepository) GetByLinuxDoID(arg0 context.Context, arg1 int64) (*domain.User, error) {
 	m.ctrl.T.Helper()
@@ -121,6 +106,21 @@ func (m *MockUserRepository) GetByLinuxDoID(arg0 context.Context, arg1 int64) (*
 func (mr *MockUserRepositoryMockRecorder) GetByLinuxDoID(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByLinuxDoID", reflect.TypeOf((*MockUserRepository)(nil).GetByLinuxDoID), arg0, arg1)
+}
+
+// GetByUsername mocks base method.
+func (m *MockUserRepository) GetByUsername(arg0 context.Context, arg1 string) (*domain.User, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetByUsername", arg0, arg1)
+	ret0, _ := ret[0].(*domain.User)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetByUsername indicates an expected call of GetByUsername.
+func (mr *MockUserRepositoryMockRecorder) GetByUsername(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByUsername", reflect.TypeOf((*MockUserRepository)(nil).GetByUsername), arg0, arg1)
 }
 
 // List mocks base method.
@@ -295,6 +295,20 @@ func (mr *MockUsageLogRepositoryMockRecorder) List(arg0, arg1, arg2, arg3 interf
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockUsageLogRepository)(nil).List), arg0, arg1, arg2, arg3)
 }
 
+// Transaction mocks base method.
+func (m *MockUsageLogRepository) Transaction(arg0 context.Context, arg1 func(context.Context) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Transaction", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Transaction indicates an expected call of Transaction.
+func (mr *MockUsageLogRepositoryMockRecorder) Transaction(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Transaction", reflect.TypeOf((*MockUsageLogRepository)(nil).Transaction), arg0, arg1)
+}
+
 // MockAPIKeyRepository is a mock of APIKeyRepository interface.
 type MockAPIKeyRepository struct {
 	ctrl     *gomock.Controller
@@ -418,6 +432,20 @@ func (m *MockAPIKeyRepository) ListByUserID(arg0 context.Context, arg1 int64) ([
 func (mr *MockAPIKeyRepositoryMockRecorder) ListByUserID(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByUserID", reflect.TypeOf((*MockAPIKeyRepository)(nil).ListByUserID), arg0, arg1)
+}
+
+// SetAdminConcurrency mocks base method.
+func (m *MockAPIKeyRepository) SetAdminConcurrency(arg0 context.Context, arg1 int64, arg2 int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetAdminConcurrency", arg0, arg1, arg2)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetAdminConcurrency indicates an expected call of SetAdminConcurrency.
+func (mr *MockAPIKeyRepositoryMockRecorder) SetAdminConcurrency(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetAdminConcurrency", reflect.TypeOf((*MockAPIKeyRepository)(nil).SetAdminConcurrency), arg0, arg1, arg2)
 }
 
 // Update mocks base method.

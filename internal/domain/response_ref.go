@@ -5,8 +5,16 @@ import (
 	"time"
 )
 
-// ResponseRef 只保存归属与路由。上游负责保存消息正文。
+// ResponseRef 保存归属、路由和计费快照。上游负责保存消息正文。
 type ResponseRef struct {
+	Pricing            *PriceSnapshot `json:"-"`
+	ProviderGroupID    int64          `json:"providerGroupId"`
+	ProviderGroupName  string         `json:"providerGroupName,omitempty"`
+	SharedKey          string         `json:"-"`
+	StickyHit          bool           `json:"stickyHit"`
+	CapacitySkips      int            `json:"capacitySkips"`
+	Failovers          int            `json:"failovers"`
+	ScheduleMs         int64          `json:"scheduleMs"`
 	ResponseID         string
 	UserID             int64
 	APIKeyID           int64

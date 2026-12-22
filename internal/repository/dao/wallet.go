@@ -90,7 +90,7 @@ func (d *GormWalletDAO) Summary(ctx context.Context, userID *int64) (*WalletSumm
 func (d *GormWalletDAO) GetByUserID(ctx context.Context, userID int64) (*Wallet, error) {
 	var wallet Wallet
 	db := settlementDB(ctx, d.db)
-	if ctx.Value(responseSettlementKey{}) != nil {
+	if ctx.Value(settlementKey{}) != nil {
 		db = db.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	err := db.Where("user_id = ?", userID).First(&wallet).Error
@@ -107,10 +107,12 @@ func (d *GormWalletDAO) Create(ctx context.Context, wallet *Wallet) error {
 func (d *GormWalletDAO) UpdateBalance(ctx context.Context, walletID int64, amount float64) error {
 	// 使用 GORM 的 update 语句原子更新
 	return settlementDB(ctx, d.db).Model(&Wallet{}).Where("id = ?", walletID).
-		UpdateColumn("balance", gorm.Expr("balance + ?", amount)).Error
+		UpdateColumn("balance", gorm.Expr("balance + CAST(? AS DECIMAL(20,8))", moneyString(amount))).Error
 }
 
 func (d *GormWalletDAO) CreateTransaction(ctx context.Context, tx *WalletTransaction) error {
+	tx.ReferenceID = auditText(tx.ReferenceID, 128)
+	tx.Description = auditText(tx.Description, 255)
 	return settlementDB(ctx, d.db).Create(tx).Error
 }
 
@@ -127,28 +129,6 @@ func (d *GormWalletDAO) GetTransactions(ctx context.Context, walletID int64, lim
 	return txs, total, err
 }
 
-func (d *GormWalletDAO) Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
-	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(context.WithValue(ctx, "tx", tx)) // 这里简化处理，实际上 GORM Transaction 内部会自动处理 context 传递
-		// 但由于我们 DAO 方法没有重新从 context 取 tx，而是直接用 d.db，这会导致事务失效。
-		// 正确的做法是每次 DAO 操作都应该基于 context 中的 db (如果有) 或者 d.db。
-		// 由于 GORM 的设计，通常是在 Service 层开启事务，并传入 *gorm.DB 或者封装后的 TransactionManager。
-		// 为了简单起见，这里假设 UpdateBalance 是原子的，如果需要复杂事务（扣费+记录流水），我们需要确保它们在同一个 DB 会话中。
-		// 修正：我们将在 Service 层使用 Transaction 方法，这里只需透传。
-		// 不过为了让 DAO 方法能感知事务，我们需要一种机制。
-		// 常见的 pattern 是：DAO 方法接收 *gorm.DB 参数，或者 Context 携带 *gorm.DB。
-		// GORM 的 WithContext 并不会自动切换 DB 连接。
-		// 鉴于此架构，我们暂时在 Service 层通过 Transaction 方法来保证，但要注意 updateBalance + createTransaction 的原子性。
-	})
+func (d *GormWalletDAO) Transaction(ctx context.Context, fn func(context.Context) error) error {
+	return inSettlement(ctx, d.db, fn)
 }
-
-// 为了支持事务，我们需要让 DAO 的 db 能够被替换，或者方法接受 DB。
-// 这里的 Transaction 实现比较简陋。更健壮的方式是实现一个 TransactionManager。
-// 鉴于 UpdateBalance 是单条 SQL 原子操作，我们主要关注 "扣费" 和 "记录流水" 的一致性。
-// 我们可以在 UpdateBalanceInTx 这种方法中传入 tx。
-// 或者，我们约定 Service 层调用 Transaction 时，传入的 ctx 包含 tx session，
-// 然后我们在 DAO 的 Helper 方法中提取。
-// 但 GORM 官方推荐 db.Transaction(func(tx *gorm.DB) error { ... })
-// 在闭包内使用 tx 进行操作。
-// 为了简化，我们暂时不在 Interface 定义 Transaction，而是留给 Service 层处理，
-// 或者在 DAO 中提供一个 ExecuteInTransaction 方法，闭包传入一个新 DAO (绑定了 tx)。

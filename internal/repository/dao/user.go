@@ -27,12 +27,14 @@ const (
 
 // User 是用户的数据库模型。
 type User struct {
-	ID           int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	Username     string     `gorm:"uniqueIndex;size:64;not null" json:"username"`
-	Email        string     `gorm:"uniqueIndex;size:128;not null" json:"email"`
-	PasswordHash string     `gorm:"size:256;not null" json:"-"`
-	Role         UserRole   `gorm:"type:enum('user','admin');default:'user'" json:"role"`
-	Status       UserStatus `gorm:"type:enum('active','pending','disabled');default:'pending';index" json:"status"`
+	MaxConcurrency       *int       `gorm:"not null;default:0" json:"maxConcurrency"`
+	RestrictPublicGroups bool       `gorm:"not null;default:false" json:"restrictPublicGroups"`
+	ID                   int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	Username             string     `gorm:"uniqueIndex;size:64;not null" json:"username"`
+	Email                string     `gorm:"uniqueIndex;size:128;not null" json:"email"`
+	PasswordHash         string     `gorm:"size:256;not null" json:"-"`
+	Role                 UserRole   `gorm:"type:enum('user','admin');default:'user'" json:"role"`
+	Status               UserStatus `gorm:"type:enum('active','pending','disabled');default:'pending';index" json:"status"`
 	// OAuth 关联
 	LinuxDoID       *int64    `gorm:"uniqueIndex;default:null" json:"linuxdoId"`
 	LinuxDoUsername string    `gorm:"size:64;default:null" json:"linuxdoUsername"`
@@ -69,6 +71,7 @@ func NewGormUserDAO(db *gorm.DB) UserDAO {
 }
 
 func (d *GormUserDAO) Create(ctx context.Context, user *User) error {
+	// 未受限用户通过公开组策略获得访问权，不为每个新用户创建授权行。
 	return d.db.WithContext(ctx).Create(user).Error
 }
 
@@ -78,7 +81,15 @@ func (d *GormUserDAO) Update(ctx context.Context, user *User) error {
 }
 
 func (d *GormUserDAO) Delete(ctx context.Context, id int64) error {
-	return d.db.WithContext(ctx).Delete(&User{}, id).Error
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockGroups(tx); err != nil {
+			return err
+		}
+		if err := tx.Where("user_id=?", id).Delete(&UserProviderGroup{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&User{}, id).Error
+	})
 }
 
 func (d *GormUserDAO) GetByID(ctx context.Context, id int64) (*User, error) {

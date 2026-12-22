@@ -54,12 +54,14 @@ func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
 
 	// 自动迁移表
 	if err := db.AutoMigrate(
+		&dao.ProviderGroup{}, &dao.ProviderGroupMember{}, &dao.UserProviderGroup{},
 		&dao.Provider{},
 		&dao.ProviderOAuthCredential{},
 		&dao.SystemSetting{},
 		&dao.ResponseRef{},
 		&dao.RoutingRule{},
 		&dao.APIKey{},
+		&dao.ConcurrencyGroup{},
 		&dao.LoadBalanceGroup{},
 		&dao.LoadBalanceMember{},
 		&dao.User{},
@@ -75,6 +77,9 @@ func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
 	password, err := bootstrapAdmin(context.Background(), db)
 	if err != nil {
 		return nil, fmt.Errorf("初始化管理员失败: %w", err)
+	}
+	if err := dao.BootstrapProviderGroups(context.Background(), db); err != nil {
+		return nil, fmt.Errorf("初始化供应商分组失败: %w", err)
 	}
 	if password != "" {
 		// 独立输出到启动日志，避免 log.level=error 时丢失唯一一次初始密码提示。

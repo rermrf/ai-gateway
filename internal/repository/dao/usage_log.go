@@ -3,6 +3,7 @@ package dao
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -10,36 +11,50 @@ import (
 
 // UsageLog 是使用记录的数据库模型。
 type UsageLog struct {
-	ToolCalls        map[string]int `gorm:"type:json;serializer:json" json:"toolCalls,omitempty"`
-	ToolCost         *float64       `gorm:"type:decimal(20,8)" json:"toolCost,omitempty"`
-	TierAboveTokens  *int           `json:"tierAboveTokens,omitempty"`
-	Cost             *float64       `gorm:"type:decimal(20,8)" json:"cost,omitempty"`
-	ID               int64          `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID           int64          `gorm:"index;not null" json:"userId"`
-	APIKeyID         *int64         `gorm:"index" json:"apiKeyId,omitempty"`
-	APIKeyName       string         `gorm:"size:64" json:"apiKeyName,omitempty"`
-	APIKeyMasked     string         `gorm:"size:32" json:"apiKeyMasked,omitempty"`
-	ChannelID        int64          `json:"channelId,omitempty"`
-	ChannelName      string         `gorm:"size:64" json:"channelName,omitempty"`
-	ReasoningEffort  string         `gorm:"size:32" json:"reasoningEffort,omitempty"`
-	ThinkingMode     string         `gorm:"size:16" json:"thinkingMode,omitempty"`
-	ThinkingBudget   int            `json:"thinkingBudget,omitempty"`
-	CachedTokens     *int           `json:"cachedTokens,omitempty"`
-	CacheWriteTokens *int           `json:"cacheWriteTokens,omitempty"`
-	FirstTokenMs     *int           `json:"firstTokenMs,omitempty"`
-	IsStream         *bool          `json:"isStream,omitempty"`
-	ErrorMessage     string         `gorm:"size:256" json:"errorMessage,omitempty"`
-	Model            string         `gorm:"size:64" json:"model"`
-	ClientProtocol   string         `gorm:"size:32" json:"clientProtocol,omitempty"`
-	Provider         string         `gorm:"size:32" json:"provider"`
-	InputTokens      int            `gorm:"default:0" json:"inputTokens"`
-	OutputTokens     int            `gorm:"default:0" json:"outputTokens"`
-	LatencyMs        int            `gorm:"" json:"latencyMs"`
-	StatusCode       int            `gorm:"" json:"statusCode"`
-	ClientIP         string         `gorm:"size:45;index" json:"clientIp"`
-	UserAgent        string         `gorm:"size:512" json:"userAgent"`
-	RequestID        string         `gorm:"size:64" json:"requestId"`
-	CreatedAt        time.Time      `gorm:"autoCreateTime;index" json:"createdAt"`
+	PriceMultiplier   *float64       `gorm:"type:decimal(12,6)" json:"priceMultiplier,omitempty"`
+	InputUnitPrice    *float64       `gorm:"type:decimal(20,8)" json:"inputUnitPrice,omitempty"`
+	OutputUnitPrice   *float64       `gorm:"type:decimal(20,8)" json:"outputUnitPrice,omitempty"`
+	BaseCost          *float64       `gorm:"type:decimal(28,14)" json:"baseCost,omitempty"`
+	InputCost         *float64       `gorm:"type:decimal(28,14)" json:"inputCost,omitempty"`
+	OutputCost        *float64       `gorm:"type:decimal(28,14)" json:"outputCost,omitempty"`
+	ProviderGroupID   int64          `json:"providerGroupId" gorm:"not null;default:0;index"`
+	ProviderGroupName string         `json:"providerGroupName,omitempty" gorm:"size:64"`
+	SharedKey         string         `json:"-" gorm:"size:80"`
+	RecordedAt        *time.Time     `gorm:"index" json:"-"`
+	StickyHit         bool           `json:"stickyHit"`
+	CapacitySkips     int            `json:"capacitySkips"`
+	Failovers         int            `json:"failovers"`
+	ScheduleMs        int64          `json:"scheduleMs"`
+	ToolCalls         map[string]int `gorm:"type:json;serializer:json" json:"toolCalls,omitempty"`
+	ToolCost          *float64       `gorm:"type:decimal(20,8)" json:"toolCost,omitempty"`
+	TierAboveTokens   *int           `json:"tierAboveTokens,omitempty"`
+	Cost              *float64       `gorm:"type:decimal(20,8)" json:"cost,omitempty"`
+	ID                int64          `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID            int64          `gorm:"index;not null" json:"userId"`
+	APIKeyID          *int64         `gorm:"index" json:"apiKeyId,omitempty"`
+	APIKeyName        string         `gorm:"size:64" json:"apiKeyName,omitempty"`
+	APIKeyMasked      string         `gorm:"size:32" json:"apiKeyMasked,omitempty"`
+	ChannelID         int64          `json:"channelId,omitempty"`
+	ChannelName       string         `gorm:"size:64" json:"channelName,omitempty"`
+	ReasoningEffort   string         `gorm:"size:32" json:"reasoningEffort,omitempty"`
+	ThinkingMode      string         `gorm:"size:16" json:"thinkingMode,omitempty"`
+	ThinkingBudget    int            `json:"thinkingBudget,omitempty"`
+	CachedTokens      *int           `json:"cachedTokens,omitempty"`
+	CacheWriteTokens  *int           `json:"cacheWriteTokens,omitempty"`
+	FirstTokenMs      *int           `json:"firstTokenMs,omitempty"`
+	IsStream          *bool          `json:"isStream,omitempty"`
+	ErrorMessage      string         `gorm:"size:256" json:"errorMessage,omitempty"`
+	Model             string         `gorm:"size:255" json:"model"`
+	ClientProtocol    string         `gorm:"size:32" json:"clientProtocol,omitempty"`
+	Provider          string         `gorm:"size:32" json:"provider"`
+	InputTokens       int            `gorm:"default:0" json:"inputTokens"`
+	OutputTokens      int            `gorm:"default:0" json:"outputTokens"`
+	LatencyMs         int            `gorm:"" json:"latencyMs"`
+	StatusCode        int            `gorm:"" json:"statusCode"`
+	ClientIP          string         `gorm:"size:45;index" json:"clientIp"`
+	UserAgent         string         `gorm:"size:512" json:"userAgent"`
+	RequestID         string         `gorm:"size:64" json:"requestId"`
+	CreatedAt         time.Time      `gorm:"autoCreateTime;index" json:"createdAt"`
 }
 
 // TableName 返回 UsageLog 的表名。
@@ -75,6 +90,7 @@ type LeaderboardEntry struct {
 
 // UsageLogDAO 定义使用记录的数据访问操作。
 type UsageLogDAO interface {
+	Transaction(ctx context.Context, fn func(context.Context) error) error
 	Create(ctx context.Context, log *UsageLog) error
 	GetStatsByUserID(ctx context.Context, userID int64) (*UsageStats, error)
 	GetDailyUsageByUserID(ctx context.Context, userID int64, days int) ([]DailyUsage, error)
@@ -96,7 +112,25 @@ func NewGormUsageLogDAO(db *gorm.DB) UsageLogDAO {
 	return &GormUsageLogDAO{db: db}
 }
 
+// 审计元数据来自客户端及上游，按字段长度保存，避免长文本使整笔结算回滚。
+func auditText(text string, limit int) string {
+	text = strings.ToValidUTF8(text, "�")
+	for i := range text {
+		if limit == 0 {
+			return text[:i]
+		}
+		limit--
+	}
+	return text
+}
+
 func (d *GormUsageLogDAO) Create(ctx context.Context, log *UsageLog) error {
+	log.UserAgent = auditText(log.UserAgent, 512)
+	log.RequestID = auditText(log.RequestID, 64)
+	log.ErrorMessage = auditText(log.ErrorMessage, 256)
+	log.Model = auditText(log.Model, 255)
+	now := time.Now()
+	log.RecordedAt = &now
 	return settlementDB(ctx, d.db).Create(log).Error
 }
 
@@ -163,7 +197,7 @@ func (d *GormUsageLogDAO) List(ctx context.Context, page, pageSize int, filters 
 		query = query.Where("api_key_id = ?", apiKeyID)
 	}
 
-	for _, column := range []string{"model", "channel_name", "reasoning_effort", "status_code"} {
+	for _, column := range []string{"provider_group_id", "model", "channel_name", "reasoning_effort", "status_code"} {
 		if value, ok := filters[column]; ok {
 			query = query.Where(column+" = ?", value)
 		}

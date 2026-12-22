@@ -12,6 +12,7 @@ import (
 
 // APIKeyRepository 定义 API 密钥的存储库接口。
 type APIKeyRepository interface {
+	SetAdminConcurrency(ctx context.Context, keyID int64, limit int) error
 	Create(ctx context.Context, key *domain.APIKey) error
 	Update(ctx context.Context, key *domain.APIKey) error
 	Delete(ctx context.Context, id int64) error
@@ -41,19 +42,22 @@ func NewAPIKeyRepository(apiKeyDAO dao.APIKeyDAO, cache cache.APIKeyCache) APIKe
 // toDAO 将 domain.APIKey 转换为 dao.APIKey。
 func (r *apiKeyRepository) toDAO(key *domain.APIKey) *dao.APIKey {
 	return &dao.APIKey{
-		ID:            key.ID,
-		UserID:        key.UserID,
-		Key:           key.Key,
-		KeyHash:       key.KeyHash,
-		Name:          key.Name,
-		Enabled:       &key.Enabled,
-		Quota:         key.Quota,
-		AllowedIPs:    key.AllowedIPs,
-		AllowedModels: key.AllowedModels,
-		UsedAmount:    key.UsedAmount,
-		ExpiresAt:     key.ExpiresAt,
-		LastUsedAt:    key.LastUsedAt,
-		CreatedAt:     key.CreatedAt,
+		ID:                  key.ID,
+		ProviderGroupID:     key.ProviderGroupID,
+		MaxConcurrency:      key.MaxConcurrency,
+		AdminMaxConcurrency: key.AdminMaxConcurrency,
+		UserID:              key.UserID,
+		Key:                 key.Key,
+		KeyHash:             key.KeyHash,
+		Name:                key.Name,
+		Enabled:             &key.Enabled,
+		Quota:               key.Quota,
+		AllowedIPs:          key.AllowedIPs,
+		AllowedModels:       key.AllowedModels,
+		UsedAmount:          key.UsedAmount,
+		ExpiresAt:           key.ExpiresAt,
+		LastUsedAt:          key.LastUsedAt,
+		CreatedAt:           key.CreatedAt,
 	}
 }
 
@@ -63,19 +67,23 @@ func (r *apiKeyRepository) toDomain(key *dao.APIKey) *domain.APIKey {
 		return nil
 	}
 	return &domain.APIKey{
-		ID:            key.ID,
-		UserID:        key.UserID,
-		Key:           key.Key,
-		KeyHash:       key.KeyHash,
-		Name:          key.Name,
-		Enabled:       key.Enabled != nil && *key.Enabled,
-		Quota:         key.Quota,
-		AllowedIPs:    key.AllowedIPs,
-		AllowedModels: key.AllowedModels,
-		UsedAmount:    key.UsedAmount,
-		ExpiresAt:     key.ExpiresAt,
-		LastUsedAt:    key.LastUsedAt,
-		CreatedAt:     key.CreatedAt,
+		UserMaxConcurrency:  key.UserMaxConcurrency,
+		ID:                  key.ID,
+		ProviderGroupID:     key.ProviderGroupID,
+		MaxConcurrency:      key.MaxConcurrency,
+		AdminMaxConcurrency: key.AdminMaxConcurrency,
+		UserID:              key.UserID,
+		Key:                 key.Key,
+		KeyHash:             key.KeyHash,
+		Name:                key.Name,
+		Enabled:             key.Enabled != nil && *key.Enabled,
+		Quota:               key.Quota,
+		AllowedIPs:          key.AllowedIPs,
+		AllowedModels:       key.AllowedModels,
+		UsedAmount:          key.UsedAmount,
+		ExpiresAt:           key.ExpiresAt,
+		LastUsedAt:          key.LastUsedAt,
+		CreatedAt:           key.CreatedAt,
 	}
 }
 
@@ -171,6 +179,10 @@ func (r *apiKeyRepository) Validate(ctx context.Context, key string) (bool, *dom
 	}
 
 	return true, domainKey, nil
+}
+
+func (r *apiKeyRepository) SetAdminConcurrency(ctx context.Context, keyID int64, limit int) error {
+	return r.dao.SetAdminConcurrency(ctx, keyID, limit)
 }
 
 func (r *apiKeyRepository) UpdateLastUsed(ctx context.Context, id int64) error {

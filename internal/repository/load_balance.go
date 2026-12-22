@@ -10,6 +10,10 @@ import (
 
 // LoadBalanceRepository 定义负载均衡的存储库接口。
 type LoadBalanceRepository interface {
+	SetStickyEnabled(ctx context.Context, id int64, enabled bool) error
+	ListConcurrencyGroups(ctx context.Context) ([]domain.ConcurrencyGroup, error)
+	SaveConcurrencyGroup(ctx context.Context, group *domain.ConcurrencyGroup) error
+	DeleteConcurrencyGroup(ctx context.Context, id int64) error
 	CreateGroup(ctx context.Context, group *domain.LoadBalanceGroup) error
 	UpdateGroup(ctx context.Context, group *domain.LoadBalanceGroup) error
 	DeleteGroup(ctx context.Context, id int64) error
@@ -34,14 +38,29 @@ func NewLoadBalanceRepository(loadBalanceDAO dao.LoadBalanceDAO) LoadBalanceRepo
 
 // toDAOGroup 将 domain.LoadBalanceGroup 转换为 dao.LoadBalanceGroup
 func (r *loadBalanceRepository) toDAOGroup(g *domain.LoadBalanceGroup) *dao.LoadBalanceGroup {
+	var members []dao.LoadBalanceMember
+	if g.Members != nil {
+		members = make([]dao.LoadBalanceMember, len(g.Members))
+		for i := range g.Members {
+			members[i] = *r.toDAOMember(&g.Members[i])
+		}
+	}
 	return &dao.LoadBalanceGroup{
-		ID:           g.ID,
-		Name:         g.Name,
-		ModelPattern: g.ModelPattern,
-		Strategy:     g.Strategy,
-		Enabled:      g.Enabled,
-		CreatedAt:    g.CreatedAt,
-		UpdatedAt:    g.UpdatedAt,
+		Members:           members,
+		ID:                g.ID,
+		Name:              g.Name,
+		ProviderGroupID:   g.ProviderGroupID,
+		InheritProviders:  g.InheritProviders,
+		ModelPattern:      g.ModelPattern,
+		StickyEnabled:     g.StickyEnabled,
+		StickyMode:        g.StickyMode,
+		StickyScope:       g.StickyScope,
+		StickyMaxLifetime: g.StickyMaxLifetime,
+		StickyTTL:         g.StickyTTL,
+		Strategy:          g.Strategy,
+		Enabled:           g.Enabled,
+		CreatedAt:         g.CreatedAt,
+		UpdatedAt:         g.UpdatedAt,
 	}
 }
 
@@ -51,13 +70,20 @@ func (r *loadBalanceRepository) toDomainGroup(g *dao.LoadBalanceGroup) *domain.L
 		return nil
 	}
 	return &domain.LoadBalanceGroup{
-		ID:           g.ID,
-		Name:         g.Name,
-		ModelPattern: g.ModelPattern,
-		Strategy:     g.Strategy,
-		Enabled:      g.Enabled,
-		CreatedAt:    g.CreatedAt,
-		UpdatedAt:    g.UpdatedAt,
+		ID:                g.ID,
+		Name:              g.Name,
+		ProviderGroupID:   g.ProviderGroupID,
+		InheritProviders:  g.InheritProviders,
+		ModelPattern:      g.ModelPattern,
+		StickyEnabled:     g.StickyEnabled,
+		StickyMode:        g.StickyMode,
+		StickyScope:       g.StickyScope,
+		StickyMaxLifetime: g.StickyMaxLifetime,
+		StickyTTL:         g.StickyTTL,
+		Strategy:          g.Strategy,
+		Enabled:           g.Enabled,
+		CreatedAt:         g.CreatedAt,
+		UpdatedAt:         g.UpdatedAt,
 	}
 }
 
@@ -161,4 +187,28 @@ func (r *loadBalanceRepository) GetMembers(ctx context.Context, groupID int64) (
 		members[i] = *r.toDomainMember(&m)
 	}
 	return members, nil
+}
+
+func (r *loadBalanceRepository) ListConcurrencyGroups(ctx context.Context) ([]domain.ConcurrencyGroup, error) {
+	rows, err := r.dao.ListConcurrencyGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups := make([]domain.ConcurrencyGroup, len(rows))
+	for i, row := range rows {
+		groups[i] = domain.ConcurrencyGroup(row)
+	}
+	return groups, nil
+}
+
+func (r *loadBalanceRepository) SaveConcurrencyGroup(ctx context.Context, g *domain.ConcurrencyGroup) error {
+	return r.dao.SaveConcurrencyGroup(ctx, (*dao.ConcurrencyGroup)(g))
+}
+
+func (r *loadBalanceRepository) DeleteConcurrencyGroup(ctx context.Context, id int64) error {
+	return r.dao.DeleteConcurrencyGroup(ctx, id)
+}
+
+func (r *loadBalanceRepository) SetStickyEnabled(ctx context.Context, id int64, enabled bool) error {
+	return r.dao.SetStickyEnabled(ctx, id, enabled)
 }

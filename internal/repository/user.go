@@ -38,17 +38,19 @@ func (r *userRepository) toDAO(user *domain.User) *dao.User {
 		linuxDoID = &user.LinuxDoID
 	}
 	return &dao.User{
-		ID:              user.ID,
-		Username:        user.Username,
-		Email:           user.Email,
-		PasswordHash:    user.PasswordHash,
-		Role:            dao.UserRole(user.Role),
-		Status:          dao.UserStatus(user.Status),
-		LinuxDoID:       linuxDoID,
-		LinuxDoUsername: user.LinuxDoUsername,
-		AvatarURL:       user.AvatarURL,
-		CreatedAt:       user.CreatedAt,
-		UpdatedAt:       user.UpdatedAt,
+		ID:                   user.ID,
+		RestrictPublicGroups: user.RestrictPublicGroups,
+		MaxConcurrency:       user.MaxConcurrency,
+		Username:             user.Username,
+		Email:                user.Email,
+		PasswordHash:         user.PasswordHash,
+		Role:                 dao.UserRole(user.Role),
+		Status:               dao.UserStatus(user.Status),
+		LinuxDoID:            linuxDoID,
+		LinuxDoUsername:      user.LinuxDoUsername,
+		AvatarURL:            user.AvatarURL,
+		CreatedAt:            user.CreatedAt,
+		UpdatedAt:            user.UpdatedAt,
 	}
 }
 
@@ -62,17 +64,19 @@ func (r *userRepository) toDomain(user *dao.User) *domain.User {
 		linuxDoID = *user.LinuxDoID
 	}
 	return &domain.User{
-		ID:              user.ID,
-		Username:        user.Username,
-		Email:           user.Email,
-		PasswordHash:    user.PasswordHash,
-		Role:            domain.UserRole(user.Role),
-		Status:          domain.UserStatus(user.Status),
-		LinuxDoID:       linuxDoID,
-		LinuxDoUsername: user.LinuxDoUsername,
-		AvatarURL:       user.AvatarURL,
-		CreatedAt:       user.CreatedAt,
-		UpdatedAt:       user.UpdatedAt,
+		ID:                   user.ID,
+		RestrictPublicGroups: user.RestrictPublicGroups,
+		MaxConcurrency:       user.MaxConcurrency,
+		Username:             user.Username,
+		Email:                user.Email,
+		PasswordHash:         user.PasswordHash,
+		Role:                 domain.UserRole(user.Role),
+		Status:               domain.UserStatus(user.Status),
+		LinuxDoID:            linuxDoID,
+		LinuxDoUsername:      user.LinuxDoUsername,
+		AvatarURL:            user.AvatarURL,
+		CreatedAt:            user.CreatedAt,
+		UpdatedAt:            user.UpdatedAt,
 	}
 }
 

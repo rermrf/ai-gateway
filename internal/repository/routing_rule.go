@@ -37,15 +37,16 @@ func NewRoutingRuleRepository(routingRuleDAO dao.RoutingRuleDAO, cache cache.Rou
 // toDAO 将 domain.RoutingRule 转换为 dao.RoutingRule
 func (r *routingRuleRepository) toDAO(rule *domain.RoutingRule) *dao.RoutingRule {
 	return &dao.RoutingRule{
-		ID:           rule.ID,
-		RuleType:     rule.RuleType,
-		Pattern:      rule.Pattern,
-		ProviderName: rule.ProviderName,
-		ActualModel:  rule.ActualModel,
-		Priority:     rule.Priority,
-		Enabled:      rule.Enabled,
-		CreatedAt:    rule.CreatedAt,
-		UpdatedAt:    rule.UpdatedAt,
+		ID:              rule.ID,
+		ProviderGroupID: rule.ProviderGroupID,
+		RuleType:        rule.RuleType,
+		Pattern:         rule.Pattern,
+		ProviderName:    rule.ProviderName,
+		ActualModel:     rule.ActualModel,
+		Priority:        rule.Priority,
+		Enabled:         rule.Enabled,
+		CreatedAt:       rule.CreatedAt,
+		UpdatedAt:       rule.UpdatedAt,
 	}
 }
 
@@ -55,15 +56,16 @@ func (r *routingRuleRepository) toDomain(rule *dao.RoutingRule) *domain.RoutingR
 		return nil
 	}
 	return &domain.RoutingRule{
-		ID:           rule.ID,
-		RuleType:     rule.RuleType,
-		Pattern:      rule.Pattern,
-		ProviderName: rule.ProviderName,
-		ActualModel:  rule.ActualModel,
-		Priority:     rule.Priority,
-		Enabled:      rule.Enabled,
-		CreatedAt:    rule.CreatedAt,
-		UpdatedAt:    rule.UpdatedAt,
+		ID:              rule.ID,
+		ProviderGroupID: rule.ProviderGroupID,
+		RuleType:        rule.RuleType,
+		Pattern:         rule.Pattern,
+		ProviderName:    rule.ProviderName,
+		ActualModel:     rule.ActualModel,
+		Priority:        rule.Priority,
+		Enabled:         rule.Enabled,
+		CreatedAt:       rule.CreatedAt,
+		UpdatedAt:       rule.UpdatedAt,
 	}
 }
 
@@ -74,7 +76,6 @@ func (r *routingRuleRepository) Create(ctx context.Context, rule *domain.Routing
 	}
 	rule.ID = daoRule.ID
 	rule.CreatedAt = daoRule.CreatedAt
-	rule.UpdatedAt = daoRule.UpdatedAt
 	rule.UpdatedAt = daoRule.UpdatedAt
 
 	if r.cache != nil {
@@ -114,6 +115,11 @@ func (r *routingRuleRepository) List(ctx context.Context) ([]domain.RoutingRule,
 		}
 	}
 
+	return r.ListFresh(ctx)
+}
+
+// ListFresh 保证配置重载不依赖上一次成功失效的缓存版本。
+func (r *routingRuleRepository) ListFresh(ctx context.Context) ([]domain.RoutingRule, error) {
 	daoRules, err := r.dao.List(ctx)
 	if err != nil {
 		return nil, err
@@ -122,6 +128,9 @@ func (r *routingRuleRepository) List(ctx context.Context) ([]domain.RoutingRule,
 	rules := make([]domain.RoutingRule, len(daoRules))
 	for i, rule := range daoRules {
 		rules[i] = *r.toDomain(&rule)
+	}
+	if r.cache != nil {
+		_ = r.cache.SetAll(ctx, rules)
 	}
 	return rules, nil
 }

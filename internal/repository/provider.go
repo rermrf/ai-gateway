@@ -42,22 +42,25 @@ func (r *providerRepository) toDAO(p *domain.Provider) *dao.Provider {
 	policyJSON, _ := json.Marshal(p.HeaderPolicy)
 	authType := p.EffectiveAuthType()
 	return &dao.Provider{
-		ID:             p.ID,
-		Name:           p.Name,
-		Type:           p.Type,
-		AuthType:       authType,
-		OpenAIProtocol: p.OpenAIProtocol,
-		APIKey:         p.APIKey,
-		BaseURL:        p.BaseURL,
-		ProxyMode:      p.EffectiveProxyMode(),
-		ProxyURL:       p.ProxyURL,
-		Models:         string(modelsJSON),
-		HeaderPolicy:   string(policyJSON),
-		TimeoutMs:      p.TimeoutMs,
-		IsDefault:      p.IsDefault,
-		Enabled:        p.Enabled,
-		CreatedAt:      p.CreatedAt,
-		UpdatedAt:      p.UpdatedAt,
+		ProviderGroupIDs:   p.ProviderGroupIDs,
+		ID:                 p.ID,
+		Name:               p.Name,
+		Type:               p.Type,
+		AuthType:           authType,
+		OpenAIProtocol:     p.OpenAIProtocol,
+		APIKey:             p.APIKey,
+		BaseURL:            p.BaseURL,
+		ProxyMode:          p.EffectiveProxyMode(),
+		ProxyURL:           p.ProxyURL,
+		Models:             string(modelsJSON),
+		HeaderPolicy:       string(policyJSON),
+		MaxConcurrency:     p.MaxConcurrency,
+		ConcurrencyGroupID: p.ConcurrencyGroupID,
+		TimeoutMs:          p.TimeoutMs,
+		IsDefault:          p.IsDefault,
+		Enabled:            p.Enabled,
+		CreatedAt:          p.CreatedAt,
+		UpdatedAt:          p.UpdatedAt,
 	}
 }
 
@@ -84,22 +87,24 @@ func (r *providerRepository) toDomain(p *dao.Provider) *domain.Provider {
 		proxyMode = domain.ProxyModeGlobal
 	}
 	return &domain.Provider{
-		ID:             p.ID,
-		Name:           p.Name,
-		Type:           p.Type,
-		AuthType:       authType,
-		OpenAIProtocol: p.OpenAIProtocol,
-		APIKey:         p.APIKey,
-		BaseURL:        p.BaseURL,
-		ProxyMode:      proxyMode,
-		ProxyURL:       p.ProxyURL,
-		Models:         models,
-		HeaderPolicy:   policy,
-		TimeoutMs:      p.TimeoutMs,
-		IsDefault:      p.IsDefault,
-		Enabled:        p.Enabled,
-		CreatedAt:      p.CreatedAt,
-		UpdatedAt:      p.UpdatedAt,
+		ID:                 p.ID,
+		Name:               p.Name,
+		Type:               p.Type,
+		AuthType:           authType,
+		OpenAIProtocol:     p.OpenAIProtocol,
+		APIKey:             p.APIKey,
+		BaseURL:            p.BaseURL,
+		ProxyMode:          proxyMode,
+		ProxyURL:           p.ProxyURL,
+		Models:             models,
+		HeaderPolicy:       policy,
+		MaxConcurrency:     p.MaxConcurrency,
+		ConcurrencyGroupID: p.ConcurrencyGroupID,
+		TimeoutMs:          p.TimeoutMs,
+		IsDefault:          p.IsDefault,
+		Enabled:            p.Enabled,
+		CreatedAt:          p.CreatedAt,
+		UpdatedAt:          p.UpdatedAt,
 	}
 }
 
@@ -157,6 +162,11 @@ func (r *providerRepository) List(ctx context.Context) ([]domain.Provider, error
 		}
 	}
 
+	return r.ListFresh(ctx)
+}
+
+// ListFresh 重载调度配置时直接读取数据库，避免 Redis 故障期间遗留的旧缓存覆盖并发限制。
+func (r *providerRepository) ListFresh(ctx context.Context) ([]domain.Provider, error) {
 	daoProviders, err := r.dao.List(ctx)
 	if err != nil {
 		return nil, err

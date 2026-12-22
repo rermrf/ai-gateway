@@ -31,7 +31,7 @@ func NewRedisRoutingRuleCache(client redis.Cmdable) RoutingRuleCache {
 }
 
 func (c *redisRoutingRuleCache) key() string {
-	return "cache:routing_rules:all"
+	return "cache:routing_rules:all:v2"
 }
 
 func (c *redisRoutingRuleCache) GetAll(ctx context.Context) ([]domain.RoutingRule, bool) {

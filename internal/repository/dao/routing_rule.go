@@ -10,15 +10,16 @@ import (
 
 // RoutingRule 是路由规则的数据库模型。
 type RoutingRule struct {
-	ID           int64     `gorm:"primaryKey;autoIncrement"`
-	RuleType     string    `gorm:"size:16;not null;index"` // exact, prefix, wildcard
-	Pattern      string    `gorm:"size:128;not null;index"`
-	ProviderName string    `gorm:"size:64;not null"`
-	ActualModel  string    `gorm:"size:128"`
-	Priority     int       `gorm:"default:0;index"`
-	Enabled      bool      `gorm:"default:true;index"`
-	CreatedAt    time.Time `gorm:"autoCreateTime"`
-	UpdatedAt    time.Time `gorm:"autoUpdateTime"`
+	ProviderGroupID int64     `json:"providerGroupId" gorm:"not null;default:0;index"`
+	ID              int64     `gorm:"primaryKey;autoIncrement"`
+	RuleType        string    `gorm:"size:16;not null;index"` // exact, prefix, wildcard
+	Pattern         string    `gorm:"size:128;not null;index"`
+	ProviderName    string    `gorm:"size:64;not null"`
+	ActualModel     string    `gorm:"size:128"`
+	Priority        int       `gorm:"default:0;index"`
+	Enabled         bool      `gorm:"default:true;index"`
+	CreatedAt       time.Time `gorm:"autoCreateTime"`
+	UpdatedAt       time.Time `gorm:"autoUpdateTime"`
 }
 
 // TableName 返回 RoutingRule 的表名。
@@ -48,11 +49,11 @@ func NewGormRoutingRuleDAO(db *gorm.DB) RoutingRuleDAO {
 }
 
 func (d *GormRoutingRuleDAO) Create(ctx context.Context, r *RoutingRule) error {
-	return d.db.WithContext(ctx).Create(r).Error
+	return d.save(ctx, r, true)
 }
 
 func (d *GormRoutingRuleDAO) Update(ctx context.Context, r *RoutingRule) error {
-	return d.db.WithContext(ctx).Save(r).Error
+	return d.save(ctx, r, false)
 }
 
 func (d *GormRoutingRuleDAO) Delete(ctx context.Context, id int64) error {
@@ -71,8 +72,7 @@ func (d *GormRoutingRuleDAO) GetByID(ctx context.Context, id int64) (*RoutingRul
 func (d *GormRoutingRuleDAO) List(ctx context.Context) ([]RoutingRule, error) {
 	var rules []RoutingRule
 	err := d.db.WithContext(ctx).
-		Where("enabled = ?", true).
-		Order("priority DESC").
+		Order("priority DESC, id").
 		Find(&rules).Error
 	return rules, err
 }
@@ -80,7 +80,7 @@ func (d *GormRoutingRuleDAO) List(ctx context.Context) ([]RoutingRule, error) {
 func (d *GormRoutingRuleDAO) FindByPattern(ctx context.Context, pattern string) (*RoutingRule, error) {
 	var r RoutingRule
 	err := d.db.WithContext(ctx).
-		Where("pattern = ? AND rule_type = ? AND enabled = ?", pattern, "exact", true).
+		Where("provider_group_id = 0 AND pattern = ? AND rule_type = ? AND enabled = ?", pattern, "exact", true).
 		First(&r).Error
 	if err == gorm.ErrRecordNotFound {
 		return nil, nil
@@ -91,10 +91,34 @@ func (d *GormRoutingRuleDAO) FindByPattern(ctx context.Context, pattern string) 
 func (d *GormRoutingRuleDAO) FindPrefixRules(ctx context.Context) ([]RoutingRule, error) {
 	var rules []RoutingRule
 	err := d.db.WithContext(ctx).
-		Where("rule_type = ? AND enabled = ?", "prefix", true).
+		Where("provider_group_id = 0 AND rule_type = ? AND enabled = ?", "prefix", true).
 		Order("priority DESC, LENGTH(pattern) DESC").
 		Find(&rules).Error
 	return rules, err
 }
 
 var _ RoutingRuleDAO = (*GormRoutingRuleDAO)(nil)
+
+func (d *GormRoutingRuleDAO) save(ctx context.Context, r *RoutingRule, create bool) error {
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if r.ProviderGroupID > 0 {
+			if err := lockGroup(tx, r.ProviderGroupID); err != nil {
+				return err
+			}
+			if err := verifyGroupMember(tx, r.ProviderGroupID, r.ProviderName); err != nil {
+				return err
+			}
+		}
+		if create {
+			enabled := r.Enabled
+			if err := tx.Create(r).Error; err != nil {
+				return err
+			}
+			if !enabled {
+				return tx.Model(r).Update("enabled", false).Error
+			}
+			return nil
+		}
+		return tx.Model(r).Select("ProviderGroupID", "RuleType", "Pattern", "ProviderName", "ActualModel", "Priority", "Enabled").Updates(r).Error
+	})
+}

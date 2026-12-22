@@ -6,23 +6,33 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"ai-gateway/internal/domain"
 )
 
 // ResponseRef 使用二进制主键，避免 MySQL 默认排序规则将不同大小写的 ID 当作同一条。
 type ResponseRef struct {
-	ResponseID         string    `gorm:"type:varbinary(191);primaryKey"`
-	UserID             int64     `gorm:"not null"`
-	APIKeyID           int64     `gorm:"not null"`
-	Model              string    `gorm:"size:255;not null"`
-	ActualModel        string    `gorm:"size:255;not null"`
-	ChannelID          int64     `gorm:"not null"`
-	ChannelName        string    `gorm:"size:64"`
-	ChannelFingerprint string    `gorm:"size:64;not null"`
-	RequestID          string    `gorm:"size:64"`
-	IsStream           bool      `gorm:"not null"`
-	Pending            bool      `gorm:"index:idx_response_poll;not null"`
-	NextPoll           time.Time `gorm:"index:idx_response_poll;not null"`
-	CreatedAt          time.Time `gorm:"index"`
+	Pricing            *domain.PriceSnapshot `gorm:"type:json;serializer:json" json:"-"`
+	ProviderGroupID    int64                 `json:"providerGroupId" gorm:"not null;default:0;index"`
+	ProviderGroupName  string                `json:"providerGroupName,omitempty" gorm:"size:64"`
+	SharedKey          string                `json:"-" gorm:"size:80"`
+	StickyHit          bool                  `json:"stickyHit"`
+	CapacitySkips      int                   `json:"capacitySkips"`
+	Failovers          int                   `json:"failovers"`
+	ScheduleMs         int64                 `json:"scheduleMs"`
+	ResponseID         string                `gorm:"type:varbinary(191);primaryKey"`
+	UserID             int64                 `gorm:"not null"`
+	APIKeyID           int64                 `gorm:"not null"`
+	Model              string                `gorm:"size:255;not null"`
+	ActualModel        string                `gorm:"size:255;not null"`
+	ChannelID          int64                 `gorm:"not null"`
+	ChannelName        string                `gorm:"size:64"`
+	ChannelFingerprint string                `gorm:"size:64;not null"`
+	RequestID          string                `gorm:"size:64"`
+	IsStream           bool                  `gorm:"not null"`
+	Pending            bool                  `gorm:"index:idx_response_poll;not null"`
+	NextPoll           time.Time             `gorm:"index:idx_response_poll;not null"`
+	CreatedAt          time.Time             `gorm:"index"`
 }
 
 type ResponseRefDAO struct{ db *gorm.DB }
@@ -30,6 +40,7 @@ type ResponseRefDAO struct{ db *gorm.DB }
 func NewResponseRefDAO(db *gorm.DB) *ResponseRefDAO { return &ResponseRefDAO{db: db} }
 
 func (d *ResponseRefDAO) Create(ctx context.Context, r *ResponseRef) error {
+	r.RequestID = auditText(r.RequestID, 64)
 	return d.db.WithContext(ctx).Create(r).Error
 }
 
@@ -46,25 +57,15 @@ func (d *ResponseRefDAO) Delete(ctx context.Context, id string) error {
 	return d.db.WithContext(ctx).Where("response_id = ? AND pending = ?", id, false).Delete(&ResponseRef{}).Error
 }
 
-type responseSettlementKey struct{}
-
-// 后台任务的终态、扣款、密钥额度和审计记录必须共同提交或回滚。
-func settlementDB(ctx context.Context, db *gorm.DB) *gorm.DB {
-	if tx, ok := ctx.Value(responseSettlementKey{}).(*gorm.DB); ok {
-		return tx.WithContext(ctx)
-	}
-	return db.WithContext(ctx)
-}
-
 // Finish 只有将 pending 从 true 改为 false 的调用才执行 record。
 // record 必须使用回调收到的上下文参与同一事务，失败时结算标记和扣费一起回滚。
 func (d *ResponseRefDAO) Finish(ctx context.Context, id string, record func(context.Context) error) error {
-	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&ResponseRef{}).Where("response_id = ? AND pending = ?", id, true).Update("pending", false)
+	return inSettlement(ctx, d.db, func(txCtx context.Context) error {
+		result := settlementDB(txCtx, d.db).Model(&ResponseRef{}).Where("response_id = ? AND pending = ?", id, true).Update("pending", false)
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
-		return record(context.WithValue(ctx, responseSettlementKey{}, tx))
+		return record(txCtx)
 	})
 }
 
