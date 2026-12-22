@@ -366,10 +366,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			}
 		}
 
-		if len(members) == 0 && !group.InheritProviders {
-			continue
-		}
-
+		// 删除最后一个成员后仍保留匹配项，防止落到更宽泛的路由。
 		var lb loadbalancer.LoadBalancer[*providerNode]
 		switch group.Strategy {
 		case "round-robin", "least-utilization", "least-connections", "least-usage":

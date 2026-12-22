@@ -24,6 +24,21 @@ func groupedRequest(group *domain.ProviderGroup, model string) *domain.ChatReque
 	return req
 }
 
+func TestEmptyScopedPoolDoesNotFallBackToGlobal(t *testing.T) {
+	g, repo, _, _ := schedulerFixture(t, 2, "round-robin", "soft")
+	repo.stubDynamicLBRepo.groups = append(repo.stubDynamicLBRepo.groups, domain.LoadBalanceGroup{
+		ID: 2, Enabled: true, ProviderGroupID: 9, ModelPattern: "gpt-demo", Strategy: "weighted",
+	})
+	require.NoError(t, g.Reload(t.Context()))
+	group := &domain.ProviderGroup{ID: 9, Enabled: true, ProviderIDs: []int64{1, 2}}
+	_, err := g.routePlan(groupedRequest(group, "gpt-demo"))
+	require.ErrorIs(t, err, errs.ErrProviderUnavailable)
+	group.ID = 10
+	plan, err := g.routePlan(groupedRequest(group, "gpt-demo"))
+	require.NoError(t, err)
+	require.Len(t, plan.nodes, 2)
+}
+
 func TestProviderGroupRoutes(t *testing.T) {
 	g, repo, providers, _ := schedulerFixture(t, 3, "failover", "soft")
 	ctx := t.Context()
