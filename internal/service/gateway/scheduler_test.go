@@ -149,7 +149,7 @@ func TestSharedLimitsAndLeastUtilization(t *testing.T) {
 	require.NoError(t, g.Reload(ctx))
 	_, slot, err := g.store.Acquire(ctx, []redislease.Bucket{{Key: "group:10", Limit: 1}}, redislease.Affinity{})
 	require.NoError(t, err)
-	defer slot.Release()
+	defer func() { _ = slot.Release() }()
 	_, err = g.Chat(ctx, schedulingRequest())
 	require.ErrorIs(t, err, errs.ErrConcurrencyLimitExceeded)
 	loads, err := g.ChannelLoads(ctx)
@@ -251,7 +251,7 @@ func TestOAuthAccountScope(t *testing.T) {
 func TestCrossInstanceSchedulingAndHotReload(t *testing.T) {
 	first, repo, providers, r := schedulerFixture(t, 2, "round-robin", "soft")
 	client := redis.NewClient(&redis.Options{Addr: r.Addr(), MaxRetries: -1})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	second := NewScheduledGateway(providers, stubGWRuleRepo{}, repo, nil, nil, logger.NewNopLogger(), config.DefaultConfig(), client).(*gatewayService)
 	ctx := t.Context()
 	req := schedulingRequest()
@@ -327,6 +327,26 @@ func TestStickyFailoverMovesBindingAfterRejection(t *testing.T) {
 	require.Zero(t, loads[1].InFlight)
 	require.Zero(t, loads[1].Sessions)
 	require.Equal(t, 1, loads[2].Sessions)
+}
+
+func TestDispatchRecordsOneRPMForEachInferenceRound(t *testing.T) {
+	g, _, _, _ := schedulerFixture(t, 1, "round-robin", "soft")
+	ctx := t.Context()
+	req := schedulingRequest()
+	_, err := g.Chat(ctx, req)
+	require.NoError(t, err)
+	report := g.UserRPM(ctx, req.Scheduling.UserID)
+	require.True(t, report.Available)
+	require.EqualValues(t, 1, *report.RPM)
+	global := g.GlobalRPM(ctx)
+	require.EqualValues(t, 1, *global.RPM)
+
+	// 输入 Token 计数属于 Responses 管理操作，不消耗推理 RPM。
+	req.ResponseOperation = domain.CountResponseTokens
+	_, err = g.Chat(ctx, req)
+	require.Error(t, err)
+	report = g.UserRPM(ctx, req.Scheduling.UserID)
+	require.EqualValues(t, 1, *report.RPM)
 }
 
 func TestSessionSourceAndIsolation(t *testing.T) {
@@ -416,7 +436,7 @@ func TestLeaseLossTerminatesOpenStream(t *testing.T) {
 	cfg := config.DefaultScheduler()
 	cfg.Concurrency.RenewInterval = 50 * time.Millisecond
 	client := redis.NewClient(&redis.Options{Addr: r.Addr(), MaxRetries: -1})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	g.store = scheduling.New(client, cfg)
 	closed := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

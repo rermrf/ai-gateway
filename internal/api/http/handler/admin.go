@@ -169,6 +169,7 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 
 	// 仪表盘统计
 	g.GET("/dashboard/stats", h.DashboardStats)
+	g.GET("/traffic", h.globalTraffic)
 
 	// 全局使用统计
 	g.GET("/usage/global", h.GetGlobalUsage)

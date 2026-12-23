@@ -86,6 +86,7 @@ func (h *UserHandler) RegisterRoutes(server *gin.Engine) {
 	g.DELETE("/api-keys/:id", h.DeleteMyAPIKey)
 
 	// 使用统计
+	g.GET("/traffic", h.myTraffic)
 	g.GET("/usage", h.GetMyUsage)
 	g.GET("/usage-logs", h.ListMyUsageLogs)
 	g.GET("/usage/daily", h.GetMyDailyUsage)

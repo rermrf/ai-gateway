@@ -31,6 +31,7 @@ import (
 	"ai-gateway/internal/service/modelrate"
 	providerfactory "ai-gateway/internal/service/providerfactory"
 	"ai-gateway/internal/service/provideroauth"
+	"ai-gateway/internal/service/traffic"
 )
 
 // GatewayService 定义了网关操作的接口。
@@ -84,6 +85,7 @@ func officialClientRequiredError(providerType string) error {
 }
 
 type gatewayService struct {
+	*traffic.Meter
 	rates           modelrate.Service
 	toolPrices      map[string]float64
 	tables          map[int64]*routeTable
@@ -118,6 +120,7 @@ type prefixRouteEntry struct {
 }
 
 var (
+	_ traffic.Reporter                 = (*gatewayService)(nil)
 	_ QuotaManager                     = (*gatewayService)(nil)
 	_ GatewayService                   = (*gatewayService)(nil)
 	_ GroupGateway                     = (*gatewayService)(nil)
@@ -205,6 +208,7 @@ func NewManagedGateway(
 		proxyMgr = upstreamproxy.NewDefaultManager()
 	}
 	g := &gatewayService{
+		Meter:           traffic.NewMeter(rdb, l),
 		rates:           rates,
 		toolPrices:      maps.Clone(cfg.ResponsesToolPrices),
 		store:           scheduling.New(rdb, scheduler),

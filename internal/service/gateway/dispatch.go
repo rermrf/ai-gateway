@@ -19,6 +19,10 @@ type execution struct {
 
 // dispatch 同时处理普通请求、SSE 和 WebSocket 的单轮请求。容量扫描不消耗上游尝试次数。
 func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, stream bool) (execution, error) {
+	// 每轮只记一次，包含准入拒绝与上游失败。重试、切换渠道和流式数据块不重复计数。
+	if req.ResponseOperation != domain.CountResponseTokens {
+		g.RecordRequest(ctx, req.Scheduling.UserID)
+	}
 	start := time.Now()
 	if err := g.syncVersion(ctx); err != nil {
 		return execution{}, err

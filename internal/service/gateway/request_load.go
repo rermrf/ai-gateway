@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"maps"
 	"slices"
 
+	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/repository/cache/scheduling"
 )
@@ -11,6 +13,7 @@ import (
 type RequestLoad struct {
 	Limit    int  `json:"limit"`
 	InFlight *int `json:"inFlight"`
+	*domain.RequestRate
 }
 
 type RequestLoads struct {
@@ -70,8 +73,20 @@ func (g *gatewayService) RequestLoads(ctx context.Context, ownerID int64, keys b
 		}
 		return rows
 	}
+	userLoads := project(users, scheduling.User)
+	// 仅用户管理列表需要每个用户的 RPM，密钥列表沿用原响应。
+	if !keys {
+		rpms := g.BatchUserRPM(ctx, slices.Collect(maps.Keys(users)))
+		for id, row := range userLoads {
+			row.RequestRate = &domain.RequestRate{}
+			if n, ok := rpms[id]; ok {
+				row.RPM = &n
+			}
+			userLoads[id] = row
+		}
+	}
 	return &RequestLoads{
 		Enabled: g.scheduler.Concurrency.Enabled, Available: available,
-		Users: project(users, scheduling.User), Keys: project(apiKeys, scheduling.APIKey),
+		Users: userLoads, Keys: project(apiKeys, scheduling.APIKey),
 	}, nil
 }
