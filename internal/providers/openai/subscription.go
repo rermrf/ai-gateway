@@ -30,6 +30,7 @@ const (
 
 // SubscriptionOptions 控制 ChatGPT 订阅 OAuth 渠道的 Codex 客户端画像参数。
 type SubscriptionOptions struct {
+	ObserveQuota  func(context.Context, domain.SubscriptionQuota)
 	ClientVersion string
 	Originator    string
 	UserAgent     string
@@ -91,6 +92,7 @@ func NewSubscriptionProviderWithOptions(
 		client = http.DefaultClient
 	}
 	return &Provider{
+		observeQuota:  opts.ObserveQuota,
 		baseURL:       strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		client:        client,
 		logger:        l.With(logger.String("provider", "openai"), logger.String("auth_type", domain.AuthTypeOpenAIOAuth)),
@@ -289,6 +291,7 @@ func (p *Provider) doSubscriptionRequest(
 		}
 		p.setSubscriptionHeaders(httpReq, cred, req, body != nil, streamAccept)
 
+		quotaStarted := time.Now()
 		resp, err := c.Do(httpReq)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -299,6 +302,11 @@ func (p *Provider) doSubscriptionRequest(
 			}
 			p.logger.Warn("subscription upstream request failed", logger.Error(err))
 			return nil, errs.ErrProviderError
+		}
+		if p.observeQuota != nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusTooManyRequests) {
+			if q := codexQuotaHeaders(resp.Header, quotaStarted); !q.Empty() {
+				p.observeQuota(ctx, q)
+			}
 		}
 		if resp.StatusCode == http.StatusOK {
 			return resp.Body, nil

@@ -20,6 +20,7 @@ import (
 
 // Provider 为 OpenAI API 实现 Provider 接口。
 type Provider struct {
+	observeQuota  func(context.Context, domain.SubscriptionQuota)
 	headerPolicy  headers.Policy
 	apiKey        string
 	baseURL       string

@@ -46,6 +46,7 @@ type TokenSource interface {
 
 // SubscriptionOptions 控制 Claude 订阅渠道的请求头与 system 兼容行为。
 type SubscriptionOptions struct {
+	ObserveQuota            func(context.Context, domain.SubscriptionQuota)
 	OAuthBeta               string
 	UserAgent               string
 	StainlessLang           string
@@ -100,6 +101,7 @@ func NewSubscriptionProvider(
 		client = http.DefaultClient
 	}
 	return &Provider{
+		observeQuota:           opts.ObserveQuota,
 		baseURL:                strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1"),
 		client:                 client,
 		logger:                 l.With(logger.String("provider", "anthropic"), logger.String("auth_type", domain.AuthTypeAnthropicOAuth)),
@@ -268,6 +270,7 @@ func (p *Provider) doSubscriptionRequest(
 		}
 		p.setSubscriptionHeaders(httpReq, cred, req, body != nil, streamAccept)
 
+		quotaStarted := time.Now()
 		resp, err := c.Do(httpReq)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -278,6 +281,11 @@ func (p *Provider) doSubscriptionRequest(
 			}
 			p.logger.Warn("anthropic subscription upstream request failed", logger.Error(err))
 			return nil, errs.ErrProviderError
+		}
+		if p.observeQuota != nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusTooManyRequests) {
+			if q := claudeQuotaHeaders(resp.Header, quotaStarted); !q.Empty() {
+				p.observeQuota(ctx, q)
+			}
 		}
 		if resp.StatusCode == http.StatusOK {
 			return resp.Body, nil

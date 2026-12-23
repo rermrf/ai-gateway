@@ -19,6 +19,7 @@ import (
 
 // Provider implements the Provider interface for Anthropic API.
 type Provider struct {
+	observeQuota           func(context.Context, domain.SubscriptionQuota)
 	headerPolicy           headers.Policy
 	apiKey                 string
 	baseURL                string

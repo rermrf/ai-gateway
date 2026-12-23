@@ -33,10 +33,11 @@ type PKCEStartResult struct {
 
 // AccessToken 表示可用于上游订阅请求的明文运行时凭据（仅存在于进程内存）。
 type AccessToken struct {
-	BindingID   string
-	AccessToken string
-	AccountID   string
-	ExpiresAt   time.Time
+	OrganizationID string
+	BindingID      string
+	AccessToken    string
+	AccountID      string
+	ExpiresAt      time.Time
 }
 
 // Service 定义供应商 OAuth 授权与凭据管理服务接口。

@@ -86,6 +86,7 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 	}
 	if cred.Revision != initial.Revision {
 		if cred.ProviderType == initial.ProviderType && cred.AccountID == initial.AccountID && cred.BindingID == initial.BindingID &&
+			cred.OrganizationID == initial.OrganizationID &&
 			cred.Status == domain.OAuthStatusActive && cred.NextRefreshAfter == nil && s.now().Before(cred.ExpiresAt) {
 			return s.accessToken(cred)
 		}
@@ -145,10 +146,11 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 			exp = *status.ExpiresAt
 		}
 		return &AccessToken{
-			AccessToken: tok.AccessToken,
-			AccountID:   status.AccountID,
-			BindingID:   status.BindingID,
-			ExpiresAt:   exp,
+			AccessToken:    tok.AccessToken,
+			AccountID:      status.AccountID,
+			BindingID:      status.BindingID,
+			OrganizationID: status.OrganizationID,
+			ExpiresAt:      exp,
 		}, nil
 	}
 
