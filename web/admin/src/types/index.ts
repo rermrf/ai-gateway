@@ -500,6 +500,17 @@ export interface TopUpRequest {
 
 // ========== Audit Logs ==========
 
+export interface BillingTask {
+    id: string
+    userId: number
+    model: string
+    requestId: string
+    attempts: number
+    lastError: string
+    nextAttemptAt?: string
+    createdAt: string
+}
+
 export interface UsageLog {
     priceMultiplier?: number
     baseCost?: number

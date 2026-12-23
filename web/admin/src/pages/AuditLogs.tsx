@@ -16,6 +16,7 @@ import { toast } from 'sonner'
 
 import { adminUserApi } from '@/api'
 import apiClient from '@/api/client'
+import { BillingFailures } from '@/components/BillingFailures'
 import { useAuth } from '@/contexts/AuthContext'
 import { MultiplierBadge } from '@/components/GroupPricing'
 import { billedUSD, usd } from '@/lib/pricing'
@@ -222,10 +223,13 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                 title={admin ? '审计日志' : '使用记录'}
                 description={`${admin ? '平台全部用户' : '仅本人账号'} · 共 ${(data?.total ?? 0).toLocaleString()} 条调用记录，点击任意行可查看协议、IP、请求 ID 与完整报错。`}
                 actions={
-                    <Button variant="surface" disabled={isFetching} onClick={() => refetch()}>
-                        <RefreshCw className={isFetching ? 'animate-spin' : undefined} />
-                        刷新
-                    </Button>
+                    <>
+                        {admin && <BillingFailures />}
+                        <Button variant="surface" disabled={isFetching} onClick={() => refetch()}>
+                            <RefreshCw className={isFetching ? 'animate-spin' : undefined} />
+                            刷新
+                        </Button>
+                    </>
                 }
             />
 
