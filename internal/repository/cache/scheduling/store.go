@@ -25,11 +25,13 @@ type Store struct {
 	client  redis.Cmdable
 	timeout time.Duration
 	recent  atomic.Pointer[domain.UsageSnapshot]
+	quota   quotaCache
 }
 
 func New(client redis.Cmdable, cfg config.SchedulerConfig) *Store {
 	return &Store{
 		client:  client,
+		quota:   quotaCache{samples: make(map[string]domain.SubscriptionQuota), nextQuery: make(map[string]time.Time)},
 		timeout: cfg.Redis.OperationTimeout,
 		Store: redislease.New(client, redislease.Options{
 			Prefix:           prefix,
