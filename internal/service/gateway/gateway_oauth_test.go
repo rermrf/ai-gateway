@@ -84,11 +84,13 @@ func (s *stubGWOAuthSvc) GetStatusMap(_ context.Context, ids []int64) (map[int64
 
 func (s *stubGWOAuthSvc) GetAccessToken(_ context.Context, id int64) (*provideroauth.AccessToken, error) {
 	st := s.statuses[id]
-	accountID := ""
+	token := &provideroauth.AccessToken{AccessToken: s.token, ExpiresAt: time.Now().Add(time.Hour)}
 	if st != nil {
-		accountID = st.AccountID
+		token.AccountID = st.AccountID
+		token.BindingID = st.BindingID
+		token.OrganizationID = st.OrganizationID
 	}
-	return &provideroauth.AccessToken{AccessToken: s.token, AccountID: accountID, ExpiresAt: time.Now().Add(time.Hour)}, nil
+	return token, nil
 }
 
 func (s *stubGWOAuthSvc) ForceRefresh(ctx context.Context, id int64, _ string) (*provideroauth.AccessToken, error) {
@@ -111,6 +113,8 @@ func TestGatewayReloadsOpenAIOAuthWithStableFingerprint(t *testing.T) {
 		require.Equal(t, "/responses", r.URL.Path)
 		require.Equal(t, "acct_stable", r.Header.Get("ChatGPT-Account-Id"))
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Codex-Secondary-Window-Minutes", "10080")
+		w.Header().Set("X-Codex-Secondary-Used-Percent", "25.5")
 		_, _ = fmt.Fprint(w,
 			"event: response.completed\n"+
 				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_gw_1\",\"model\":\"gpt-5.3-codex\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7}}}\n\n",
@@ -165,6 +169,10 @@ func TestGatewayReloadsOpenAIOAuthWithStableFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.ProtocolResponses, resp.Provider)
 	require.Equal(t, "ok", resp.Content[0].Text)
+	report, err := svcImpl.SubscriptionQuotas(t.Context())
+	require.NoError(t, err)
+	require.Len(t, report.Accounts, 1)
+	require.Equal(t, 25.5, report.Accounts[0].SevenDay.UsedPercent)
 }
 
 func TestGatewayReloadsAnthropicOAuthAndRoutesClaude(t *testing.T) {
@@ -174,6 +182,7 @@ func TestGatewayReloadsAnthropicOAuthAndRoutesClaude(t *testing.T) {
 		require.Equal(t, "Bearer sk-ant-oat01-v2", r.Header.Get("Authorization"))
 		require.Contains(t, r.Header.Get("anthropic-beta"), "oauth-2025-04-20")
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.91")
 		_, _ = fmt.Fprint(w, `{"id":"msg_gw_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"claude ok"}],"stop_reason":"end_turn","usage":{"input_tokens":6,"output_tokens":3}}`)
 	}))
 	defer upstream.Close()
@@ -220,6 +229,11 @@ func TestGatewayReloadsAnthropicOAuthAndRoutesClaude(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.ProtocolAnthropic, resp.Provider)
 	require.Equal(t, "claude ok", resp.Content[0].Text)
+	report, err := svcImpl.SubscriptionQuotas(t.Context())
+	require.NoError(t, err)
+	require.Len(t, report.Accounts, 1)
+	require.Equal(t, domain.QuotaWarning, report.Accounts[0].State)
+	require.Equal(t, 91.0, report.Accounts[0].FiveHour.UsedPercent)
 }
 
 func TestReloadPreservesRoutesOnOAuthLookupFailure(t *testing.T) {

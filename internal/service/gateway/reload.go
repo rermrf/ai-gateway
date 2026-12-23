@@ -159,6 +159,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			fingerprint [32]byte
 		)
 
+		quotaKey := subscriptionKey(p, oauthStatuses[p.ID])
 		if p.IsOpenAIOAuth() {
 			if g.oauthSvc == nil {
 				g.logger.Warn("skipping openai oauth provider because oauth service is not configured", logger.String("name", p.Name))
@@ -179,6 +180,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 				client,
 				g.logger,
 				openai.SubscriptionOptions{
+					ObserveQuota:  g.observeQuota(quotaKey),
 					ClientVersion: ocfg.ClientVersion,
 					Originator:    ocfg.Originator,
 					UserAgent:     ocfg.UserAgent,
@@ -207,10 +209,15 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			acfg := g.oauthSvc.AnthropicConfig()
 			provider = anthropic.NewSubscriptionProvider(
 				baseURL,
-				anthropicTokenSource{providerID: p.ID, svc: g.oauthSvc, accountID: status.AccountID, bindingID: status.BindingID},
+				anthropicTokenSource{
+					providerID: p.ID, svc: g.oauthSvc,
+					accountID: status.AccountID, bindingID: status.BindingID,
+					organizationID: status.OrganizationID,
+				},
 				client,
 				g.logger,
 				anthropic.SubscriptionOptions{
+					ObserveQuota:            g.observeQuota(quotaKey),
 					OAuthBeta:               acfg.OAuthBeta,
 					UserAgent:               acfg.UserAgent,
 					StainlessLang:           acfg.StainlessLang,
@@ -257,6 +264,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 		}
 
 		newProviders[p.Name] = &providerNode{
+			quotaKey: quotaKey,
 			catalog:  modelCatalog{static: p.Models},
 			buckets:  capacities[p.ID],
 			Provider: provider, name: p.Name, channelID: p.ID, providerType: p.Type, protocol: protocol,
@@ -265,6 +273,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			timeout:      providerTimeout(p.TimeoutMs),
 		}
 		if st := oauthStatuses[p.ID]; st != nil {
+			newProviders[p.Name].organizationID = st.OrganizationID
 			newProviders[p.Name].accountID = st.AccountID
 			newProviders[p.Name].bindingID = st.BindingID
 		}

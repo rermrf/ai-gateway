@@ -13,17 +13,19 @@ const (
 
 // SchedulingSettings 持久化的站点调度偏好。时长均为秒，权重仅参与选路。
 type SchedulingSettings struct {
-	Enabled        bool    `json:"enabled"`
-	TTL            int     `json:"ttl"`
-	MaxLifetime    int     `json:"maxLifetime"`
-	Mode           string  `json:"mode"`
-	Scope          string  `json:"scope"`
-	Prefix         bool    `json:"prefix"`
-	PromptCacheKey bool    `json:"promptCacheKey"`
-	APIKeyFallback bool    `json:"apiKeyFallback"`
-	InputWeight    float64 `json:"inputWeight"`
-	CachedWeight   float64 `json:"cachedWeight"`
-	OutputWeight   float64 `json:"outputWeight"`
+	QuotaMonitorOnly bool    `json:"quotaMonitorOnly"`
+	QuotaAutoRefresh bool    `json:"quotaAutoRefresh"`
+	Enabled          bool    `json:"enabled"`
+	TTL              int     `json:"ttl"`
+	MaxLifetime      int     `json:"maxLifetime"`
+	Mode             string  `json:"mode"`
+	Scope            string  `json:"scope"`
+	Prefix           bool    `json:"prefix"`
+	PromptCacheKey   bool    `json:"promptCacheKey"`
+	APIKeyFallback   bool    `json:"apiKeyFallback"`
+	InputWeight      float64 `json:"inputWeight"`
+	CachedWeight     float64 `json:"cachedWeight"`
+	OutputWeight     float64 `json:"outputWeight"`
 }
 
 func ValidStickyScope(scope string) bool {

@@ -76,6 +76,7 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 	if required && !g.store.Available() {
 		return admission{}, errs.ErrSchedulerUnavailable
 	}
+	monitorOnly := g.settings().QuotaMonitorOnly
 	a, strict := g.affinity(req, plan)
 	if state.temporary {
 		a = redislease.Affinity{}
@@ -87,7 +88,16 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 		if err := ctx.Err(); err != nil {
 			return admission{}, err
 		}
-		nodes, err := g.eligible(plan, req, tried)
+		if a.Key != "" {
+			expected, err := g.store.Lookup(ctx, a.Key)
+			if err != nil {
+				a = redislease.Affinity{}
+			} else {
+				a.Expected = expected
+			}
+		}
+		preferred := redislease.BindingTarget(a.Expected)
+		nodes, err := g.admissionCandidates(ctx, &plan, req, tried, preferred, monitorOnly)
 		if err != nil {
 			if unavailable {
 				return admission{}, errs.ErrSchedulerUnavailable
@@ -97,13 +107,6 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 			}
 			return admission{}, err
 		}
-		if a.Key != "" {
-			a.Expected, err = g.store.Lookup(ctx, a.Key)
-			if err != nil {
-				a = redislease.Affinity{}
-			}
-		}
-		preferred := redislease.BindingTarget(a.Expected)
 		// 只有未命中绑定时才读取负载快照，容量最终由原子租约决定。
 		if plan.pool != nil && scores == nil {
 			found := false
@@ -117,6 +120,7 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 				scores = g.scores(ctx, plan.pool, nodes)
 			}
 		}
+		nodes = preferQuota(nodes, plan.quotas, preferred)
 		n, err := selectNode(plan, nodes, scores, preferred)
 		if err != nil {
 			return admission{}, err
@@ -159,6 +163,8 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 		case errors.Is(err, redislease.ErrInvalid):
 			return admission{}, errs.ErrSchedulerUnavailable
 		case errors.Is(err, redislease.ErrBindingChanged):
+			plan.quotas = nil
+			scores = nil
 			conflicts++
 			if conflicts > 4 {
 				return admission{}, errs.ErrSchedulerUnavailable

@@ -127,6 +127,8 @@ func (s *service) recordFailure(log *domain.UsageLog, err error) {
 		log.ErrorMessage = "供应商分组并发已达上限"
 	case errs.CodeConcurrencyLimit:
 		log.ErrorMessage = "网关并发名额已满"
+	case errs.CodeSubscriptionQuotaExhausted:
+		log.ErrorMessage = "上游订阅额度已耗尽"
 	case errs.CodeSchedulerUnavailable:
 		log.ErrorMessage = "网关调度服务不可用"
 	}

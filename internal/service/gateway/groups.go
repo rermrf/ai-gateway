@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -28,16 +30,19 @@ func (g *gatewayService) GroupLoads(ctx context.Context, groups []domain.Provide
 	}
 	snapshot := g.store.RecentUsage(ctx)
 	out := make(map[int64]GroupLoad, len(groups))
-	g.mu.RLock()
-	defer g.mu.RUnlock()
+	nodes := slices.Collect(maps.Values(g.routing().providers))
+	var quotas map[string]domain.SubscriptionQuota
+	if !g.settings().QuotaMonitorOnly {
+		quotas = g.quotaSamples(ctx, nodes)
+	}
 	for i, group := range groups {
 		item := GroupLoad{InFlight: load[keys[i]]}
 		if snapshot != nil {
 			u := snapshot.Usage[keys[i]]
 			item.Recent = &u
 		}
-		for _, n := range g.providers {
-			if group.Contains(n.channelID) && g.health.isAvailable(n.channelID) {
+		for _, n := range nodes {
+			if group.Contains(n.channelID) && g.health.isAvailable(n.channelID) && quotas[n.quotaKey].State() != domain.QuotaExhausted {
 				item.Available++
 			}
 		}

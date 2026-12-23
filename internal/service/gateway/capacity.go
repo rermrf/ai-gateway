@@ -81,6 +81,7 @@ func bucketKeys(nodes []*providerNode) []string {
 }
 
 type ChannelLoad struct {
+	QuotaState        string              `json:"quotaState,omitempty"`
 	Recent            *domain.RecentUsage `json:"recent,omitempty"`
 	WeightedHour      float64             `json:"weightedHour"`
 	WeightedFiveHours float64             `json:"weightedFiveHours"`
@@ -117,10 +118,17 @@ func (g *gatewayService) ChannelLoads(ctx context.Context) (map[int64]ChannelLoa
 	snapshot := g.store.RecentUsage(ctx)
 	cfg := g.settings()
 	health := g.health.snapshot()
+	var quotas map[string]domain.SubscriptionQuota
+	if !cfg.QuotaMonitorOnly {
+		quotas = g.quotaSamples(ctx, nodes)
+	}
 	out := make(map[int64]ChannelLoad, len(nodes))
 	for _, n := range nodes {
 		b := n.buckets[0]
 		item := ChannelLoad{InFlight: values[b.Key], Limit: b.Limit, Sessions: values[scheduling.Sessions(n.channelID)], Health: health[n.channelID]}
+		if q := quotas[n.quotaKey]; !q.Empty() {
+			item.QuotaState = q.State()
+		}
 		if len(n.buckets) > 1 {
 			b = n.buckets[1]
 			item.SharedLimit = b.Limit

@@ -49,10 +49,12 @@ type GatewayService interface {
 
 // providerNode 包装了一个 Provider 以实现 loadbalancer.Node 接口。
 type providerNode struct {
-	catalog   modelCatalog
-	buckets   []redislease.Bucket
-	accountID string
-	bindingID string
+	quotaKey       string
+	organizationID string
+	catalog        modelCatalog
+	buckets        []redislease.Bucket
+	accountID      string
+	bindingID      string
 	providers.Provider
 	name         string
 	channelID    int64
@@ -111,10 +113,11 @@ func (s oauthTokenSource) Refresh(ctx context.Context, failedAccessToken string)
 }
 
 type anthropicTokenSource struct {
-	bindingID  string
-	accountID  string
-	providerID int64
-	svc        provideroauth.Service
+	organizationID string
+	bindingID      string
+	accountID      string
+	providerID     int64
+	svc            provideroauth.Service
 }
 
 func (s anthropicTokenSource) Token(ctx context.Context) (*anthropic.AuthCredential, error) {
@@ -122,7 +125,7 @@ func (s anthropicTokenSource) Token(ctx context.Context) (*anthropic.AuthCredent
 	if err != nil {
 		return nil, err
 	}
-	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID {
+	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID || tok.OrganizationID != s.organizationID {
 		return nil, errs.ErrProviderUnavailable
 	}
 	return &anthropic.AuthCredential{AccessToken: tok.AccessToken}, nil
@@ -133,7 +136,7 @@ func (s anthropicTokenSource) Refresh(ctx context.Context, failedAccessToken str
 	if err != nil {
 		return nil, err
 	}
-	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID {
+	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID || tok.OrganizationID != s.organizationID {
 		return nil, errs.ErrProviderUnavailable
 	}
 	return &anthropic.AuthCredential{AccessToken: tok.AccessToken}, nil
@@ -173,6 +176,7 @@ type prefixRouteEntry struct {
 }
 
 var (
+	_ QuotaManager                     = (*gatewayService)(nil)
 	_ GatewayService                   = (*gatewayService)(nil)
 	_ GroupGateway                     = (*gatewayService)(nil)
 	_ SettingsManager                  = (*gatewayService)(nil)
@@ -250,7 +254,7 @@ func NewManagedGateway(
 	rdb redis.Cmdable,
 	scheduleRepo repository.SchedulingRepository,
 	rates modelrate.Service,
-) GatewayService {
+) ManagedGateway {
 	scheduler := cfg.Scheduler
 	if scheduler.Concurrency.LeaseTTL == 0 {
 		scheduler = config.DefaultScheduler()
@@ -321,7 +325,9 @@ func (g *gatewayService) OnCredentialRecovered(providerID int64) {
 	if source != nil && g.oauthSvc != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if st, err := g.oauthSvc.GetStatus(ctx, providerID); err == nil && st != nil && (st.AccountID != source.accountID || st.BindingID != source.bindingID) {
+		st, err := g.oauthSvc.GetStatus(ctx, providerID)
+		if err == nil && st != nil && (st.AccountID != source.accountID ||
+			st.BindingID != source.bindingID || st.OrganizationID != source.organizationID) {
 			if err := g.Reload(ctx); err != nil {
 				g.logger.Warn("failed to refresh account scheduling", logger.Error(err))
 			}

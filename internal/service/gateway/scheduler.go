@@ -18,6 +18,7 @@ type pool struct {
 }
 
 type routePlan struct {
+	quotas map[string]domain.SubscriptionQuota
 	model  string
 	nodes  []*providerNode
 	pool   *pool
@@ -30,12 +31,17 @@ func (g *gatewayService) eligible(plan routePlan, req *domain.ChatRequest, skip 
 	var cooling *providerNode
 	var denied error
 	isolated := false
+	exhausted := false
 	for _, n := range plan.nodes {
 		if skip[n.name] {
 			continue
 		}
 		if !n.allowsClient(req) {
 			denied = officialClientRequiredError(n.providerType)
+			continue
+		}
+		if plan.quotas[n.quotaKey].State() == domain.QuotaExhausted {
+			exhausted = true
 			continue
 		}
 		_, blocked, cold := g.health.status(n.channelID)
@@ -58,6 +64,9 @@ func (g *gatewayService) eligible(plan routePlan, req *domain.ChatRequest, skip 
 			return []*providerNode{cooling}, nil
 		}
 		return nil, errs.ErrRateLimited
+	}
+	if exhausted {
+		return nil, errs.ErrSubscriptionQuotaExhausted
 	}
 	if isolated {
 		return nil, errs.ErrProviderUnavailable
