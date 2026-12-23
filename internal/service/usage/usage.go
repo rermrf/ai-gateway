@@ -86,7 +86,7 @@ func (s *service) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.D
 
 // LogRequest 在同一事务中扣减钱包、记录流水、增加密钥用量并写入审计。
 func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
-	if log.UserID <= 0 || (log.InputTokens == 0 && log.OutputTokens == 0 && len(log.ToolCalls) == 0) {
+	if !log.Billable() {
 		return s.usageLogRepo.Create(ctx, log)
 	}
 	pricing := log.Pricing

@@ -67,6 +67,7 @@ func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
 		&dao.User{},
 		&dao.BootstrapStep{},
 		&dao.UsageLog{},
+		&dao.BillingTask{},
 		&dao.Wallet{},
 		&dao.WalletTransaction{},
 		&dao.ModelRate{},

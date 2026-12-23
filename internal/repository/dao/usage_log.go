@@ -11,6 +11,7 @@ import (
 
 // UsageLog 是使用记录的数据库模型。
 type UsageLog struct {
+	SettlementID      *string        `gorm:"type:char(36);uniqueIndex:uk_usage_settlement" json:"-"`
 	PriceMultiplier   *float64       `gorm:"type:decimal(12,6)" json:"priceMultiplier,omitempty"`
 	InputUnitPrice    *float64       `gorm:"type:decimal(20,8)" json:"inputUnitPrice,omitempty"`
 	OutputUnitPrice   *float64       `gorm:"type:decimal(20,8)" json:"outputUnitPrice,omitempty"`

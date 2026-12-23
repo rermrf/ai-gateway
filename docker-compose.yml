@@ -2,6 +2,8 @@ services:
   ai-gateway:
     build: .
     image: ai-gateway:latest
+    volumes:
+      - billing_data:/app/data/billing
     container_name: ai-gateway
     ports:
       - "8081:8081"
@@ -64,5 +66,6 @@ networks:
     driver: bridge
 
 volumes:
+  billing_data:
   mysql_data:
   redis_data:

@@ -38,6 +38,7 @@ func (r *usageLogRepository) Transaction(ctx context.Context, fn func(context.Co
 // toDAO 将 domain.UsageLog 转换为 dao.UsageLog。
 func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 	return &dao.UsageLog{
+		SettlementID:      log.SettlementID,
 		ID:                log.ID,
 		UserID:            log.UserID,
 		APIKeyID:          log.APIKeyID,
@@ -87,6 +88,7 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 // toDomain 将 dao.UsageLog 转换为 domain.UsageLog。
 func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
 	return &domain.UsageLog{
+		SettlementID:      log.SettlementID,
 		ID:                log.ID,
 		UserID:            log.UserID,
 		APIKeyID:          log.APIKeyID,

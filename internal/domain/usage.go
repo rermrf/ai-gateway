@@ -7,6 +7,7 @@ import (
 
 // UsageLog 使用记录领域实体。
 type UsageLog struct {
+	SettlementID      *string        `json:"-"`
 	Pricing           *PriceSnapshot `json:"-"`
 	PriceMultiplier   *float64       `json:"priceMultiplier,omitempty"`
 	InputUnitPrice    *float64       `json:"inputUnitPrice,omitempty"`
@@ -52,6 +53,11 @@ type UsageLog struct {
 	UserAgent         string         `json:"userAgent,omitempty"`
 	RequestID         string         `json:"requestId,omitempty"`
 	CreatedAt         time.Time      `json:"createdAt"`
+}
+
+// Billable 表示需要根据报价核算的用量，单价为零的请求也会保留报价审计。
+func (u *UsageLog) Billable() bool {
+	return u.UserID > 0 && (u.InputTokens != 0 || u.OutputTokens != 0 || len(u.ToolCalls) != 0)
 }
 
 // TotalTokens 返回总 Token 数。

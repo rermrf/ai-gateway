@@ -12,6 +12,7 @@ import (
 
 // Config 代表应用程序配置。
 type Config struct {
+	BillingSpoolDir     string             `yaml:"billingSpoolDir"`
 	Scheduler           SchedulerConfig    `yaml:"scheduler"`
 	Jobs                JobsConfig         `yaml:"jobs"`
 	Responses           ResponsesConfig    `yaml:"responses"`
