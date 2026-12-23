@@ -69,12 +69,23 @@ Lint：
 ## 2) 代码风格与约定 (Go)
 ### 2.1 工程结构与职责边界
 
-- `internal/api/http/...`：Gin handler + middleware（只做鉴权、参数校验、HTTP 映射；不要塞业务逻辑）。
-- `internal/service/...`：业务逻辑（组合 repository、做领域校验、写日志）。
-- `internal/repository/...`：数据访问抽象（可组合 cache + dao；对外返回 `domain`）。
-- `internal/repository/dao/...`：GORM 模型与 CRUD（对外返回 dao struct；对“未找到”通常返回 `(nil, nil)`）。
-- `internal/domain/...`：协议无关的领域模型。
-- `internal/errs`：统一错误码与 `AppError`（新增错误优先在此集中管理）。
+采用模块化单体。参考 [notification-platform](https://github.com/flycash/notification-platform) 按能力拆分服务，参考 [webook](https://github.com/rermrf/webook) 划分业务边界。HTTP 和 Job 是平级入口，共用 Service 实例。依赖方向为 `Handler / Job → Service → Repository → DAO / Cache`。
+
+- `internal/api/http` 负责鉴权、入参校验、协议和错误映射。按业务组织 Handler，共用路由组的鉴权中间件。持久化、热更新和业务事务交给 Service，Handler 不直接访问 DAO。
+- `internal/job` 中的具体任务实现 `Job`，构造函数返回具体指针，直接注入已有 Service。任务在 `Run(ctx)` 中调用业务方法，传递上下文及错误。Scheduler 管理周期、超时、异常恢复和停机。跨实例协调沿用各业务的租约和幂等机制。
+- `internal/service` 负责用例编排、领域校验、事务和业务日志。按独立业务能力分包，保持依赖单向。避免引入 Gin、SQL 细节或为单个调用重复声明已有接口。
+- `internal/domain` 放领域模型、状态判断、价格计算等规则，保持独立于 HTTP、Redis 和 GORM。`internal/errs` 集中管理错误码和 `AppError`。
+- `internal/repository` 组合 DAO 与缓存，封装持久化格式，对外返回领域数据。`dao` 负责 GORM 模型与数据库操作，未找到通常返回 `(nil, nil)`。`cache` 负责缓存读写及过期策略。调度状态存储封装 Redis 操作，业务决策放在服务层。
+- `internal/providers` 负责上游协议实现、网络请求与响应解析。`internal/service/providerfactory` 负责依认证方式和供应商配置创建上游实例，供探测与推理共用，并组合 OAuth 凭据服务。`internal/converter` 负责协议数据转换，不发起网络请求。`internal/pkg` 放日志、租约、重试等可复用技术组件。
+- `internal/ioc` 初始化数据库、Redis、日志等基础设施。`cmd/server/ioc` 按业务模块组织 Wire Provider Set，装配共享依赖和任务注册表。修改装配后在仓库根目录运行 `go generate ./cmd/server/ioc`，检查生成的 `wire_gen.go`。
+
+#### 业务边界与回归检查
+
+- Chat 负责推理用例和 Responses 生命周期，Gateway 负责请求执行、流式生命周期及故障转移。路由负责规则匹配，调度负责渠道选择、容量、并发准入、健康与会话亲和性，订阅额度负责采样和刷新策略。重载时原子替换路由快照，保持分组隔离和租约释放语义。
+- 供应商管理、OAuth 授权刷新和实例创建各自独立。模型探测与推理共用 Provider Factory，保留各场景的校验差异。推理获取或刷新凭据时校验绑定和账号，Anthropic 还要校验组织。
+- Billing 负责任务持久化、结算与失败补偿，Usage 负责用量记录、统计和审计查询。ModelRate 管理费率，Wallet 管理余额与流水。扣款、密钥用量更新及审计写入共享事务，保留请求时的价格快照与后台 Responses 幂等结算。
+- Traffic 负责实时请求速率观测，`internal/repository/cache/traffic` 使用 Redis 秒级窗口统计全局 RPM 和按用户聚合的 RPM。它与 Usage 历史用量、Concurrency 在途请求数分别维护，Redis 不可用时指标标记不可用且不影响推理请求。
+- 重构优先保持现有 API、错误语义和调度配置。覆盖相关失败路径、并发和事务测试，再运行后端测试和 lint。
 
 ### 2.2 imports 与格式化
 
