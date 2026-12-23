@@ -27,6 +27,11 @@ type socketHistory struct {
 }
 
 func (h *OpenAIHandler) responsesSocket(c *gin.Context) {
+	if h.drain != nil && h.drain.IsDraining() {
+		c.Header("Retry-After", "1")
+		writeOpenAIError(c, errs.ErrSchedulerUnavailable)
+		return
+	}
 	if !websocket.IsWebSocketUpgrade(c.Request) {
 		writeOpenAIError(c, errs.New(errs.CodeInvalidRequest, "WebSocket upgrade required"))
 		return
@@ -37,6 +42,18 @@ func (h *OpenAIHandler) responsesSocket(c *gin.Context) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	if h.drain != nil {
+		unregister, accepted := h.drain.Register(func() {
+			deadline := time.Now().Add(2 * time.Second)
+			_ = conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseServiceRestart, "server restarting"), deadline)
+			_ = conn.Close()
+		})
+		defer unregister()
+		if !accepted {
+			return
+		}
+	}
 	conn.SetReadLimit(maxSocketBytes)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Hour)
 	defer cancel()

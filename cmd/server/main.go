@@ -97,7 +97,8 @@ func main() {
 	case <-runCtx.Done():
 	case serveErr = <-serverDone:
 	}
-	// 立即停止调度，在同一停机期限内等待 HTTP 请求和正在执行的任务。
+	// 先摘除就绪状态并关闭 WebSocket，再停止周期任务并排空 HTTP 请求。
+	server.BeginDrain()
 	stop()
 	l.Info("shutting down server...")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

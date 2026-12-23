@@ -20,6 +20,7 @@ import (
 
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/pkg/lifecycle"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/chat"
@@ -279,6 +280,28 @@ func TestResponsesWebSocket(t *testing.T) {
 	require.NoError(t, conn.ReadJSON(&ev))
 	require.Equal(t, float64(403), ev["status"])
 	require.Equal(t, int64(2), calls.Load())
+}
+
+func TestResponsesWebSocketClosesForServiceRestart(t *testing.T) {
+	drain := lifecycle.NewDrain()
+	l := logger.NewNopLogger()
+	p := domain.Provider{ID: 3, Type: "openai", BaseURL: "http://127.0.0.1:1", APIKey: "upstream", Name: "test", Enabled: true}
+	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
+	h := NewOpenAIHandler(gw, chat.NewPersistentService(gw, nil, nil, l, nil, config.DefaultConfig().Responses), ownerKeys{}, l)
+	h.SetDrain(drain)
+	engine := gin.New()
+	h.RegisterRoutes(engine)
+	server := httptest.NewServer(engine)
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", http.Header{"Authorization": []string{"Bearer client"}})
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	drain.Begin()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	_, _, err = conn.ReadMessage()
+	var closeErr *websocket.CloseError
+	require.ErrorAs(t, err, &closeErr)
+	require.Equal(t, websocket.CloseServiceRestart, closeErr.Code)
 }
 
 func (r *testRefs) Lease(_ context.Context, now time.Time, limit int, lease time.Duration) ([]domain.ResponseRef, error) {

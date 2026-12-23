@@ -9,6 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"ai-gateway/internal/pkg/lifecycle"
 	"ai-gateway/internal/pkg/logger"
 )
 
@@ -16,7 +17,11 @@ type HealthHandler struct {
 	db     *gorm.DB
 	redis  redis.Cmdable
 	logger logger.Logger
+	drain  *lifecycle.Drain
 }
+
+// SetDrain 绑定服务器的停机状态，开始排空后 readiness 返回 503。
+func (h *HealthHandler) SetDrain(drain *lifecycle.Drain) { h.drain = drain }
 
 func NewHealthHandler(db *gorm.DB, redis redis.Cmdable, l logger.Logger) *HealthHandler {
 	return &HealthHandler{
@@ -54,6 +59,13 @@ func (h *HealthHandler) LivenessCheck(c *gin.Context) {
 // @Success 200 {object} map[string]interface{}
 // @Router /health/ready [get]
 func (h *HealthHandler) ReadinessCheck(c *gin.Context) {
+	if h.drain != nil && h.drain.IsDraining() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"status": "draining",
+			"time":   time.Now().Format(time.RFC3339),
+		})
+		return
+	}
 	status := gin.H{
 		"status": "ok",
 		"time":   time.Now().Format(time.RFC3339),

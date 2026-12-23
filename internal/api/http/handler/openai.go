@@ -14,6 +14,7 @@ import (
 	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/lifecycle"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/chat"
@@ -28,7 +29,11 @@ type OpenAIHandler struct {
 	chatSvc    chat.Service
 	converter  *converter.OpenAIConverter
 	logger     logger.Logger
+	drain      *lifecycle.Drain
 }
+
+// SetDrain 绑定服务器的停机状态，用于拒绝和关闭 WebSocket 长连接。
+func (h *OpenAIHandler) SetDrain(drain *lifecycle.Drain) { h.drain = drain }
 
 // NewOpenAIHandler 创建一个新的 OpenAI 处理器。
 func NewOpenAIHandler(
