@@ -2,6 +2,8 @@
 package middleware
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -9,8 +11,12 @@ import (
 // RequestID 为每个请求添加唯一的请求 ID。
 func RequestID() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		requestID := c.GetHeader("X-Request-ID")
+		requestID := strings.TrimSpace(c.GetHeader("X-Request-ID"))
 		if requestID == "" {
+			// Codex 等客户端通常使用这个头标识一次客户端请求，重试时可复用同一个值。
+			requestID = strings.TrimSpace(c.GetHeader("X-Client-Request-Id"))
+		}
+		if requestID == "" || len(requestID) > 128 {
 			requestID = uuid.New().String()
 		}
 
