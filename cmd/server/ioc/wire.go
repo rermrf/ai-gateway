@@ -115,10 +115,13 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 		// 周期任务
 		usage.NewSnapshotService,
-		wire.Bind(new(job.UsageRefresher), new(*usage.SnapshotService)),
+		job.NewResponsePollJob,
+		job.NewResponseCleanupJob,
+		job.NewProviderOAuthRefreshJob,
 		job.NewUsageSnapshotJob,
+		job.NewSubscriptionQuotaJob,
 		wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)),
-		wire.Bind(new(job.QuotaRefresher), new(gateway.ManagedGateway)),
+		wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)),
 		provideJobs,
 		job.NewScheduler,
 

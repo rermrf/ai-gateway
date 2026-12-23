@@ -1,20 +1,22 @@
 package job
 
-import "context"
+import (
+	"context"
 
-// UsageRefresher 负责从已结算的用量记录生成调度快照。
-type UsageRefresher interface {
-	RefreshUsage(ctx context.Context) error
+	"ai-gateway/internal/service/usage"
+)
+
+// UsageSnapshotJob 从已结算的用量记录生成调度快照。
+type UsageSnapshotJob struct {
+	svc *usage.SnapshotService
 }
 
-type UsageSnapshotJob struct{ refresher UsageRefresher }
-
-func NewUsageSnapshotJob(refresher UsageRefresher) *UsageSnapshotJob {
-	return &UsageSnapshotJob{refresher: refresher}
+func NewUsageSnapshotJob(svc *usage.SnapshotService) *UsageSnapshotJob {
+	return &UsageSnapshotJob{svc: svc}
 }
 
 func (*UsageSnapshotJob) Name() string { return "scheduling_usage" }
 
 func (j *UsageSnapshotJob) Run(ctx context.Context) error {
-	return j.refresher.RefreshUsage(ctx)
+	return j.svc.RefreshUsage(ctx)
 }

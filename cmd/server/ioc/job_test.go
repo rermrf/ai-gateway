@@ -11,6 +11,7 @@ import (
 	"ai-gateway/internal/job"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/chat"
+	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/provideroauth"
 	"ai-gateway/internal/service/usage"
 )
@@ -31,7 +32,12 @@ type oauthRefreshStub struct {
 
 func (s oauthRefreshStub) RefreshExpiring(context.Context) error { close(s.refreshed); return nil }
 
-func (s oauthRefreshStub) RefreshQuotas(context.Context) error { return nil }
+type quotaStub struct {
+	gateway.QuotaManager
+	refreshed chan struct{}
+}
+
+func (s quotaStub) RefreshQuotas(context.Context) error { close(s.refreshed); return nil }
 
 func TestRegisteredJobs(t *testing.T) {
 	cfg := config.DefaultConfig()
@@ -41,24 +47,33 @@ func TestRegisteredJobs(t *testing.T) {
 	cfg.Jobs.ProviderOAuthRefresh.Interval = time.Hour
 	svc := maintenanceStub{poll: make(chan struct{}), cleanup: make(chan struct{})}
 	oauthSvc := oauthRefreshStub{refreshed: make(chan struct{})}
-	entries := provideJobs(svc, oauthSvc, job.NewUsageSnapshotJob(usage.NewSnapshotService(nil, nil, cfg)), oauthSvc, cfg)
+	quotaSvc := quotaStub{refreshed: make(chan struct{})}
+	entries := provideJobs(
+		job.NewResponsePollJob(svc),
+		job.NewResponseCleanupJob(svc),
+		job.NewProviderOAuthRefreshJob(oauthSvc),
+		job.NewUsageSnapshotJob(usage.NewSnapshotService(nil, nil, cfg)),
+		job.NewSubscriptionQuotaJob(quotaSvc),
+		cfg,
+	)
 	require.Len(t, entries, 5)
-	require.Equal(t, "subscription_quota", entries[4].Job.Name())
-	require.Equal(t, "scheduling_usage", entries[3].Job.Name())
 	require.Equal(t, "response_poll", entries[0].Job.Name())
 	require.Equal(t, "response_cleanup", entries[1].Job.Name())
 	require.Equal(t, "provider_oauth_refresh", entries[2].Job.Name())
+	require.Equal(t, "scheduling_usage", entries[3].Job.Name())
+	require.Equal(t, "subscription_quota", entries[4].Job.Name())
 	s := job.NewScheduler(entries, logger.NewNopLogger())
 	require.NoError(t, s.Start(t.Context()))
-	select {
-	case <-svc.poll:
-	case <-time.After(time.Second):
-		t.Fatal("missing startup poll")
-	}
-	select {
-	case <-oauthSvc.refreshed:
-	case <-time.After(time.Second):
-		t.Fatal("missing startup oauth refresh")
+	for name, called := range map[string]<-chan struct{}{
+		"response_poll":          svc.poll,
+		"provider_oauth_refresh": oauthSvc.refreshed,
+		"subscription_quota":     quotaSvc.refreshed,
+	} {
+		select {
+		case <-called:
+		case <-time.After(time.Second):
+			t.Fatalf("missing startup call for %s", name)
+		}
 	}
 	require.NoError(t, s.Shutdown(t.Context()))
 	select {

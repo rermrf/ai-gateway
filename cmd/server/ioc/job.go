@@ -7,7 +7,6 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/job"
 	"ai-gateway/internal/service/chat"
-	"ai-gateway/internal/service/provideroauth"
 )
 
 // HTTP 和周期任务共用同一个服务实例，各自只依赖所需的接口。
@@ -17,17 +16,18 @@ func provideResponsesConfig(cfg *config.Config) config.ResponsesConfig { return 
 
 // provideJobs 集中注册任务。新增任务无需改动 main 或 Scheduler。
 func provideJobs(
-	svc chat.PersistentService,
-	oauthSvc provideroauth.Service,
+	poll *job.ResponsePollJob,
+	cleanup *job.ResponseCleanupJob,
+	oauth *job.ProviderOAuthRefreshJob,
 	usage *job.UsageSnapshotJob,
-	quotas job.QuotaRefresher,
+	quota *job.SubscriptionQuotaJob,
 	cfg *config.Config,
 ) []job.Entry {
 	return []job.Entry{
-		{Job: job.NewResponsePollJob(svc), Options: job.Options(cfg.Jobs.ResponsePoll)},
-		{Job: job.NewResponseCleanupJob(svc), Options: job.Options(cfg.Jobs.ResponseCleanup)},
-		{Job: job.NewProviderOAuthRefreshJob(oauthSvc), Options: job.Options(cfg.Jobs.ProviderOAuthRefresh)},
+		{Job: poll, Options: job.Options(cfg.Jobs.ResponsePoll)},
+		{Job: cleanup, Options: job.Options(cfg.Jobs.ResponseCleanup)},
+		{Job: oauth, Options: job.Options(cfg.Jobs.ProviderOAuthRefresh)},
 		{Job: usage, Options: job.Options{Enabled: true, Interval: domain.UsageSnapshotInterval, Timeout: 12 * time.Second, RunOnStart: true}},
-		{Job: job.NewSubscriptionQuotaJob(quotas), Options: job.Options{Enabled: true, Interval: 5 * time.Minute, Timeout: 2 * time.Minute, RunOnStart: true}},
+		{Job: quota, Options: job.Options{Enabled: true, Interval: 5 * time.Minute, Timeout: 2 * time.Minute, RunOnStart: true}},
 	}
 }

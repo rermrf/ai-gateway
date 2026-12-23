@@ -1,21 +1,21 @@
 package job
 
-import "context"
+import (
+	"context"
 
-type QuotaRefresher interface {
-	RefreshQuotas(context.Context) error
+	"ai-gateway/internal/service/gateway"
+)
+
+type SubscriptionQuotaJob struct {
+	svc gateway.QuotaManager
 }
 
-type subscriptionQuotaJob struct {
-	svc QuotaRefresher
+func NewSubscriptionQuotaJob(svc gateway.QuotaManager) *SubscriptionQuotaJob {
+	return &SubscriptionQuotaJob{svc: svc}
 }
 
-func NewSubscriptionQuotaJob(svc QuotaRefresher) Job {
-	return &subscriptionQuotaJob{svc: svc}
-}
+func (*SubscriptionQuotaJob) Name() string { return "subscription_quota" }
 
-func (*subscriptionQuotaJob) Name() string { return "subscription_quota" }
-
-func (j *subscriptionQuotaJob) Run(ctx context.Context) error {
+func (j *SubscriptionQuotaJob) Run(ctx context.Context) error {
 	return j.svc.RefreshQuotas(ctx)
 }

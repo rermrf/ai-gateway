@@ -1,24 +1,23 @@
 package job
 
-import "context"
+import (
+	"context"
 
-// OAuthRefresher 定义后台定时预刷新供应商 OAuth 令牌的能力。
-type OAuthRefresher interface {
-	RefreshExpiring(ctx context.Context) error
+	"ai-gateway/internal/service/provideroauth"
+)
+
+// ProviderOAuthRefreshJob 定期预刷新供应商 OAuth 凭据。
+type ProviderOAuthRefreshJob struct {
+	svc provideroauth.Service
 }
 
-type providerOAuthRefreshJob struct {
-	svc OAuthRefresher
+func NewProviderOAuthRefreshJob(svc provideroauth.Service) *ProviderOAuthRefreshJob {
+	return &ProviderOAuthRefreshJob{svc: svc}
 }
 
-// NewProviderOAuthRefreshJob 创建供应商 OAuth 凭据定时预刷新任务。
-func NewProviderOAuthRefreshJob(svc OAuthRefresher) Job {
-	return &providerOAuthRefreshJob{svc: svc}
-}
+func (*ProviderOAuthRefreshJob) Name() string { return "provider_oauth_refresh" }
 
-func (j *providerOAuthRefreshJob) Name() string { return "provider_oauth_refresh" }
-
-func (j *providerOAuthRefreshJob) Run(ctx context.Context) error {
+func (j *ProviderOAuthRefreshJob) Run(ctx context.Context) error {
 	if j.svc == nil {
 		return nil
 	}
