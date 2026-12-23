@@ -14,8 +14,6 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
-	"ai-gateway/internal/pkg/upstreamproxy"
-	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/catalog"
@@ -25,6 +23,7 @@ import (
 	"ai-gateway/internal/service/provider"
 	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
+	"ai-gateway/internal/service/proxy"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/user"
@@ -46,8 +45,7 @@ type AdminHandler struct {
 	gatewaySvc       gateway.GatewayService
 	modelRateSvc     modelrate.Service
 	walletSvc        wallet.Service
-	proxyMgr         *upstreamproxy.Manager
-	settingDAO       dao.SystemSettingDAO
+	proxyHandler     *ProxyHandler
 	logger           logger.Logger
 }
 
@@ -78,17 +76,14 @@ func NewAdminHandler(
 		gatewaySvc:       gatewaySvc,
 		modelRateSvc:     modelRateSvc,
 		walletSvc:        walletSvc,
-		proxyMgr:         upstreamproxy.NewDefaultManager(),
+		proxyHandler:     NewProxyHandler(nil),
 		logger:           l.With(logger.String("handler", "admin")),
 	}
 }
 
-// WithProxy 注入全局代理管理器与系统配置 DAO，支持运行时热更新全局代理并持久化。
-func (h *AdminHandler) WithProxy(proxyMgr *upstreamproxy.Manager, settingDAO dao.SystemSettingDAO) *AdminHandler {
-	if proxyMgr != nil {
-		h.proxyMgr = proxyMgr
-	}
-	h.settingDAO = settingDAO
+// WithProxy injects the service used by administrative proxy endpoints.
+func (h *AdminHandler) WithProxy(svc proxy.Service) *AdminHandler {
+	h.proxyHandler = NewProxyHandler(svc)
 	return h
 }
 
@@ -185,9 +180,7 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	// 全局代理设置与连通性检测
 	g.GET("/settings/scheduler", h.SchedulingSettings)
 	g.PUT("/settings/scheduler", h.SchedulingSettings)
-	g.GET("/settings/proxy", h.GetProxySettings)
-	g.PUT("/settings/proxy", h.UpdateProxySettings)
-	g.POST("/settings/proxy/test", h.TestProxySettings)
+	h.proxyHandler.RegisterRoutes(g)
 }
 
 // --- Provider 管理 API ---

@@ -18,10 +18,12 @@ import (
 	"ai-gateway/config"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/upstreamproxy"
+	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/provider"
+	proxysvc "ai-gateway/internal/service/proxy"
 )
 
 type memSettingDAO struct {
@@ -108,8 +110,9 @@ func TestAdminProxySettingsPersistenceProbeAndChannelModelFetch(t *testing.T) {
 	adminToken, err := authSvc.GenerateToken(1, "admin", "admin")
 	require.NoError(t, err)
 
+	proxyService := proxysvc.NewService(repository.NewProxySettingsRepository(settingDAO), proxyMgr, gwSvc, l)
 	h := NewAdminHandler(providerSvc, nil, nil, nil, nil, nil, nil, gwSvc, nil, nil, authSvc, l).
-		WithProxy(proxyMgr, settingDAO)
+		WithProxy(proxyService)
 	engine := gin.New()
 	h.RegisterRoutes(engine)
 
@@ -149,7 +152,7 @@ func TestAdminProxySettingsPersistenceProbeAndChannelModelFetch(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.True(t, proxyMgr.GlobalConfig().Enabled)
 	require.Equal(t, proxySrv.URL, proxyMgr.GlobalConfig().URL)
-	persisted, err := settingDAO.Get(t.Context(), SettingKeyGlobalProxy)
+	persisted, err := settingDAO.Get(t.Context(), repository.GlobalProxySettingKey)
 	require.NoError(t, err)
 	require.NotNil(t, persisted)
 	require.Contains(t, persisted.SettingValue, proxySrv.URL)

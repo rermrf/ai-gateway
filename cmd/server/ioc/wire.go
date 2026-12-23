@@ -4,7 +4,6 @@ package ioc
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/google/wire"
@@ -32,6 +31,7 @@ import (
 	"ai-gateway/internal/service/provider"
 	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
+	proxysvc "ai-gateway/internal/service/proxy"
 	"ai-gateway/internal/service/routingrule"
 	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/user"
@@ -49,97 +49,66 @@ type App struct {
 	HTTPServer *httpapi.Server
 }
 
+var (
+	baseSet = wire.NewSet(
+		provideLogger, provideDB, provideRedis, provideLimiter, provideAuthService,
+	)
+	cacheSet = wire.NewSet(
+		provideAPIKeyCache, provideProviderCache, provideRoutingRuleCache, provideModelRateCache,
+	)
+	daoSet = wire.NewSet(
+		dao.NewProviderGroupDAO, dao.NewGormProviderDAO, dao.NewGormProviderOAuthDAO,
+		dao.NewGormSystemSettingDAO, dao.NewSchedulingDAO, dao.NewResponseRefDAO,
+		dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO,
+		dao.NewGormLoadBalanceDAO, dao.NewGormUserDAO, dao.NewGormUsageLogDAO,
+		dao.NewGormWalletDAO, dao.NewGormModelRateDAO,
+	)
+	repositorySet = wire.NewSet(
+		repository.NewProviderGroupRepository, repository.NewProviderRepository,
+		repository.NewProviderOAuthRepository, repository.NewResponseRefRepository,
+		repository.NewRoutingRuleRepository,
+		repository.NewAPIKeyRepository, repository.NewLoadBalanceRepository,
+		repository.NewSchedulingRepository, repository.NewUserRepository,
+		repository.NewUsageLogRepository, repository.NewWalletRepository,
+		repository.NewModelRateRepository, repository.NewProxySettingsRepository,
+	)
+	serviceSet = wire.NewSet(
+		provideProxyManager, provideProxyService, provideLinuxDoService,
+		providergroup.NewService,
+		wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)),
+		apikey.NewService, modelrate.NewServiceWithProxy, wallet.NewService,
+		user.NewService, usage.NewPricedService, usage.NewSnapshotService,
+		provideroauth.NewServiceWithProxy, provider.NewServiceWithProxy,
+		routingrule.NewService, loadbalance.NewService, gateway.NewManagedGateway,
+		wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)),
+		wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)),
+		provideResponsesConfig, chat.NewPersistentService, provideChatService,
+		catalog.NewService,
+	)
+	jobSet = wire.NewSet(
+		job.NewResponsePollJob, job.NewResponseCleanupJob,
+		job.NewProviderOAuthRefreshJob, job.NewUsageSnapshotJob,
+		job.NewSubscriptionQuotaJob, provideJobs, job.NewScheduler,
+	)
+	handlerSet = wire.NewSet(
+		handler.NewOpenAIHandler, handler.NewAnthropicHandler,
+		handler.NewAuthHandler, handler.NewUserHandler,
+		provideAdminHandler, handler.NewHealthHandler, provideOAuthHandler,
+	)
+	serverSet = wire.NewSet(httpapi.NewServer, wire.Struct(new(App), "*"))
+)
+
 // InitApp 初始化应用（Wire 生成实现位于 wire_gen.go）。
 func InitApp(cfg *config.Config) (*App, error) {
 	wire.Build(
-		// 基础设施
-		provideLogger,
-		provideDB,
-		provideRedis,
-		provideLimiter,
-		provideAuthService,
-
-		// 缓存
-		provideAPIKeyCache,
-		provideProviderCache,
-		provideRoutingRuleCache,
-		provideModelRateCache,
-
-		// DAO
-		dao.NewProviderGroupDAO,
-		dao.NewGormProviderDAO,
-		dao.NewGormProviderOAuthDAO,
-		dao.NewGormSystemSettingDAO,
-		dao.NewSchedulingDAO,
-		dao.NewResponseRefDAO,
-		dao.NewGormRoutingRuleDAO,
-		dao.NewGormAPIKeyDAO,
-		dao.NewGormLoadBalanceDAO,
-		dao.NewGormUserDAO,
-		dao.NewGormUsageLogDAO,
-		dao.NewGormWalletDAO,
-		dao.NewGormModelRateDAO,
-
-		// Repository
-		repository.NewProviderGroupRepository,
-		repository.NewProviderRepository,
-		repository.NewProviderOAuthRepository,
-		repository.NewResponseRefRepository,
-		repository.NewRoutingRuleRepository,
-		repository.NewAPIKeyRepository,
-		repository.NewLoadBalanceRepository,
-		repository.NewSchedulingRepository,
-		repository.NewUserRepository,
-		repository.NewUsageLogRepository,
-		repository.NewWalletRepository,
-		repository.NewModelRateRepository,
-
-		// Service
-		provideProxyManager,
-		providergroup.NewService,
-		wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)),
-		apikey.NewService,
-		modelrate.NewServiceWithProxy,
-		wallet.NewService,
-		user.NewService,
-		usage.NewPricedService,
-		provideroauth.NewServiceWithProxy,
-		provider.NewServiceWithProxy,
-		routingrule.NewService,
-		loadbalance.NewService,
-		gateway.NewManagedGateway,
-		provideResponsesConfig,
-		chat.NewPersistentService,
-		provideChatService,
-		provideLinuxDoService,
-
-		// 周期任务
-		usage.NewSnapshotService,
-		job.NewResponsePollJob,
-		job.NewResponseCleanupJob,
-		job.NewProviderOAuthRefreshJob,
-		job.NewUsageSnapshotJob,
-		job.NewSubscriptionQuotaJob,
-		wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)),
-		wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)),
-		provideJobs,
-		job.NewScheduler,
-
-		// Handler
-		handler.NewOpenAIHandler,
-		handler.NewAnthropicHandler,
-		handler.NewAuthHandler,
-		catalog.NewService,
-		handler.NewUserHandler,
-		provideAdminHandler,
-		handler.NewHealthHandler,
-		provideOAuthHandler,
-
-		// HTTP server
-		httpapi.NewServer,
-
-		// App
-		wire.Struct(new(App), "*"),
+		baseSet,
+		cacheSet,
+		daoSet,
+		repositorySet,
+		serviceSet,
+		jobSet,
+		handlerSet,
+		serverSet,
 	)
 	return nil, nil
 }
@@ -219,25 +188,20 @@ func provideLinuxDoService(cfg *config.Config, l logger.Logger) linuxdo.Service 
 	)
 }
 
-func provideProxyManager(cfg *config.Config, settingDAO dao.SystemSettingDAO, l logger.Logger) *upstreamproxy.Manager {
+func provideProxyManager(cfg *config.Config, settings repository.ProxySettingsRepository, l logger.Logger) *upstreamproxy.Manager {
 	proxyCfg := upstreamproxy.Config{
 		Enabled: cfg.Proxy.Enabled,
 		URL:     cfg.Proxy.URL,
 		NoProxy: cfg.Proxy.NoProxy,
 	}
-	if settingDAO != nil {
+	if settings != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		row, err := settingDAO.Get(ctx, handler.SettingKeyGlobalProxy)
+		persisted, err := settings.Get(ctx)
 		cancel()
 		if err != nil {
 			l.Warn("failed to load persisted global proxy setting; falling back to config file", logger.Error(err))
-		} else if row != nil && row.SettingValue != "" {
-			var persisted upstreamproxy.Config
-			if unmarshalErr := json.Unmarshal([]byte(row.SettingValue), &persisted); unmarshalErr != nil {
-				l.Warn("invalid persisted global proxy json; falling back to config file", logger.Error(unmarshalErr))
-			} else {
-				proxyCfg = persisted
-			}
+		} else if persisted != nil {
+			proxyCfg = *persisted
 		}
 	}
 	mgr, err := upstreamproxy.NewManager(proxyCfg)
@@ -254,6 +218,15 @@ func provideProxyManager(cfg *config.Config, settingDAO dao.SystemSettingDAO, l 
 	return mgr
 }
 
+func provideProxyService(
+	settings repository.ProxySettingsRepository,
+	manager *upstreamproxy.Manager,
+	gw gateway.GatewayService,
+	l logger.Logger,
+) proxysvc.Service {
+	return proxysvc.NewService(settings, manager, gw, l)
+}
+
 func provideAdminHandler(
 	directory catalog.Service,
 	groups providergroup.Service,
@@ -268,8 +241,7 @@ func provideAdminHandler(
 	modelRateSvc modelrate.Service,
 	walletSvc wallet.Service,
 	authService *auth.AuthService,
-	proxyMgr *upstreamproxy.Manager,
-	settingDAO dao.SystemSettingDAO,
+	proxyService proxysvc.Service,
 	l logger.Logger,
 ) *handler.AdminHandler {
 	return handler.NewAdminHandler(
@@ -285,7 +257,7 @@ func provideAdminHandler(
 		walletSvc,
 		authService,
 		l,
-	).WithProxy(proxyMgr, settingDAO).WithProviderGroups(groups, directory)
+	).WithProxy(proxyService).WithProviderGroups(groups, directory)
 }
 
 func provideOAuthHandler(
