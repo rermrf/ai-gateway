@@ -13,7 +13,6 @@ import (
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/gateway"
-	"ai-gateway/internal/service/usage"
 	"ai-gateway/internal/service/wallet"
 )
 
@@ -24,8 +23,12 @@ type PersistentService interface {
 	CleanupExpiredResponses(ctx context.Context) error
 }
 
+type Recorder interface {
+	LogRequest(context.Context, *domain.UsageLog) error
+}
+
 func NewPersistentService(
-	gw gateway.GatewayService, w wallet.Service, u usage.Service, l logger.Logger,
+	gw gateway.GatewayService, w wallet.Service, u Recorder, l logger.Logger,
 	refs repository.ResponseRefRepository, settings config.ResponsesConfig,
 ) PersistentService {
 	return &service{

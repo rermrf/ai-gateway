@@ -46,6 +46,7 @@ type AdminHandler struct {
 	modelRateSvc     modelrate.Service
 	walletSvc        wallet.Service
 	proxyHandler     *ProxyHandler
+	billingHandler   *BillingHandler
 	logger           logger.Logger
 }
 
@@ -77,6 +78,7 @@ func NewAdminHandler(
 		modelRateSvc:     modelRateSvc,
 		walletSvc:        walletSvc,
 		proxyHandler:     NewProxyHandler(nil),
+		billingHandler:   NewBillingHandler(nil, l),
 		logger:           l.With(logger.String("handler", "admin")),
 	}
 }
@@ -173,6 +175,7 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 
 	// 审计日志列表
 	g.GET("/usage-logs", h.ListUsageLogs)
+	h.billingHandler.RegisterRoutes(g)
 
 	// 使用量排行榜
 	g.GET("/usage/leaderboard", h.GetUsageLeaderboard)

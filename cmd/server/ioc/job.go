@@ -21,6 +21,7 @@ func provideJobs(
 	oauth *job.ProviderOAuthRefreshJob,
 	usage *job.UsageSnapshotJob,
 	quota *job.SubscriptionQuotaJob,
+	billing *job.BillingJob,
 	cfg *config.Config,
 ) []job.Entry {
 	return []job.Entry{
@@ -29,5 +30,6 @@ func provideJobs(
 		{Job: oauth, Options: job.Options(cfg.Jobs.ProviderOAuthRefresh)},
 		{Job: usage, Options: job.Options{Enabled: true, Interval: domain.UsageSnapshotInterval, Timeout: 12 * time.Second, RunOnStart: true}},
 		{Job: quota, Options: job.Options{Enabled: true, Interval: 5 * time.Minute, Timeout: 2 * time.Minute, RunOnStart: true}},
+		{Job: billing, Options: job.Options{Enabled: true, Interval: 5 * time.Second, Timeout: 30 * time.Second, RunOnStart: true}},
 	}
 }

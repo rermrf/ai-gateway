@@ -22,6 +22,7 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/repository/repositorytest"
 	"ai-gateway/internal/service/apikey"
+	"ai-gateway/internal/service/billing"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/modelrate"
@@ -139,7 +140,7 @@ func TestBackgroundPricingSnapshotSurvivesRestart(t *testing.T) {
 func TestPriceChangeDuringRequest(t *testing.T) {
 	db, groups, keys := groupDatabase(t)
 	ctx := t.Context()
-	require.NoError(t, db.AutoMigrate(&dao.Wallet{}, &dao.WalletTransaction{}, &dao.UsageLog{}, &dao.ModelRate{}))
+	require.NoError(t, db.AutoMigrate(&dao.Wallet{}, &dao.WalletTransaction{}, &dao.UsageLog{}, &dao.ModelRate{}, &dao.BillingTask{}))
 	require.NoError(t, dao.BootstrapProviderGroups(ctx, db))
 	require.NoError(t, dao.NewGormUserDAO(db).Create(ctx, &dao.User{Status: dao.UserStatusActive, Username: "tester", Email: "tester@example.invalid"}))
 	require.NoError(t, db.Create(&dao.Wallet{UserID: 1, Balance: 10}).Error)
@@ -181,7 +182,10 @@ func TestPriceChangeDuringRequest(t *testing.T) {
 	u := usage.NewService(logs, w, rates, keys, l)
 	engine := gin.New()
 	engine.Use(middleware.RequestID())
-	handler.NewOpenAIHandler(g, chat.NewService(g, w, u, l), keys, l).RegisterRoutes(engine)
+	cfg := config.DefaultConfig()
+	cfg.BillingSpoolDir = t.TempDir()
+	bills := billing.NewService(repository.NewBillingRepository(dao.NewBillingDAO(db), cfg), u, l)
+	handler.NewOpenAIHandler(g, chat.NewPersistentService(g, w, bills, l, nil, cfg.Responses), keys, l).RegisterRoutes(engine)
 	send := func() int {
 		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"alias","messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+raw)
@@ -218,6 +222,9 @@ func TestPriceChangeDuringRequest(t *testing.T) {
 	var rows []dao.UsageLog
 	require.NoError(t, db.Order("id").Find(&rows).Error)
 	require.Equal(t, "target", rows[0].Model)
+	require.NotNil(t, rows[0].SettlementID)
+	require.NotNil(t, rows[1].SettlementID)
+	require.NotEqual(t, *rows[0].SettlementID, *rows[1].SettlementID)
 	require.Len(t, rows[0].UserAgent, 512)
 	require.Len(t, rows[0].RequestID, 64)
 	require.Equal(t, 0.6, *rows[0].PriceMultiplier)

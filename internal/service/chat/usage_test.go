@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,10 +10,37 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	gatewaymocks "ai-gateway/internal/service/gateway/mocks"
 	usagemocks "ai-gateway/internal/service/usage/mocks"
 )
+
+func TestBillableResponseRequiresPersistence(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	gw := gatewaymocks.NewMockGatewayService(ctrl)
+	usage := usagemocks.NewMockService(ctrl)
+	svc := NewService(gw, nil, usage, logger.NewNopLogger())
+	meta := RequestMeta{UserID: 10}
+	u := &domain.TokenUsage{PromptTokens: 30}
+	usage.EXPECT().LogRequest(gomock.Any(), gomock.Any()).Return(errors.New("private storage error")).Times(2)
+	gw.EXPECT().Chat(gomock.Any(), gomock.Any()).Return(&domain.ChatResponse{Usage: u}, nil)
+	resp, err := svc.Chat(t.Context(), &domain.ChatRequest{Model: "model"}, meta)
+	require.Nil(t, resp)
+	require.Equal(t, errs.CodeInternalError, errs.GetCode(err))
+	require.NotContains(t, err.Error(), "private")
+	in := make(chan domain.StreamDelta, 1)
+	in <- domain.StreamDelta{Type: "done", Usage: u, NativeFrame: []byte("data: [DONE]")}
+	close(in)
+	gw.EXPECT().ChatStream(gomock.Any(), gomock.Any()).Return((<-chan domain.StreamDelta)(in), "openai", nil)
+	out, _, err := svc.ChatStream(t.Context(), &domain.ChatRequest{Model: "model", Stream: true}, meta)
+	require.NoError(t, err)
+	last := <-out
+	require.Equal(t, "error", last.Type)
+	require.Empty(t, last.NativeFrame)
+	_, ok := <-out
+	require.False(t, ok)
+}
 
 func TestStreamUsageSnapshot(t *testing.T) {
 	ctrl := gomock.NewController(t)

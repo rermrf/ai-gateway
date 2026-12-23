@@ -20,6 +20,7 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/billing"
 	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
@@ -81,6 +82,8 @@ func InitApp(cfg *config.Config) (*App, error) {
 	walletDAO := dao.NewGormWalletDAO(db)
 	walletRepository := repository.NewWalletRepository(walletDAO)
 	walletService := wallet.NewService(walletRepository, logger)
+	billingDAO := dao.NewBillingDAO(db)
+	billingRepository := repository.NewBillingRepository(billingDAO, cfg)
 	usageLogDAO := dao.NewGormUsageLogDAO(db)
 	usageLogRepository := repository.NewUsageLogRepository(usageLogDAO)
 	apiKeyDAO := dao.NewGormAPIKeyDAO(db)
@@ -91,17 +94,19 @@ func InitApp(cfg *config.Config) (*App, error) {
 	providergroupService := providergroup.NewService(providerGroupRepository)
 	apikeyService := apikey.NewService(apiKeyRepository, providergroupService, logger)
 	usageService := usage.NewPricedService(usageLogRepository, walletService, modelrateService, apikeyService, logger, cfg)
+	billingService := billing.NewService(billingRepository, usageService, logger)
 	responseRefDAO := dao.NewResponseRefDAO(db)
 	responseRefRepository := repository.NewResponseRefRepository(responseRefDAO)
 	responsesConfig := provideResponsesConfig(cfg)
-	persistentService := chat.NewPersistentService(managedGateway, walletService, usageService, logger, responseRefRepository, responsesConfig)
+	persistentService := chat.NewPersistentService(managedGateway, walletService, billingService, logger, responseRefRepository, responsesConfig)
 	responsePollJob := job.NewResponsePollJob(persistentService)
 	responseCleanupJob := job.NewResponseCleanupJob(persistentService)
 	providerOAuthRefreshJob := job.NewProviderOAuthRefreshJob(service)
 	snapshotService := usage.NewSnapshotService(schedulingRepository, cmdable, cfg)
 	usageSnapshotJob := job.NewUsageSnapshotJob(snapshotService)
 	subscriptionQuotaJob := job.NewSubscriptionQuotaJob(managedGateway)
-	v := provideJobs(responsePollJob, responseCleanupJob, providerOAuthRefreshJob, usageSnapshotJob, subscriptionQuotaJob, cfg)
+	billingJob := job.NewBillingJob(billingService)
+	v := provideJobs(responsePollJob, responseCleanupJob, providerOAuthRefreshJob, usageSnapshotJob, subscriptionQuotaJob, billingJob, cfg)
 	scheduler := job.NewScheduler(v, logger)
 	chatService := provideChatService(persistentService)
 	openAIHandler := handler.NewOpenAIHandler(managedGateway, chatService, apikeyService, logger)
@@ -115,7 +120,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	userService := user.NewService(userRepository, usageLogRepository, logger)
 	authService := provideAuthService(cfg)
 	proxyService := provideProxyService(proxySettingsRepository, manager, managedGateway, logger)
-	adminHandler := provideAdminHandler(catalogService, providergroupService, providerService, service, routingruleService, loadbalanceService, apikeyService, userService, usageService, managedGateway, modelrateService, walletService, authService, proxyService, logger)
+	adminHandler := provideAdminHandler(billingService, catalogService, providergroupService, providerService, service, routingruleService, loadbalanceService, apikeyService, userService, usageService, managedGateway, modelrateService, walletService, authService, proxyService, logger)
 	authHandler := handler.NewAuthHandler(userService, authService, logger)
 	userHandler := handler.NewUserHandler(userService, apikeyService, walletService, managedGateway, catalogService, providergroupService, usageService, authService, logger)
 	healthHandler := handler.NewHealthHandler(db, cmdable, logger)
@@ -147,12 +152,12 @@ var (
 	cacheSet = wire.NewSet(
 		provideAPIKeyCache, provideProviderCache, provideRoutingRuleCache, provideModelRateCache,
 	)
-	daoSet        = wire.NewSet(dao.NewProviderGroupDAO, dao.NewGormProviderDAO, dao.NewGormProviderOAuthDAO, dao.NewGormSystemSettingDAO, dao.NewSchedulingDAO, dao.NewResponseRefDAO, dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO, dao.NewGormLoadBalanceDAO, dao.NewGormUserDAO, dao.NewGormUsageLogDAO, dao.NewGormWalletDAO, dao.NewGormModelRateDAO)
-	repositorySet = wire.NewSet(repository.NewProviderGroupRepository, repository.NewProviderRepository, repository.NewProviderOAuthRepository, repository.NewResponseRefRepository, repository.NewRoutingRuleRepository, repository.NewAPIKeyRepository, repository.NewLoadBalanceRepository, repository.NewSchedulingRepository, repository.NewUserRepository, repository.NewUsageLogRepository, repository.NewWalletRepository, repository.NewModelRateRepository, repository.NewProxySettingsRepository)
+	daoSet        = wire.NewSet(dao.NewProviderGroupDAO, dao.NewGormProviderDAO, dao.NewGormProviderOAuthDAO, dao.NewGormSystemSettingDAO, dao.NewSchedulingDAO, dao.NewResponseRefDAO, dao.NewBillingDAO, dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO, dao.NewGormLoadBalanceDAO, dao.NewGormUserDAO, dao.NewGormUsageLogDAO, dao.NewGormWalletDAO, dao.NewGormModelRateDAO)
+	repositorySet = wire.NewSet(repository.NewProviderGroupRepository, repository.NewProviderRepository, repository.NewProviderOAuthRepository, repository.NewResponseRefRepository, repository.NewBillingRepository, repository.NewRoutingRuleRepository, repository.NewAPIKeyRepository, repository.NewLoadBalanceRepository, repository.NewSchedulingRepository, repository.NewUserRepository, repository.NewUsageLogRepository, repository.NewWalletRepository, repository.NewModelRateRepository, repository.NewProxySettingsRepository)
 	serviceSet    = wire.NewSet(
-		provideProxyManager, provideProxyService, provideLinuxDoService, providergroup.NewService, wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)), apikey.NewService, modelrate.NewServiceWithProxy, wallet.NewService, user.NewService, usage.NewPricedService, usage.NewSnapshotService, provideroauth.NewServiceWithProxy, provider.NewServiceWithProxy, routingrule.NewService, loadbalance.NewService, gateway.NewManagedGateway, wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)), wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)), provideResponsesConfig, chat.NewPersistentService, provideChatService, catalog.NewService,
+		provideProxyManager, provideProxyService, provideLinuxDoService, providergroup.NewService, wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)), apikey.NewService, modelrate.NewServiceWithProxy, wallet.NewService, user.NewService, usage.NewPricedService, usage.NewSnapshotService, billing.NewService, wire.Bind(new(chat.Recorder), new(billing.Service)), provideroauth.NewServiceWithProxy, provider.NewServiceWithProxy, routingrule.NewService, loadbalance.NewService, gateway.NewManagedGateway, wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)), wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)), provideResponsesConfig, chat.NewPersistentService, provideChatService, catalog.NewService,
 	)
-	jobSet     = wire.NewSet(job.NewResponsePollJob, job.NewResponseCleanupJob, job.NewProviderOAuthRefreshJob, job.NewUsageSnapshotJob, job.NewSubscriptionQuotaJob, provideJobs, job.NewScheduler)
+	jobSet     = wire.NewSet(job.NewResponsePollJob, job.NewResponseCleanupJob, job.NewProviderOAuthRefreshJob, job.NewUsageSnapshotJob, job.NewSubscriptionQuotaJob, job.NewBillingJob, provideJobs, job.NewScheduler)
 	handlerSet = wire.NewSet(handler.NewOpenAIHandler, handler.NewAnthropicHandler, handler.NewAuthHandler, handler.NewUserHandler, provideAdminHandler, handler.NewHealthHandler, provideOAuthHandler)
 	serverSet  = wire.NewSet(http.NewServer, wire.Struct(new(App), "*"))
 )
@@ -269,6 +274,7 @@ func provideProxyService(
 }
 
 func provideAdminHandler(
+	billingSvc billing.Service,
 	directory catalog.Service,
 	groups providergroup.Service,
 	providerSvc provider.Service,
@@ -298,7 +304,7 @@ func provideAdminHandler(
 		walletSvc,
 		authService,
 		l,
-	).WithProxy(proxyService).WithProviderGroups(groups, directory)
+	).WithProxy(proxyService).WithProviderGroups(groups, directory).WithBilling(billingSvc)
 }
 
 func provideOAuthHandler(

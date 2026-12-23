@@ -22,6 +22,7 @@ import (
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
+	"ai-gateway/internal/service/billing"
 	"ai-gateway/internal/service/catalog"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
@@ -59,14 +60,14 @@ var (
 	daoSet = wire.NewSet(
 		dao.NewProviderGroupDAO, dao.NewGormProviderDAO, dao.NewGormProviderOAuthDAO,
 		dao.NewGormSystemSettingDAO, dao.NewSchedulingDAO, dao.NewResponseRefDAO,
-		dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO,
+		dao.NewBillingDAO, dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO,
 		dao.NewGormLoadBalanceDAO, dao.NewGormUserDAO, dao.NewGormUsageLogDAO,
 		dao.NewGormWalletDAO, dao.NewGormModelRateDAO,
 	)
 	repositorySet = wire.NewSet(
 		repository.NewProviderGroupRepository, repository.NewProviderRepository,
 		repository.NewProviderOAuthRepository, repository.NewResponseRefRepository,
-		repository.NewRoutingRuleRepository,
+		repository.NewBillingRepository, repository.NewRoutingRuleRepository,
 		repository.NewAPIKeyRepository, repository.NewLoadBalanceRepository,
 		repository.NewSchedulingRepository, repository.NewUserRepository,
 		repository.NewUsageLogRepository, repository.NewWalletRepository,
@@ -78,6 +79,8 @@ var (
 		wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)),
 		apikey.NewService, modelrate.NewServiceWithProxy, wallet.NewService,
 		user.NewService, usage.NewPricedService, usage.NewSnapshotService,
+		billing.NewService,
+		wire.Bind(new(chat.Recorder), new(billing.Service)),
 		provideroauth.NewServiceWithProxy, provider.NewServiceWithProxy,
 		routingrule.NewService, loadbalance.NewService, gateway.NewManagedGateway,
 		wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)),
@@ -88,7 +91,7 @@ var (
 	jobSet = wire.NewSet(
 		job.NewResponsePollJob, job.NewResponseCleanupJob,
 		job.NewProviderOAuthRefreshJob, job.NewUsageSnapshotJob,
-		job.NewSubscriptionQuotaJob, provideJobs, job.NewScheduler,
+		job.NewSubscriptionQuotaJob, job.NewBillingJob, provideJobs, job.NewScheduler,
 	)
 	handlerSet = wire.NewSet(
 		handler.NewOpenAIHandler, handler.NewAnthropicHandler,
@@ -228,6 +231,7 @@ func provideProxyService(
 }
 
 func provideAdminHandler(
+	billingSvc billing.Service,
 	directory catalog.Service,
 	groups providergroup.Service,
 	providerSvc provider.Service,
@@ -257,7 +261,7 @@ func provideAdminHandler(
 		walletSvc,
 		authService,
 		l,
-	).WithProxy(proxyService).WithProviderGroups(groups, directory)
+	).WithProxy(proxyService).WithProviderGroups(groups, directory).WithBilling(billingSvc)
 }
 
 func provideOAuthHandler(

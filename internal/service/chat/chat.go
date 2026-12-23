@@ -50,7 +50,7 @@ type service struct {
 	refs      repository.ResponseRefRepository
 	gw        gateway.GatewayService
 	walletSvc wallet.Service
-	usageSvc  usage.Service
+	usageSvc  Recorder
 	logger    logger.Logger
 }
 
@@ -139,7 +139,7 @@ func (s *service) recordFailure(log *domain.UsageLog, err error) {
 	if status == httpStatusClientClosed {
 		log.ErrorMessage = "客户端断开连接"
 	}
-	s.recordAsync(log)
+	_ = s.record(log)
 }
 
 func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error) {
@@ -175,7 +175,9 @@ func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta Reques
 		}
 	}
 	markStatus(log, resp.Status)
-	s.recordAsync(log)
+	if err := s.record(log); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
@@ -198,8 +200,9 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 	go func() {
 		defer close(out)
 		var tracked *domain.ResponseRef
+		recorded := false
 		defer func() {
-			if tracked == nil {
+			if tracked == nil && !recorded {
 				// 客户端断开时仍结算已到达缓冲区的最终用量，不等待新的上游数据。
 				if log.StatusCode == httpStatusClientClosed {
 					for range len(in) {
@@ -208,7 +211,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 						}
 					}
 				}
-				s.recordAsync(log)
+				_ = s.record(log)
 			}
 		}()
 		for {
@@ -242,6 +245,13 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					setUsage(log, delta.Usage)
 				} else if text && !responses {
 					log.OutputTokens++
+				}
+				// 普通流必须先持久化最终用量，再向下游交付结束事件。
+				if delta.Type == "done" && tracked == nil {
+					recorded = true
+					if err := s.record(log); err != nil {
+						delta = domain.StreamDelta{Type: "error"}
+					}
 				}
 				select {
 				case <-ctx.Done():
@@ -290,22 +300,34 @@ func (s *service) preflight(ctx context.Context, userID int64) error {
 
 const httpStatusClientClosed = 499
 
-func (s *service) recordAsync(log *domain.UsageLog) {
+func (s *service) record(log *domain.UsageLog) error {
 	if log.UserID <= 0 {
-		return
+		return nil
 	}
 	log.LatencyMs = int(time.Since(log.CreatedAt).Milliseconds())
 	if log.StatusCode == httpStatusClientClosed {
 		log.ErrorMessage = "客户端断开连接"
 	}
-	go func() {
+	write := func(log *domain.UsageLog) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := s.usageSvc.LogRequest(ctx, log); err != nil {
 			s.logger.Error("failed to settle request", logger.String("requestId", log.RequestID),
 				logger.Int64("userId", log.UserID), logger.Int64("providerGroupId", log.ProviderGroupID),
 				logger.String("model", log.Model), logger.Error(err))
+			return errs.New(errs.CodeInternalError, "无法保存计费任务")
 		}
-
+		return nil
+	}
+	if log.Billable() {
+		return write(log)
+	}
+	// 无可计费用量的审计记录沿用异步写入。
+	snapshot := *log
+	go func() {
+		if err := write(&snapshot); err != nil {
+			s.logger.Error("failed to write asynchronous audit log", logger.Error(err))
+		}
 	}()
+	return nil
 }
