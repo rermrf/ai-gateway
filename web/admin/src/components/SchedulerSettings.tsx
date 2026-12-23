@@ -58,6 +58,8 @@ export function SchedulerSettings() {
         mutationFn: schedulingApi.updatePreferences,
         onSuccess: (value) => {
             client.setQueryData(['scheduler-settings'], value)
+            client.invalidateQueries({ queryKey: ['subscription-quotas'] })
+            client.invalidateQueries({ queryKey: ['provider-group-loads'] })
             client.invalidateQueries({ queryKey: ['channel-loads'] })
             setDraft(null)
             toast.success('粘性会话与调度设置已保存')
@@ -253,6 +255,51 @@ export function SchedulerSettings() {
                                 />
                             </div>
                         ))}
+                    </CardContent>
+                </Card>
+                <Card>
+                    <CardHeader>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <CardTitle>订阅额度</CardTitle>
+                            <Button variant="surface" size="sm" asChild>
+                                <Link to="/oauth-credentials">
+                                    查看凭据与额度
+                                    <ArrowUpRight />
+                                </Link>
+                            </Button>
+                        </div>
+                        <CardDescription>
+                            从 Codex 和 Claude 返回的额度信息识别 5 小时和 7
+                            天窗口。没有数据的账号沿用原调度策略。
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="flex items-center justify-between gap-4">
+                            <div>
+                                <div className="text-[13px] font-medium">按订阅额度调度</div>
+                                <p className="mt-1 text-[12px] text-tx-2">
+                                    用量达到 90% 时减少新会话，耗尽后暂停分配。关闭后仅展示额度。
+                                </p>
+                            </div>
+                            <Switch
+                                ariaLabel="按订阅额度调度"
+                                checked={!form.quotaMonitorOnly}
+                                onCheckedChange={(enabled) => set({ quotaMonitorOnly: !enabled })}
+                            />
+                        </div>
+                        <div className="flex items-center justify-between gap-4">
+                            <div>
+                                <div className="text-[13px] font-medium">定时查询额度</div>
+                                <p className="mt-1 text-[12px] text-tx-2">
+                                    每 5 分钟检查一次，按需向官方订阅地址查询。自定义地址只采集响应头。
+                                </p>
+                            </div>
+                            <Switch
+                                ariaLabel="定时查询额度"
+                                checked={!!form.quotaAutoRefresh}
+                                onCheckedChange={(quotaAutoRefresh) => set({ quotaAutoRefresh })}
+                            />
+                        </div>
                     </CardContent>
                 </Card>
                 <Card>

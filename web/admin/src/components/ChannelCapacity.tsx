@@ -1,5 +1,7 @@
-import type { ChannelLoad, ConcurrencyGroup, Provider } from '@/types'
+import { Link } from 'react-router-dom'
+
 import { Badge } from '@/components/ui/badge'
+import type { ChannelLoad, ConcurrencyGroup, Provider } from '@/types'
 
 interface Props {
     provider: Provider
@@ -37,6 +39,13 @@ export function ChannelCapacity({ provider, load, group }: Props) {
                     </Badge>
                 )}
             </div>
+            {(load.quotaState === 'warning' || load.quotaState === 'exhausted') && (
+                <Link to={`/oauth-credentials?channel=${provider.id}`} className="block hover:underline">
+                    <Badge variant={load.quotaState === 'warning' ? 'warn' : 'err'}>
+                        {load.quotaState === 'warning' ? '订阅额度预警' : '订阅额度耗尽'}
+                    </Badge>
+                </Link>
+            )}
             {(limit > 0 || sharedLimit > 0) && (
                 <div className="flex items-center gap-2 text-tx-2">
                     <div className="h-1.5 w-20 overflow-hidden rounded-full bg-surface-3">

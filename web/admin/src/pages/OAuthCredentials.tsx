@@ -1,19 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import {
     Activity,
-    AlertCircle,
-    CheckCircle2,
-    Clock,
-    Globe,
     KeyRound,
     Power,
     PowerOff,
     RefreshCw,
     Server,
-    ShieldAlert,
+    Settings2,
     X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -21,99 +17,35 @@ import { toast } from 'sonner'
 import { oauthProvidersApi, providerApi } from '@/api'
 import { AnthropicOAuthPanel } from '@/components/AnthropicOAuthPanel'
 import { OpenAIOAuthPanel } from '@/components/OpenAIOAuthPanel'
+import { OAuthCredentialRow } from '@/components/OAuthCredentialRow'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { SearchInput } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
-import { Switch } from '@/components/ui/switch'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { classifyProvider, formatDateTime, type HealthCategory } from '@/lib/oauthStatus'
 import { cn } from '@/lib/utils'
 import type {
+    AccountQuota,
     BatchProbeResult,
     BatchRefreshResult,
     Provider,
     ProviderOAuthStatus,
 } from '@/types'
 
-type HealthCategory = 'active' | 'expiring' | 'attention' | 'unbound'
-type StatusFilter = 'all' | 'active' | 'expiring' | 'attention' | 'unbound' | 'issues'
+import './OAuthCredentials.css'
 
-const EXPIRING_WINDOW_MS = 24 * 60 * 60 * 1000
+type QuotaState = AccountQuota['state']
 
 function getErrorMessage(err: unknown, fallback: string): string {
     if (isAxiosError<{ error?: string; msg?: string }>(err)) {
         return err.response?.data?.msg || err.response?.data?.error || fallback
     }
     return fallback
-}
-
-function classifyProvider(p: Provider, nowMs: number): HealthCategory {
-    const st = p.oauth
-    if (!st?.connected) return 'unbound'
-    const expMs = st.expiresAt ? new Date(st.expiresAt).getTime() : NaN
-    const isExpired = !Number.isNaN(expMs) && expMs <= nowMs
-    if (st.status === 'error' || st.status === 'expired' || isExpired || st.isolated) {
-        return 'attention'
-    }
-    if (!Number.isNaN(expMs) && expMs - nowMs <= EXPIRING_WINDOW_MS) {
-        return 'expiring'
-    }
-    return 'active'
-}
-
-function formatShortCountdown(iso: string | undefined, nowMs: number): string | null {
-    if (!iso) return null
-    const target = new Date(iso).getTime()
-    if (Number.isNaN(target)) return null
-    const diffMs = target - nowMs
-    if (diffMs <= 0) return null
-    const totalSeconds = Math.ceil(diffMs / 1000)
-    if (totalSeconds < 60) return `${totalSeconds} 秒`
-    const minutes = Math.floor(totalSeconds / 60)
-    const seconds = totalSeconds % 60
-    if (minutes < 60) {
-        return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`
-    }
-    const hours = Math.floor(minutes / 60)
-    const remMin = minutes % 60
-    return remMin > 0 ? `${hours} 小时 ${remMin} 分` : `${hours} 小时`
-}
-
-function formatRemaining(
-    iso: string | undefined,
-    nowMs: number,
-): { text: string; tone: 'ok' | 'warn' | 'err' | 'muted' } {
-    if (!iso) return { text: '未设置', tone: 'muted' }
-    const target = new Date(iso).getTime()
-    if (Number.isNaN(target)) return { text: '未知', tone: 'muted' }
-    const diff = target - nowMs
-    const absMinutes = Math.floor(Math.abs(diff) / 60000)
-    const days = Math.floor(absMinutes / (60 * 24))
-    const hours = Math.floor((absMinutes % (60 * 24)) / 60)
-    const minutes = absMinutes % 60
-
-    const span =
-        days > 0
-            ? `${days} 天 ${hours} 小时`
-            : hours > 0
-              ? `${hours} 小时 ${minutes} 分钟`
-              : `${Math.max(minutes, 1)} 分钟`
-
-    if (diff <= 0) return { text: `已过期 ${span}`, tone: 'err' }
-    if (diff <= EXPIRING_WINDOW_MS) return { text: `剩余 ${span}`, tone: 'warn' }
-    return { text: `剩余 ${span}`, tone: 'ok' }
-}
-
-function formatDateTime(iso?: string): string {
-    if (!iso) return '—'
-    const d = new Date(iso)
-    if (Number.isNaN(d.getTime())) return iso
-    return d.toLocaleString('zh-CN', { hour12: false })
 }
 
 function formatInterval(seconds?: number): string {
@@ -123,34 +55,41 @@ function formatInterval(seconds?: number): string {
     return `每 ${seconds} 秒`
 }
 
-function maskProxyDisplay(raw?: string): string {
-    if (!raw) return ''
-    try {
-        const u = new URL(raw)
-        if (u.password) u.password = '****'
-        return u.toString().replace(/\/$/, '')
-    } catch {
-        return raw.replace(/:\/\/([^:@/]+):([^@/]+)@/, '://$1:****@')
-    }
-}
-
-function authMethodLabel(method?: string): string {
-    switch (method) {
-        case 'setup_token':
-            return 'setup-token'
-        case 'import':
-            return 'JSON 导入'
-        case 'pkce':
-            return 'PKCE'
-        default:
-            return method || 'OAuth'
-    }
+function StatusFilters<T extends string>({ label, options, value, onChange }: {
+    label: string
+    options: readonly (readonly [T, string, number, string])[]
+    value: T | null
+    onChange: (next: T | null) => void
+}) {
+    return (
+        <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1 text-[12px]">
+            <span className="mr-1 font-medium text-tx-2">{label}</span>
+            {options.map(([key, text, count, tone]) => (
+                <button
+                    key={key}
+                    type="button"
+                    aria-pressed={key === value}
+                    onClick={() => onChange(key === value ? null : key)}
+                    className={cn(
+                        'flex items-center gap-1 rounded-lg px-1.5 py-1 transition-colors sm:gap-1.5 sm:px-2',
+                        key === value ? 'bg-acc-soft text-acc ring-1 ring-inset ring-acc/50' : 'bg-surface-2 text-tx-2 hover:bg-surface-3',
+                    )}
+                >
+                    {text}
+                    <span className={cn('font-semibold tabular-nums', count ? tone : 'text-tx-3')}>{count}</span>
+                </button>
+            ))}
+        </div>
+    )
 }
 
 export function OAuthCredentials() {
+    const [params, setParams] = useSearchParams()
+    const channel = params.get('channel')
+    const [quotaFilter, setQuotaFilter] = useState<QuotaState | null>(null)
     const queryClient = useQueryClient()
     const [vendorFilter, setVendorFilter] = useState<'all' | 'openai' | 'anthropic'>('all')
-    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+    const [statusFilter, setStatusFilter] = useState<HealthCategory | null>(null)
     const [search, setSearch] = useState('')
     const [selectedIds, setSelectedIds] = useState<number[]>([])
     const [managingProvider, setManagingProvider] = useState<Provider | null>(null)
@@ -166,13 +105,22 @@ export function OAuthCredentials() {
         return () => window.clearInterval(timer)
     }, [])
 
-    const { data, isLoading, isFetching, refetch } = useQuery({
+    const { data, isLoading, isFetching, isError, refetch } = useQuery({
         queryKey: ['oauth-providers'],
         queryFn: oauthProvidersApi.overview,
     })
 
+    const report = useQuery({
+        queryKey: ['subscription-quotas'],
+        queryFn: ({ signal }) => oauthProvidersApi.quotas(signal),
+        refetchInterval: 15_000,
+        retry: false,
+        staleTime: 0,
+    })
+
     const invalidateAll = () => {
         queryClient.invalidateQueries({ queryKey: ['oauth-providers'] })
+        queryClient.invalidateQueries({ queryKey: ['subscription-quotas'] })
         queryClient.invalidateQueries({ queryKey: ['providers'] })
     }
 
@@ -274,51 +222,51 @@ export function OAuthCredentials() {
     })
 
     const items = useMemo(() => data?.items ?? [], [data?.items])
-    const summary = data?.summary ?? {
-        total: 0,
-        connected: 0,
-        active: 0,
-        expiringSoon: 0,
-        attention: 0,
-        unbound: 0,
-    }
     const job = data?.job
-
+    const quotas = report.data
+    const byChannel = useMemo(() => {
+        const result = new Map<number, AccountQuota>()
+        for (const account of quotas?.accounts ?? []) {
+            for (const id of account.channels) result.set(id, account)
+        }
+        return result
+    }, [quotas])
+    const names = useMemo(() => new Map(items.map((p) => [p.id, p.name])), [items])
+    const credentials = useMemo(() => items.map((p) => ({
+        provider: p,
+        category: classifyProvider(p, nowMs),
+        quota: p.enabled && p.oauth?.connected ? byChannel.get(p.id) : undefined,
+    })), [items, nowMs, byChannel])
     const filtered = useMemo(() => {
         const q = search.trim().toLowerCase()
-        return items.filter((p) => {
+        return credentials.filter(({ provider: p, category, quota }) => {
+            if (channel && String(p.id) !== channel) return false
             if (vendorFilter !== 'all' && p.type !== vendorFilter) return false
-            const cat = classifyProvider(p, nowMs)
-            if (statusFilter === 'issues') {
-                if (cat !== 'attention' && cat !== 'unbound') return false
-            } else if (statusFilter !== 'all' && cat !== statusFilter) {
-                return false
-            }
+            if (statusFilter && category !== statusFilter) return false
+            if (quotaFilter && quota?.state !== quotaFilter) return false
             if (!q) return true
-            return `${p.name} ${p.type} ${p.baseURL} ${p.oauth?.email || ''} ${p.oauth?.accountId || ''}`
-                .toLowerCase()
-                .includes(q)
+            return [p.id, p.name, p.type, p.baseURL, p.oauth?.email, p.oauth?.accountId]
+                .join(' ').toLowerCase().includes(q)
         })
-    }, [items, vendorFilter, statusFilter, search, nowMs])
+    }, [credentials, channel, vendorFilter, statusFilter, quotaFilter, search])
 
-    const validSelectedIds = useMemo(() => {
-        const existing = new Set(items.map((p) => p.id))
-        return selectedIds.filter((id) => existing.has(id))
-    }, [items, selectedIds])
-
+    const clearFilters = () => {
+        setVendorFilter('all')
+        setStatusFilter(null)
+        setQuotaFilter(null)
+        setSearch('')
+        setParams({}, { replace: true })
+    }
+    const validSelectedIds = useMemo(() => selectedIds.filter((id) => names.has(id)), [names, selectedIds])
     const selectedSet = useMemo(() => new Set(validSelectedIds), [validSelectedIds])
-    const visibleIds = useMemo(() => filtered.map((p) => p.id), [filtered])
+    const visibleIds = useMemo(() => filtered.map(({ provider }) => provider.id), [filtered])
     const allVisibleSelected =
         visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id))
 
-    const abnormalIds = useMemo(() => {
-        return items
-            .filter((p) => {
-                const c = classifyProvider(p, nowMs)
-                return c === 'attention' || c === 'unbound'
-            })
-            .map((p) => p.id)
-    }, [items, nowMs])
+    const hiddenCount = validSelectedIds.length - visibleIds.filter((id) => selectedSet.has(id)).length
+    const abnormalIds = filtered
+        .filter(({ category }) => category === 'attention' || category === 'unbound')
+        .map(({ provider }) => provider.id)
 
     const openaiCount = items.filter((p) => p.type === 'openai').length
     const anthropicCount = items.filter((p) => p.type === 'anthropic').length
@@ -350,22 +298,34 @@ export function OAuthCredentials() {
         batchProbeMutation.isPending ||
         batchEnabledMutation.isPending
 
+    const selectVisible = (
+        <Checkbox checked={allVisibleSelected} onCheckedChange={toggleSelectAllVisible}
+            ariaLabel="全选当前列表" disabled={!visibleIds.length} />
+    )
+
     return (
-        <div className="space-y-5">
+        <div className="space-y-2.5 sm:space-y-4">
             <PageHeader
-                title="OAuth 凭据管理"
-                description="集中监控 ChatGPT 与 Claude 订阅令牌生命周期、异常诊断与端到端连通性，支持批量刷新与启停。"
+                className="max-lg:[&_h1]:sr-only [&_h1]:tracking-normal"
+                title="OAuth 凭据"
+                description={data && (
+                    <>
+                        {items.length} 个渠道 · 已绑定 {data.summary.connected} 个
+                        {quotas && ` · ${quotas.accounts.length} 个监控账号`}
+                    </>
+                )}
                 actions={
                     <>
                         <Button
                             variant="surface"
+                            className="hidden sm:inline-flex"
                             disabled={batchBusy || items.length === 0}
                             onClick={() => batchProbeMutation.mutate(undefined)}
                         >
                             <Activity
                                 className={batchProbeMutation.isPending ? 'animate-pulse' : undefined}
                             />
-                            {batchProbeMutation.isPending ? '探测中…' : '全量连通探测'}
+                            {batchProbeMutation.isPending ? '探测中…' : '全量探测'}
                         </Button>
                         <Button
                             variant="light"
@@ -380,7 +340,7 @@ export function OAuthCredentials() {
                             <RefreshCw
                                 className={batchRefreshMutation.isPending ? 'animate-spin' : undefined}
                             />
-                            {batchRefreshMutation.isPending ? '刷新中…' : '刷新临期与异常'}
+                            {batchRefreshMutation.isPending ? '刷新中…' : '刷新临期及异常令牌'}
                         </Button>
                         <Button asChild>
                             <Link to="/providers">
@@ -392,128 +352,58 @@ export function OAuthCredentials() {
                 }
             />
 
-            {/* Health Summary Cards */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <button
-                    type="button"
-                    onClick={() => setStatusFilter('all')}
-                    className={cn(
-                        'rounded-[16px] bg-surface p-4 text-left shadow-card transition-all hover:bg-surface-2/60',
-                        statusFilter === 'all' && 'ring-1.5 ring-acc',
-                    )}
-                >
-                    <div className="flex items-center justify-between">
-                        <span className="text-[12.5px] font-medium text-tx-2">全部订阅渠道</span>
-                        <span className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-acc-soft text-acc">
-                            <KeyRound className="h-3.5 w-3.5" />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-tx-2">
+                <details className="min-w-0">
+                    <summary className="cursor-pointer">
+                        <span className="sm:hidden">更多操作</span>
+                        <span className="hidden sm:inline">
+                            {job ? (job.enabled ? '令牌预刷新已开启' : '令牌预刷新已关闭') : '任务状态'}
+                            {quotas && (quotas.monitorOnly ? ' · 额度仅监控' : ' · 按额度调度')}
+                            {quotas?.autoRefresh && ' · 定时查询已开启'}
                         </span>
-                    </div>
-                    <div className="mt-2 font-mono text-[24px] font-bold text-tx tabular-nums">
-                        {summary.total}
-                    </div>
-                    <div className="mt-1 text-[11.5px] text-tx-3">
-                        已绑定 {summary.connected} · 待授权 {summary.unbound}
-                    </div>
-                </button>
-
-                <button
-                    type="button"
-                    onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
-                    className={cn(
-                        'rounded-[16px] bg-surface p-4 text-left shadow-card transition-all hover:bg-surface-2/60',
-                        statusFilter === 'active' && 'ring-1.5 ring-ok',
-                    )}
-                >
-                    <div className="flex items-center justify-between">
-                        <span className="text-[12.5px] font-medium text-tx-2">活跃正常</span>
-                        <span className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-ok-soft text-ok">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                        </span>
-                    </div>
-                    <div className="mt-2 font-mono text-[24px] font-bold text-ok tabular-nums">
-                        {summary.active}
-                    </div>
-                    <div className="mt-1 text-[11.5px] text-tx-3">令牌有效且超过 24 小时</div>
-                </button>
-
-                <button
-                    type="button"
-                    onClick={() =>
-                        setStatusFilter(statusFilter === 'expiring' ? 'all' : 'expiring')
-                    }
-                    className={cn(
-                        'rounded-[16px] bg-surface p-4 text-left shadow-card transition-all hover:bg-surface-2/60',
-                        statusFilter === 'expiring' && 'ring-1.5 ring-warn',
-                    )}
-                >
-                    <div className="flex items-center justify-between">
-                        <span className="text-[12.5px] font-medium text-tx-2">24h 内临期</span>
-                        <span className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-warn-soft text-warn">
-                            <Clock className="h-3.5 w-3.5" />
-                        </span>
-                    </div>
-                    <div className="mt-2 font-mono text-[24px] font-bold text-warn tabular-nums">
-                        {summary.expiringSoon}
-                    </div>
-                    <div className="mt-1 text-[11.5px] text-tx-3">即将到期，可自动或手动预刷新</div>
-                </button>
-
-                <button
-                    type="button"
-                    onClick={() => setStatusFilter(statusFilter === 'issues' ? 'all' : 'issues')}
-                    className={cn(
-                        'rounded-[16px] bg-surface p-4 text-left shadow-card transition-all hover:bg-surface-2/60',
-                        statusFilter === 'issues' && 'ring-1.5 ring-err',
-                    )}
-                >
-                    <div className="flex items-center justify-between">
-                        <span className="text-[12.5px] font-medium text-tx-2">异常 / 待授权</span>
-                        <span className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-err-soft text-err">
-                            <ShieldAlert className="h-3.5 w-3.5" />
-                        </span>
-                    </div>
-                    <div className="mt-2 font-mono text-[24px] font-bold text-err tabular-nums">
-                        {summary.attention + summary.unbound}
-                    </div>
-                    <div className="mt-1 text-[11.5px] text-tx-3">
-                        失效/报错 {summary.attention} · 待授权 {summary.unbound}
-                    </div>
-                </button>
-            </div>
-
-            {/* Background Auto-Refresh Job Strip */}
-            {job && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-surface px-4 py-2.5 text-[12px] text-tx-2 shadow-item">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={job.enabled ? 'ok' : 'neutral'} dot>
-                            {job.enabled ? '后台预刷新运行中' : '后台预刷新已关闭'}
-                        </Badge>
-                        <span>巡检周期：{formatInterval(job.intervalSeconds)}</span>
-                        <span className="text-tx-3">·</span>
-                        <span>上次巡检：{formatDateTime(job.lastRunAt)}</span>
-                        {job.lastRunAt && (
-                            <>
-                                <span className="text-tx-3">·</span>
-                                <span>
-                                    检查 {job.lastChecked} / 刷新 {job.lastRefreshed}
-                                    {job.lastFailed > 0 ? ` / 失败 ${job.lastFailed}` : ''}
-                                </span>
-                            </>
+                    </summary>
+                    <div className="mt-2 space-y-1 pl-3">
+                        <Button variant="surface" size="sm" className="sm:hidden"
+                            disabled={batchBusy || items.length === 0}
+                            onClick={() => batchProbeMutation.mutate(undefined)}>
+                            <Activity />{batchProbeMutation.isPending ? '探测中…' : '全量探测'}
+                        </Button>
+                        {job && !job.enabled && <p className="sm:hidden">令牌预刷新已关闭</p>}
+                        {job?.enabled && (
+                            <p>
+                                {formatInterval(job.intervalSeconds)}巡检 · 上次 {formatDateTime(job.lastRunAt)}
+                                {job.lastRunAt && ` · 检查 ${job.lastChecked} · 刷新 ${job.lastRefreshed} · 失败 ${job.lastFailed}`}
+                            </p>
+                        )}
+                        {quotas && (
+                            <p>
+                                {quotas.monitorOnly ? '额度不影响调度' : `${quotas.warningPercent}% 预警，耗尽后暂停分配`}
+                                {quotas.autoRefresh ? ' · 定时查询已开启' : ' · 定时查询已关闭'}
+                                {' · 每 15 秒同步缓存 · 每个账号每分钟可主动查询一次'}
+                            </p>
                         )}
                     </div>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="plain"
-                        disabled={isFetching}
-                        onClick={() => refetch()}
-                    >
+                </details>
+                <div className="flex gap-1">
+                    <Button variant="ghost" size="sm" asChild>
+                        <Link to="/settings?tab=scheduler"><Settings2 />调度设置</Link>
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={isFetching}
+                        onClick={() => { refetch(); report.refetch() }}>
                         <RefreshCw className={isFetching ? 'animate-spin' : undefined} />
-                        刷新状态
+                        刷新列表
+                    </Button>
+                </div>
+            </div>
+            {(isError || report.isError) && (
+                <div role="alert" className="flex flex-wrap items-center gap-3 text-[13px] text-err">
+                    {isError ? '凭据加载失败' : '额度加载失败'}
+                    {(isError ? data : quotas) && '，当前显示上次结果'}
+                    <Button size="sm" variant="surface" onClick={() => isError ? refetch() : report.refetch()}>
+                        重试
                     </Button>
                 </div>
             )}
-
             {/* Batch Refresh Report */}
             {lastRefreshReport && (
                 <Alert
@@ -533,7 +423,7 @@ export function OAuthCredentials() {
                                     批量刷新结果：成功 {lastRefreshReport.refreshed} · 跳过{' '}
                                     {lastRefreshReport.skipped} · 失败 {lastRefreshReport.failed}
                                 </AlertTitle>
-                                <div className="mt-1.5 space-y-1 text-[12px]">
+                                <div className="mt-1.5 max-h-48 space-y-1 overflow-auto break-all text-[12px]">
                                     {lastRefreshReport.items.map((it) => (
                                         <div
                                             key={it.providerId}
@@ -588,7 +478,7 @@ export function OAuthCredentials() {
                                     连通性探测结果：正常 {lastProbeReport.ok} · 跳过{' '}
                                     {lastProbeReport.skipped} · 失败 {lastProbeReport.failed}
                                 </AlertTitle>
-                                <div className="mt-1.5 space-y-1 text-[12px]">
+                                <div className="mt-1.5 max-h-48 space-y-1 overflow-auto break-all text-[12px]">
                                     {lastProbeReport.items.map((it) => (
                                         <div
                                             key={it.providerId}
@@ -632,46 +522,66 @@ export function OAuthCredentials() {
                 </Alert>
             )}
 
-            {/* Main Credentials Table */}
-            <Card className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+            <Card className="credentials overflow-hidden">
+                <div className="space-y-3 px-4 py-3">
                     <div className="flex flex-wrap items-center gap-2.5">
                         <SegmentedControl
                             ariaLabel="按厂商筛选"
                             value={vendorFilter}
                             onChange={setVendorFilter}
+                            className="max-w-full"
+                            size="sm"
                             options={[
                                 { value: 'all', label: '全部', badge: items.length },
-                                { value: 'openai', label: 'OpenAI', badge: openaiCount },
+                                { value: 'openai', label: 'Codex', badge: openaiCount },
                                 { value: 'anthropic', label: 'Claude', badge: anthropicCount },
                             ]}
                         />
-                        {abnormalIds.length > 0 && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="destructiveSoft"
-                                onClick={() => setSelectedIds(abnormalIds)}
-                            >
-                                勾选全部异常 ({abnormalIds.length})
-                            </Button>
+                        <SearchInput
+                            compact aria-label="搜索凭据"
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            onClear={() => setSearch('')}
+                            placeholder="搜索渠道、邮箱或 ID"
+                            wrapperClassName="min-w-0 flex-[1_1_14rem] sm:ml-auto sm:max-w-sm"
+                        />
+                        {channel && <Badge variant="accent">渠道 #{channel}</Badge>}
+                        {(channel || vendorFilter !== 'all' || search || statusFilter || quotaFilter) && (
+                            <Button variant="ghost" size="sm" onClick={clearFilters}><X />清除筛选</Button>
                         )}
                     </div>
-                    <SearchInput
-                        compact
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onClear={() => setSearch('')}
-                        placeholder="搜索渠道名、邮箱或 Account ID…"
-                        wrapperClassName="w-full sm:w-64"
-                    />
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+                        <StatusFilters<HealthCategory>
+                            label="凭据"
+                            value={statusFilter}
+                            onChange={setStatusFilter}
+                            options={[
+                                ['active', '正常', credentials.filter((c) => c.category === 'active').length, 'text-ok'],
+                                ['expiring', '临期', credentials.filter((c) => c.category === 'expiring').length, 'text-warn'],
+                                ['attention', '异常', credentials.filter((c) => c.category === 'attention').length, 'text-err'],
+                                ['unbound', '待授权', credentials.filter((c) => c.category === 'unbound').length, 'text-tx'],
+                            ]}
+                        />
+                        {quotas && (
+                            <StatusFilters<QuotaState>
+                                label="额度"
+                                value={quotaFilter}
+                                onChange={setQuotaFilter}
+                                options={[
+                                    ['normal', '正常', quotas.accounts.filter((a) => a.state === 'normal').length, 'text-ok'],
+                                    ['warning', '预警', quotas.accounts.filter((a) => a.state === 'warning').length, 'text-warn'],
+                                    ['exhausted', '耗尽', quotas.accounts.filter((a) => a.state === 'exhausted').length, 'text-err'],
+                                    ['unknown', '未知', quotas.accounts.filter((a) => a.state === 'unknown').length, 'text-tx'],
+                                ]}
+                            />
+                        )}
+                    </div>
                 </div>
-
                 {/* Selection Bulk Action Bar */}
                 {validSelectedIds.length > 0 && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-acc-soft/50 px-5 py-2.5">
                         <span className="text-[12.5px] font-semibold text-tx">
-                            已选择 {validSelectedIds.length} 个订阅渠道
+                            已选 {validSelectedIds.length} 个渠道{hiddenCount > 0 && `（含 ${hiddenCount} 个隐藏渠道）`}
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                             <Button
@@ -691,7 +601,7 @@ export function OAuthCredentials() {
                                         batchRefreshMutation.isPending ? 'animate-spin' : undefined
                                     }
                                 />
-                                强制刷新
+                                强制刷新令牌
                             </Button>
                             <Button
                                 type="button"
@@ -747,7 +657,7 @@ export function OAuthCredentials() {
 
                 {isLoading ? (
                     <LoadingState />
-                ) : filtered.length === 0 ? (
+                ) : isError && !data ? null : filtered.length === 0 ? (
                     <EmptyState
                         icon={<KeyRound className="h-5 w-5" />}
                         title={items.length ? '没有匹配的 OAuth 订阅渠道' : '还没有配置 OAuth 订阅渠道'}
@@ -757,7 +667,9 @@ export function OAuthCredentials() {
                                 : '前往「提供商管理」添加 OpenAI 或 Anthropic 渠道并选择订阅 OAuth 登录方式。'
                         }
                         action={
-                            !items.length && (
+                            items.length ? (
+                                <Button variant="plain" onClick={clearFilters}>清除筛选</Button>
+                            ) : (
                                 <Button asChild>
                                     <Link to="/providers">
                                         <Server />
@@ -768,298 +680,52 @@ export function OAuthCredentials() {
                         }
                     />
                 ) : (
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="w-10">
-                                    <Checkbox
-                                        checked={allVisibleSelected}
-                                        onCheckedChange={toggleSelectAllVisible}
-                                        aria-label="全选当前列表"
-                                    />
-                                </TableHead>
-                                <TableHead>订阅渠道</TableHead>
-                                <TableHead>厂商与账号</TableHead>
-                                <TableHead>有效期与刷新</TableHead>
-                                <TableHead>凭据状态</TableHead>
-                                <TableHead>启用</TableHead>
-                                <TableHead className="text-right">操作</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {filtered.map((provider) => {
-                                const st = provider.oauth
-                                const connected = Boolean(st?.connected)
-                                const cat = classifyProvider(provider, nowMs)
-                                const remaining = formatRemaining(st?.expiresAt, nowMs)
-                                const cooldownRemaining = formatShortCountdown(
-                                    st?.cooldownUntil,
-                                    nowMs,
-                                )
-                                const backoffRemaining = formatShortCountdown(
-                                    st?.nextRefreshAfter,
-                                    nowMs,
-                                )
-                                const canRefresh =
-                                    connected &&
-                                    st?.authMethod !== 'setup_token' &&
-                                    st?.hasRefreshToken !== false
-
-                                const statusVariant =
-                                    cat === 'active'
-                                        ? 'ok'
-                                        : cat === 'expiring' || cat === 'unbound'
-                                          ? 'warn'
-                                          : 'err'
-                                const statusText =
-                                    cat === 'active'
-                                        ? '已授权'
-                                        : cat === 'expiring'
-                                          ? '24h 临期'
-                                          : cat === 'unbound'
-                                            ? '待授权'
-                                            : st?.status === 'error'
-                                              ? '刷新异常'
-                                              : st?.isolated
-                                                ? '路由已隔离'
-                                                : '已过期'
-
-                                return (
-                                    <TableRow key={provider.id}>
-                                        <TableCell>
-                                            <Checkbox
-                                                checked={selectedSet.has(provider.id)}
-                                                onCheckedChange={(checked) =>
-                                                    toggleRow(provider.id, checked)
-                                                }
-                                                aria-label={`选择 ${provider.name}`}
-                                            />
-                                        </TableCell>
-                                        <TableCell>
-                                            <div className="flex items-center gap-3">
-                                                <Monogram
-                                                    text={provider.name}
-                                                    tone={
-                                                        provider.type === 'anthropic'
-                                                            ? 'warn'
-                                                            : 'accent'
-                                                    }
-                                                    dot={provider.enabled ? 'ok' : 'neutral'}
-                                                />
-                                                <div className="min-w-0">
-                                                    <div className="flex items-center gap-1.5 font-semibold text-tx">
-                                                        <span className="truncate">
-                                                            {provider.name}
-                                                        </span>
-                                                        {provider.isDefault && (
-                                                            <Badge variant="accent">默认</Badge>
-                                                        )}
-                                                    </div>
-                                                    <div
-                                                        className="max-w-[210px] truncate font-mono text-[11.5px] text-tx-3"
-                                                        title={provider.baseURL}
-                                                    >
-                                                        {provider.baseURL}
-                                                    </div>
-                                                    {provider.proxyMode === 'custom' &&
-                                                        provider.proxyURL && (
-                                                            <div
-                                                                className="mt-0.5 flex items-center gap-1 text-[11px] text-acc"
-                                                                title={`独立代理：${maskProxyDisplay(provider.proxyURL)}`}
-                                                            >
-                                                                <Globe className="h-3 w-3 shrink-0" />
-                                                                <span className="max-w-[190px] truncate font-mono">
-                                                                    {maskProxyDisplay(
-                                                                        provider.proxyURL,
-                                                                    )}
-                                                                </span>
-                                                            </div>
-                                                        )}
-                                                    {provider.proxyMode === 'direct' && (
-                                                        <div className="mt-0.5 text-[11px] text-tx-3">
-                                                            代理：强制直连
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </TableCell>
-                                        <TableCell>
-                                            <div className="space-y-1">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <Badge
-                                                        variant={
-                                                            provider.type === 'anthropic'
-                                                                ? 'warn'
-                                                                : 'accent'
-                                                        }
-                                                    >
-                                                        {provider.type === 'anthropic'
-                                                            ? 'Claude'
-                                                            : 'OpenAI'}
-                                                    </Badge>
-                                                    {st?.planType && (
-                                                        <Badge variant="outline">
-                                                            {st.planType.toUpperCase()}
-                                                        </Badge>
-                                                    )}
-                                                    {connected && (
-                                                        <Badge variant="neutral">
-                                                            {authMethodLabel(st?.authMethod)}
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                                <div className="text-[12px] text-tx-2">
-                                                    {st?.email ||
-                                                        (connected ? '已绑定订阅账号' : '未绑定账号')}
-                                                </div>
-                                            </div>
-                                        </TableCell>
-                                        <TableCell>
-                                            {connected ? (
-                                                <div className="space-y-0.5 text-[12px] tabular-nums">
-                                                    <div
-                                                        className={cn(
-                                                            'font-medium',
-                                                            remaining.tone === 'ok' && 'text-ok',
-                                                            remaining.tone === 'warn' && 'text-warn',
-                                                            remaining.tone === 'err' && 'text-err',
-                                                            remaining.tone === 'muted' && 'text-tx-3',
-                                                        )}
-                                                    >
-                                                        {remaining.text}
-                                                    </div>
-                                                    <div className="text-[11px] text-tx-3">
-                                                        到期：{formatDateTime(st?.expiresAt)}
-                                                    </div>
-                                                    {st?.lastRefreshedAt && (
-                                                        <div className="text-[11px] text-tx-3">
-                                                            上次更新：
-                                                            {formatDateTime(st.lastRefreshedAt)}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            ) : (
-                                                <span className="text-[12px] text-tx-3">—</span>
-                                            )}
-                                        </TableCell>
-                                        <TableCell>
-                                            <div className="max-w-[260px] space-y-1">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <Badge variant={statusVariant} dot>
-                                                        {statusText}
-                                                    </Badge>
-                                                    {st?.isolated && (
-                                                        <Badge
-                                                            variant="err"
-                                                            title={st.isolatedReason}
-                                                        >
-                                                            已隔离
-                                                        </Badge>
-                                                    )}
-                                                    {cooldownRemaining && (
-                                                        <Badge
-                                                            variant="warn"
-                                                            title={st?.cooldownReason}
-                                                        >
-                                                            冷却 {cooldownRemaining}
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                                {backoffRemaining && (
-                                                    <div className="text-[11px] text-warn">
-                                                        刷新退避中（第 {st?.retryCount ?? 1} 次）·{' '}
-                                                        {backoffRemaining} 后重试
-                                                    </div>
-                                                )}
-                                                {st?.cooldownReason && cooldownRemaining && (
-                                                    <div className="text-[11px] text-tx-3">
-                                                        {st.cooldownReason}
-                                                    </div>
-                                                )}
-                                                {(st?.lastError || st?.isolatedReason) && (
-                                                    <div
-                                                        className="flex items-start gap-1 text-[11.5px] leading-snug text-err"
-                                                        title={st.lastError || st.isolatedReason}
-                                                    >
-                                                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                                        <span className="line-clamp-2 break-all">
-                                                            {st.lastError || st.isolatedReason}
-                                                        </span>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </TableCell>
-                                        <TableCell>
-                                            <Switch
-                                                checked={provider.enabled}
-                                                disabled={rowTogglingId === provider.id}
-                                                onCheckedChange={(enabled) =>
-                                                    rowToggleMutation.mutate({
-                                                        id: provider.id,
-                                                        enabled,
-                                                    })
-                                                }
-                                                ariaLabel={`切换 ${provider.name} 启用状态`}
-                                            />
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1.5">
-                                                {canRefresh && (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="surface"
-                                                        disabled={rowRefreshingId === provider.id}
-                                                        onClick={() =>
-                                                            rowRefreshMutation.mutate(provider)
-                                                        }
-                                                    >
-                                                        <RefreshCw
-                                                            className={
-                                                                rowRefreshingId === provider.id
-                                                                    ? 'animate-spin'
-                                                                    : undefined
-                                                            }
-                                                        />
-                                                        刷新
-                                                    </Button>
-                                                )}
-                                                {connected && (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="surface"
-                                                        disabled={rowProbingId === provider.id}
-                                                        onClick={() =>
-                                                            rowProbeMutation.mutate(provider)
-                                                        }
-                                                    >
-                                                        <Activity
-                                                            className={
-                                                                rowProbingId === provider.id
-                                                                    ? 'animate-pulse'
-                                                                    : undefined
-                                                            }
-                                                        />
-                                                        探测
-                                                    </Button>
-                                                )}
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="light"
-                                                    onClick={() => setManagingProvider(provider)}
-                                                >
-                                                    <KeyRound />
-                                                    {connected ? '管理授权' : '去授权'}
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                )
-                            })}
-                        </TableBody>
-                    </Table>
+                    <>
+                        <div className="credential-mobile-select flex flex-wrap items-center justify-between gap-2 border-y border-line bg-surface-2 px-4 py-2">
+                            <div className="flex items-center gap-2 text-[12px]">{selectVisible}全选当前 {filtered.length} 个渠道</div>
+                            {abnormalIds.length > 0 && (
+                                <Button variant="ghost" size="mini" onClick={() => setSelectedIds(abnormalIds)}>勾选异常与待授权</Button>
+                            )}
+                        </div>
+                        <div className="credential-grid credential-head border-y border-line bg-surface-2 px-4 py-2 text-[12px] text-tx-2">
+                            <div className="flex items-center gap-3">{selectVisible}渠道与账号 ({filtered.length})</div>
+                            <div>凭据状态</div>
+                            <div>订阅额度 · 已用比例与重置时间</div>
+                            <div className="text-center">启用</div>
+                            <div className="text-right">
+                                {abnormalIds.length > 0 && (
+                                    <Button variant="ghost" size="mini" className="mr-2 text-acc" onClick={() => setSelectedIds(abnormalIds)}>
+                                        勾选异常与待授权
+                                    </Button>
+                                )}
+                                操作
+                            </div>
+                        </div>
+                        <ul className="divide-y divide-line">
+                            {filtered.map(({ provider, category, quota }) => (
+                                <OAuthCredentialRow
+                                    key={provider.id}
+                                    provider={provider}
+                                    category={category}
+                                    quota={quota}
+                                    warning={quotas?.warningPercent}
+                                    loading={report.isLoading}
+                                    failed={report.isError}
+                                    nowMs={nowMs}
+                                    names={names}
+                                    selected={selectedSet.has(provider.id)}
+                                    refreshing={rowRefreshingId === provider.id}
+                                    probing={rowProbingId === provider.id}
+                                    toggling={rowTogglingId === provider.id}
+                                    onSelect={(checked) => toggleRow(provider.id, checked)}
+                                    onToggle={(enabled) => rowToggleMutation.mutate({ id: provider.id, enabled })}
+                                    onRefresh={() => rowRefreshMutation.mutate(provider)}
+                                    onProbe={() => rowProbeMutation.mutate(provider)}
+                                    onManage={() => setManagingProvider(provider)}
+                                />
+                            ))}
+                        </ul>
+                    </>
                 )}
             </Card>
 

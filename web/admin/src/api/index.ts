@@ -13,6 +13,7 @@ import type {
     ProxyProbeResult,
     OpenAIPKCEStartResult,
     OAuthProvidersOverview,
+    QuotaReport,
     BatchRefreshResult,
     BatchProbeResult,
     CreateProviderRequest,
@@ -296,6 +297,11 @@ export const providerApi = {
 // ========== Admin API (OAuth Credentials Center) ==========
 
 export const oauthProvidersApi = {
+    quotas: async (signal: AbortSignal) =>
+        (await apiClient.get<ApiResponse<QuotaReport>>('/admin/oauth-providers/quota', { signal })).data.data,
+    refreshQuota: async (id: number) => {
+        await apiClient.post(`/admin/oauth-providers/${id}/quota`)
+    },
     overview: async (): Promise<OAuthProvidersOverview> => {
         const res = await apiClient.get<ApiResponse<OAuthProvidersOverview>>('/admin/oauth-providers')
         return res.data.data

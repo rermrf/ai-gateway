@@ -56,6 +56,29 @@ export interface OAuthRefreshJobSnapshot {
     lastError?: string
 }
 
+export interface QuotaWindow {
+    usedPercent: number
+    observedAt: string
+    resetAt?: string
+    source: 'headers' | 'usage'
+}
+
+export interface AccountQuota {
+    channels: number[]
+    queryChannel?: number
+    state: 'normal' | 'warning' | 'exhausted' | 'unknown'
+    resumeAt?: string
+    fiveHour?: QuotaWindow
+    sevenDay?: QuotaWindow
+}
+
+export interface QuotaReport {
+    accounts: AccountQuota[]
+    monitorOnly: boolean
+    autoRefresh: boolean
+    warningPercent: number
+}
+
 export interface OAuthProvidersOverview {
     items: Provider[]
     summary: OAuthProvidersSummary
@@ -192,6 +215,8 @@ export interface ConcurrencyGroup {
 }
 
 export interface SchedulerPreferences {
+    quotaMonitorOnly: boolean
+    quotaAutoRefresh: boolean
     enabled: boolean
     ttl: number
     maxLifetime: number
@@ -214,6 +239,7 @@ interface UsageTotals {
 }
 
 export interface ChannelLoad {
+    quotaState?: AccountQuota['state']
     recent?: { hour: UsageTotals; fiveHours: UsageTotals; day: UsageTotals }
     weightedHour: number
     weightedFiveHours: number
