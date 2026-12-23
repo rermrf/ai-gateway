@@ -3,29 +3,19 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	providerfactory "ai-gateway/internal/service/providerfactory"
 )
 
 // 额度属于上游订阅。手动并发组只共享在途名额，不改变订阅归属。
 func subscriptionKey(p domain.Provider, st *domain.ProviderOAuthStatus) string {
-	if !p.IsOAuth() || st == nil || !st.Connected {
-		return ""
-	}
-	identity := "account:" + st.AccountID
-	if st.AccountID == "" {
-		identity = fmt.Sprintf("binding:%d:%s", p.ID, st.BindingID)
-	} else if p.IsAnthropicOAuth() {
-		identity += "\x00" + st.OrganizationID
-	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(p.Type+"\x00"+identity)))
+	return providerfactory.SubscriptionKey(p, st)
 }
 
 func (g *gatewayService) observeQuota(key string) func(context.Context, domain.SubscriptionQuota) {

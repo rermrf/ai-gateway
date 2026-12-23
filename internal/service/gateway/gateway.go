@@ -24,12 +24,12 @@ import (
 	"ai-gateway/internal/pkg/retry"
 	"ai-gateway/internal/pkg/upstreamproxy"
 	"ai-gateway/internal/providers"
-	"ai-gateway/internal/providers/anthropic"
 	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/providers/openai"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/cache/scheduling"
 	"ai-gateway/internal/service/modelrate"
+	providerfactory "ai-gateway/internal/service/providerfactory"
 	"ai-gateway/internal/service/provideroauth"
 )
 
@@ -83,65 +83,6 @@ func officialClientRequiredError(providerType string) error {
 	return errs.New(errs.CodeForbidden, "当前 OpenAI OAuth 渠道仅允许官方 Codex 客户端访问")
 }
 
-type oauthTokenSource struct {
-	bindingID  string
-	accountID  string
-	providerID int64
-	svc        provideroauth.Service
-}
-
-func (s oauthTokenSource) Token(ctx context.Context) (*openai.AuthCredential, error) {
-	tok, err := s.svc.GetAccessToken(ctx, s.providerID)
-	if err != nil {
-		return nil, err
-	}
-	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID {
-		return nil, errs.ErrProviderUnavailable
-	}
-	return &openai.AuthCredential{AccessToken: tok.AccessToken, AccountID: tok.AccountID}, nil
-}
-
-func (s oauthTokenSource) Refresh(ctx context.Context, failedAccessToken string) (*openai.AuthCredential, error) {
-	tok, err := s.svc.ForceRefresh(ctx, s.providerID, failedAccessToken)
-	if err != nil {
-		return nil, err
-	}
-	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID {
-		return nil, errs.ErrProviderUnavailable
-	}
-	return &openai.AuthCredential{AccessToken: tok.AccessToken, AccountID: tok.AccountID}, nil
-}
-
-type anthropicTokenSource struct {
-	organizationID string
-	bindingID      string
-	accountID      string
-	providerID     int64
-	svc            provideroauth.Service
-}
-
-func (s anthropicTokenSource) Token(ctx context.Context) (*anthropic.AuthCredential, error) {
-	tok, err := s.svc.GetAccessToken(ctx, s.providerID)
-	if err != nil {
-		return nil, err
-	}
-	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID || tok.OrganizationID != s.organizationID {
-		return nil, errs.ErrProviderUnavailable
-	}
-	return &anthropic.AuthCredential{AccessToken: tok.AccessToken}, nil
-}
-
-func (s anthropicTokenSource) Refresh(ctx context.Context, failedAccessToken string) (*anthropic.AuthCredential, error) {
-	tok, err := s.svc.ForceRefresh(ctx, s.providerID, failedAccessToken)
-	if err != nil {
-		return nil, err
-	}
-	if tok.AccountID != s.accountID || tok.BindingID != s.bindingID || tok.OrganizationID != s.organizationID {
-		return nil, errs.ErrProviderUnavailable
-	}
-	return &anthropic.AuthCredential{AccessToken: tok.AccessToken}, nil
-}
-
 type gatewayService struct {
 	rates           modelrate.Service
 	toolPrices      map[string]float64
@@ -159,6 +100,7 @@ type gatewayService struct {
 	routingRuleRepo repository.RoutingRuleRepository
 	loadBalanceRepo repository.LoadBalanceRepository
 	oauthSvc        provideroauth.Service
+	providerFactory *providerfactory.Factory
 
 	mu           sync.RWMutex             // 保护配置数据的读写锁
 	providers    map[string]*providerNode // 名称 -> 供应商
@@ -273,6 +215,7 @@ func NewManagedGateway(
 		routingRuleRepo: routingRuleRepo,
 		loadBalanceRepo: loadBalanceRepo,
 		oauthSvc:        oauthSvc,
+		providerFactory: providerfactory.New(proxyMgr, oauthSvc, l),
 		providers:       make(map[string]*providerNode),
 		typeDefaults:    make(map[string]string),
 		health:          newChannelHealthTracker(),

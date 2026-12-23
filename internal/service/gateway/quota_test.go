@@ -39,20 +39,6 @@ func TestQuotaIdentity(t *testing.T) {
 	require.Empty(t, subscriptionKey(p, st))
 }
 
-func TestClaudeQuotaRejectsStaleOrganization(t *testing.T) {
-	ctx := t.Context()
-	st := &domain.ProviderOAuthStatus{Connected: true, AccountID: "test-account", BindingID: "original", OrganizationID: "old"}
-	oauth := &stubGWOAuthSvc{statuses: map[int64]*domain.ProviderOAuthStatus{1: st}}
-	source := anthropicTokenSource{providerID: 1, accountID: st.AccountID, bindingID: st.BindingID, organizationID: st.OrganizationID, svc: oauth}
-	_, err := source.Token(ctx)
-	require.NoError(t, err)
-	st.OrganizationID = "new"
-	_, err = source.Token(ctx)
-	require.ErrorIs(t, err, errs.ErrProviderUnavailable)
-	_, err = source.Refresh(ctx, "")
-	require.ErrorIs(t, err, errs.ErrProviderUnavailable)
-}
-
 func TestQuotaCollectedFromUpstreamAcrossInstances(t *testing.T) {
 	ctx := t.Context()
 	r := miniredis.RunT(t)

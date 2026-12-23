@@ -2,10 +2,8 @@ package gateway
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,10 +11,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/loadbalancer"
 	"ai-gateway/internal/pkg/logger"
-	"ai-gateway/internal/providers"
-	"ai-gateway/internal/providers/anthropic"
-	"ai-gateway/internal/providers/headers"
-	"ai-gateway/internal/providers/openai"
+	providerfactory "ai-gateway/internal/service/providerfactory"
 )
 
 // 写配置的实例可能只承担管理流量。即使没有新推理请求，也要在 Redis 恢复后通知其他实例。
@@ -115,7 +110,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 	newProviders := make(map[string]*providerNode)
 	newTypeDefaults := make(map[string]string)
 
-	// 批量查询已启用 OAuth 供应商的绑定状态（避免 N+1）
+	// 批量查询已启用 OAuth 供应商的绑定状态（避免 N+1）。
 	var oauthIDs []int64
 	for _, p := range dbProviders {
 		if p.Enabled && p.IsOAuth() {
@@ -129,147 +124,41 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			return fmt.Errorf("加载供应商 OAuth 状态失败: %w", err)
 		}
 	}
-
 	capacities, err := g.capacities(ctx, dbProviders, oauthStatuses)
 	if err != nil {
 		return fmt.Errorf("加载渠道并发配置失败: %w", err)
 	}
+
 	for _, p := range dbProviders {
 		if !p.Enabled {
 			continue
 		}
-		policy, err := headers.CompileForAuth(p.HeaderPolicy, p.Type, p.EffectiveAuthType())
-		if err != nil {
-			g.logger.Warn("skipping provider with invalid header policy", logger.Int64("id", p.ID), logger.Error(err))
+		status := oauthStatuses[p.ID]
+		if p.EffectiveAuthType() == domain.AuthTypeAPIKey && strings.TrimSpace(p.APIKey) == "" {
 			continue
 		}
-		client, err := g.proxyMgr.ClientFor(p.ProxyMode, p.ProxyURL, 0, false)
+		if p.IsOAuth() && (status == nil || !status.Connected) {
+			g.logger.Info("skipping unbound oauth provider", logger.String("name", p.Name), logger.Int64("id", p.ID))
+			continue
+		}
+		quotaKey := providerfactory.SubscriptionKey(p, status)
+		built, err := g.providerFactory.Build(p, status, g.observeQuota(quotaKey))
 		if err != nil {
-			g.logger.Warn("skipping provider with invalid proxy configuration",
+			g.logger.Warn("skipping provider with invalid configuration",
 				logger.Int64("id", p.ID),
 				logger.String("name", p.Name),
 				logger.Error(err),
 			)
 			continue
 		}
-		var (
-			provider    providers.Provider
-			protocol    = p.OpenAIProtocol
-			baseURL     = strings.TrimRight(p.BaseURL, "/")
-			fingerprint [32]byte
-		)
-
-		quotaKey := subscriptionKey(p, oauthStatuses[p.ID])
-		if p.IsOpenAIOAuth() {
-			if g.oauthSvc == nil {
-				g.logger.Warn("skipping openai oauth provider because oauth service is not configured", logger.String("name", p.Name))
-				continue
-			}
-			status := oauthStatuses[p.ID]
-			if status == nil || !status.Connected {
-				g.logger.Info("skipping unbound openai oauth provider", logger.String("name", p.Name), logger.Int64("id", p.ID))
-				continue
-			}
-			if baseURL == "" {
-				baseURL = strings.TrimRight(g.oauthSvc.DefaultCodexBaseURL(), "/")
-			}
-			ocfg := g.oauthSvc.OpenAIConfig()
-			provider = openai.NewSubscriptionProviderWithOptions(
-				baseURL,
-				oauthTokenSource{providerID: p.ID, svc: g.oauthSvc, accountID: status.AccountID, bindingID: status.BindingID},
-				client,
-				g.logger,
-				openai.SubscriptionOptions{
-					ObserveQuota:  g.observeQuota(quotaKey),
-					ClientVersion: ocfg.ClientVersion,
-					Originator:    ocfg.Originator,
-					UserAgent:     ocfg.UserAgent,
-				},
-			).WithHeaderPolicy(policy)
-			protocol = domain.ProtocolResponses
-			// OAuth 渠道用稳定的账号标识（而非轮换的 access_token）计算指纹。
-			identity := status.AccountID
-			if identity == "" {
-				identity = strconv.FormatInt(p.ID, 10) + ":" + status.BindingID
-			}
-			fingerprint = sha256.Sum256([]byte(p.Type + "\x00" + domain.AuthTypeOpenAIOAuth + "\x00" + baseURL + "\x00" + identity))
-		} else if p.IsAnthropicOAuth() {
-			if g.oauthSvc == nil {
-				g.logger.Warn("skipping anthropic oauth provider because oauth service is not configured", logger.String("name", p.Name))
-				continue
-			}
-			status := oauthStatuses[p.ID]
-			if status == nil || !status.Connected {
-				g.logger.Info("skipping unbound anthropic oauth provider", logger.String("name", p.Name), logger.Int64("id", p.ID))
-				continue
-			}
-			if baseURL == "" {
-				baseURL = strings.TrimRight(g.oauthSvc.DefaultAnthropicBaseURL(), "/")
-			}
-			acfg := g.oauthSvc.AnthropicConfig()
-			provider = anthropic.NewSubscriptionProvider(
-				baseURL,
-				anthropicTokenSource{
-					providerID: p.ID, svc: g.oauthSvc,
-					accountID: status.AccountID, bindingID: status.BindingID,
-					organizationID: status.OrganizationID,
-				},
-				client,
-				g.logger,
-				anthropic.SubscriptionOptions{
-					ObserveQuota:            g.observeQuota(quotaKey),
-					OAuthBeta:               acfg.OAuthBeta,
-					UserAgent:               acfg.UserAgent,
-					StainlessLang:           acfg.StainlessLang,
-					StainlessPackageVersion: acfg.StainlessPackageVersion,
-					StainlessRuntime:        acfg.StainlessRuntime,
-					StainlessRuntimeVersion: acfg.StainlessRuntimeVersion,
-					StainlessOS:             acfg.StainlessOS,
-					StainlessArch:           acfg.StainlessArch,
-					StainlessRetryCount:     acfg.StainlessRetryCount,
-					StainlessTimeout:        acfg.StainlessTimeout,
-					InjectClaudeCodeSystem:  acfg.InjectClaudeCodeSystem,
-				},
-			).WithHeaderPolicy(policy)
-			identity := status.AccountID
-			if identity == "" {
-				identity = strconv.FormatInt(p.ID, 10) + ":" + status.BindingID
-			}
-			fingerprint = sha256.Sum256([]byte(p.Type + "\x00" + domain.AuthTypeAnthropicOAuth + "\x00" + baseURL + "\x00" + identity))
-		} else {
-			if p.APIKey == "" {
-				continue
-			}
-			switch p.Type {
-			case "openai":
-				provider = openai.NewProvider(
-					p.APIKey,
-					p.BaseURL,
-					client,
-					g.logger,
-				).WithHeaderPolicy(policy)
-			case "anthropic":
-				provider = anthropic.NewProvider(
-					p.APIKey,
-					p.BaseURL,
-					client,
-					g.logger,
-				).WithHeaderPolicy(policy)
-			default:
-				g.logger.Warn("unknown provider type", logger.String("type", p.Type))
-				continue
-			}
-			// 即使渠道 ID 被复用，也不能把旧会话发送到更换后的地址或上游账号。
-			fingerprint = sha256.Sum256([]byte(p.Type + "\x00" + baseURL + "\x00" + p.APIKey))
-		}
 
 		newProviders[p.Name] = &providerNode{
 			quotaKey: quotaKey,
 			catalog:  modelCatalog{static: p.Models},
 			buckets:  capacities[p.ID],
-			Provider: provider, name: p.Name, channelID: p.ID, providerType: p.Type, protocol: protocol,
-			headerPolicy: policy,
-			fingerprint:  fmt.Sprintf("%x", fingerprint),
+			Provider: built.Provider, name: p.Name, channelID: p.ID, providerType: p.Type, protocol: built.Protocol,
+			headerPolicy: built.HeaderPolicy,
+			fingerprint:  built.Fingerprint,
 			timeout:      providerTimeout(p.TimeoutMs),
 		}
 		if st := oauthStatuses[p.ID]; st != nil {

@@ -10,11 +10,9 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/upstreamproxy"
-	"ai-gateway/internal/providers"
-	"ai-gateway/internal/providers/anthropic"
 	"ai-gateway/internal/providers/headers"
-	"ai-gateway/internal/providers/openai"
 	"ai-gateway/internal/repository"
+	"ai-gateway/internal/service/providerfactory"
 	"ai-gateway/internal/service/provideroauth"
 )
 
@@ -36,53 +34,11 @@ type Service interface {
 	Delete(ctx context.Context, id int64) error
 }
 
-type providerTokenSource struct {
-	providerID int64
-	svc        provideroauth.Service
-}
-
-func (s providerTokenSource) Token(ctx context.Context) (*openai.AuthCredential, error) {
-	tok, err := s.svc.GetAccessToken(ctx, s.providerID)
-	if err != nil {
-		return nil, err
-	}
-	return &openai.AuthCredential{AccessToken: tok.AccessToken, AccountID: tok.AccountID}, nil
-}
-
-func (s providerTokenSource) Refresh(ctx context.Context, failedAccessToken string) (*openai.AuthCredential, error) {
-	tok, err := s.svc.ForceRefresh(ctx, s.providerID, failedAccessToken)
-	if err != nil {
-		return nil, err
-	}
-	return &openai.AuthCredential{AccessToken: tok.AccessToken, AccountID: tok.AccountID}, nil
-}
-
-type anthropicProviderTokenSource struct {
-	providerID int64
-	svc        provideroauth.Service
-}
-
-func (s anthropicProviderTokenSource) Token(ctx context.Context) (*anthropic.AuthCredential, error) {
-	tok, err := s.svc.GetAccessToken(ctx, s.providerID)
-	if err != nil {
-		return nil, err
-	}
-	return &anthropic.AuthCredential{AccessToken: tok.AccessToken}, nil
-}
-
-func (s anthropicProviderTokenSource) Refresh(ctx context.Context, failedAccessToken string) (*anthropic.AuthCredential, error) {
-	tok, err := s.svc.ForceRefresh(ctx, s.providerID, failedAccessToken)
-	if err != nil {
-		return nil, err
-	}
-	return &anthropic.AuthCredential{AccessToken: tok.AccessToken}, nil
-}
-
 // service Provider 管理服务实现。
 type service struct {
 	providerRepo repository.ProviderRepository
 	oauthSvc     provideroauth.Service
-	proxyMgr     *upstreamproxy.Manager
+	factory      *providerfactory.Factory
 	logger       logger.Logger
 }
 
@@ -108,7 +64,7 @@ func NewServiceWithProxy(
 	return &service{
 		providerRepo: providerRepo,
 		oauthSvc:     oauthSvc,
-		proxyMgr:     proxyMgr,
+		factory:      providerfactory.New(proxyMgr, oauthSvc, l),
 		logger:       l.With(logger.String("service", "provider")),
 	}
 }
@@ -129,28 +85,11 @@ func (s *service) FetchModels(ctx context.Context, providerType, baseURL, apiKey
 	if err != nil {
 		return nil, err
 	}
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return nil, errs.New(errs.CodeInvalidParameter, "请填写 API Key")
-	}
-	policy, err := headers.CompileForAuth(cfg, providerType, domain.AuthTypeAPIKey)
+	built, err := s.factory.BuildAPIKey(providerType, baseURL, strings.TrimSpace(apiKey), cfg, proxyMode, proxyURL)
 	if err != nil {
 		return nil, err
 	}
-	client, err := s.proxyMgr.ClientFor(proxyMode, proxyURL, 0, false)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidParameter, err.Error(), err)
-	}
-	var p providers.Provider
-	switch providerType {
-	case "openai":
-		p = openai.NewProvider(apiKey, baseURL, client, s.logger).WithHeaderPolicy(policy)
-	case "anthropic":
-		p = anthropic.NewProvider(apiKey, baseURL, client, s.logger).WithHeaderPolicy(policy)
-	default:
-		return nil, errs.New(errs.CodeInvalidParameter, "不支持该供应商类型")
-	}
-	return p.ListModels(ctx)
+	return built.Provider.ListModels(ctx)
 }
 
 // FetchModelsByProviderID 使用已保存的供应商配置（支持 API Key 与 OpenAI/Claude OAuth 订阅）探测上游模型。
@@ -162,90 +101,27 @@ func (s *service) FetchModelsByProviderID(ctx context.Context, id int64) ([]stri
 	if p == nil {
 		return nil, errs.ErrProviderNotFound
 	}
-	if !p.IsOAuth() {
-		return s.FetchModels(ctx, p.Type, p.BaseURL, p.APIKey, p.HeaderPolicy, p.ProxyMode, p.ProxyURL)
+	var status *domain.ProviderOAuthStatus
+	if p.IsOAuth() {
+		if s.oauthSvc == nil {
+			return nil, errs.New(errs.CodeProviderUnavailable, "供应商 OAuth 服务未启用")
+		}
+		status, err = s.oauthSvc.GetStatus(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		if status == nil || !status.Connected {
+			if p.IsOpenAIOAuth() {
+				return nil, errs.New(errs.CodeInvalidParameter, "请先完成 ChatGPT 订阅账号授权后再获取模型")
+			}
+			return nil, errs.New(errs.CodeInvalidParameter, "请先完成 Claude 订阅账号授权后再获取模型")
+		}
 	}
-	policy, err := headers.CompileForAuth(p.HeaderPolicy, p.Type, p.EffectiveAuthType())
+	built, err := s.factory.Build(*p, status, nil)
 	if err != nil {
 		return nil, err
 	}
-	client, err := s.proxyMgr.ClientFor(p.ProxyMode, p.ProxyURL, 0, false)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidParameter, err.Error(), err)
-	}
-	if p.IsOpenAIOAuth() {
-		if s.oauthSvc == nil {
-			return nil, errs.New(errs.CodeProviderUnavailable, "OpenAI OAuth 服务未启用")
-		}
-		status, err := s.oauthSvc.GetStatus(ctx, p.ID)
-		if err != nil {
-			return nil, err
-		}
-		if status == nil || !status.Connected {
-			return nil, errs.New(errs.CodeInvalidParameter, "请先完成 ChatGPT 订阅账号授权后再获取模型")
-		}
-		baseURL := strings.TrimSpace(p.BaseURL)
-		if baseURL == "" {
-			baseURL = s.oauthSvc.DefaultCodexBaseURL()
-		}
-		if _, err := validateBaseURL(baseURL); err != nil {
-			return nil, err
-		}
-		ocfg := s.oauthSvc.OpenAIConfig()
-		sub := openai.NewSubscriptionProviderWithOptions(
-			baseURL,
-			providerTokenSource{providerID: p.ID, svc: s.oauthSvc},
-			client,
-			s.logger,
-			openai.SubscriptionOptions{
-				ClientVersion: ocfg.ClientVersion,
-				Originator:    ocfg.Originator,
-				UserAgent:     ocfg.UserAgent,
-			},
-		)
-		return sub.WithHeaderPolicy(policy).ListModels(ctx)
-	}
-	if p.IsAnthropicOAuth() {
-		if s.oauthSvc == nil {
-			return nil, errs.New(errs.CodeProviderUnavailable, "Claude OAuth 服务未启用")
-		}
-		status, err := s.oauthSvc.GetStatus(ctx, p.ID)
-		if err != nil {
-			return nil, err
-		}
-		if status == nil || !status.Connected {
-			return nil, errs.New(errs.CodeInvalidParameter, "请先完成 Claude 订阅账号授权后再获取模型")
-		}
-		baseURL := strings.TrimSpace(p.BaseURL)
-		if baseURL == "" {
-			baseURL = s.oauthSvc.DefaultAnthropicBaseURL()
-		}
-		if _, err := validateBaseURL(baseURL); err != nil {
-			return nil, err
-		}
-		acfg := s.oauthSvc.AnthropicConfig()
-		sub := anthropic.NewSubscriptionProvider(
-			baseURL,
-			anthropicProviderTokenSource{providerID: p.ID, svc: s.oauthSvc},
-			client,
-			s.logger,
-			anthropic.SubscriptionOptions{
-				OAuthBeta:               acfg.OAuthBeta,
-				UserAgent:               acfg.UserAgent,
-				StainlessLang:           acfg.StainlessLang,
-				StainlessPackageVersion: acfg.StainlessPackageVersion,
-				StainlessRuntime:        acfg.StainlessRuntime,
-				StainlessRuntimeVersion: acfg.StainlessRuntimeVersion,
-				StainlessOS:             acfg.StainlessOS,
-				StainlessArch:           acfg.StainlessArch,
-				StainlessRetryCount:     acfg.StainlessRetryCount,
-				StainlessTimeout:        acfg.StainlessTimeout,
-				InjectClaudeCodeSystem:  acfg.InjectClaudeCodeSystem,
-			},
-		)
-		return sub.WithHeaderPolicy(policy).ListModels(ctx)
-	}
-	return nil, errs.ErrInvalidParameter
+	return built.Provider.ListModels(ctx)
 }
 
 // List 获取所有 Provider（OAuth 渠道附带安全状态视图）。
