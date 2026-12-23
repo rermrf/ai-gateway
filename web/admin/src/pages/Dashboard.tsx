@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 
 import apiClient from '@/api/client'
-import { dashboardApi, userApi } from '@/api'
+import { dashboardApi, trafficApi, userApi } from '@/api'
 import { useAuth } from '@/contexts/AuthContext'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -130,6 +130,13 @@ export function Dashboard() {
         enabled: !!user?.id && !isAdmin,
         staleTime: 0,
     })
+    const traffic = useQuery({
+        queryKey: ['traffic', isAdmin ? 'admin' : 'user', user?.id],
+        queryFn: isAdmin ? trafficApi.admin : trafficApi.user,
+        enabled: !!user?.id,
+        refetchInterval: 5000,
+        staleTime: 0,
+    })
     const recentLogs = useQuery({
         queryKey: ['dashboard-recent-logs', isAdmin ? 'admin' : 'user', user?.id],
         queryFn: async () => {
@@ -145,7 +152,7 @@ export function Dashboard() {
 
     const stats = isAdmin ? adminStats : userStats
     const usage = isAdmin ? adminStats.data?.usage : userStats.data
-    const refreshing = wallet.isFetching || stats.isFetching || recentLogs.isFetching || catalog.query.isFetching
+    const refreshing = wallet.isFetching || stats.isFetching || traffic.isFetching || recentLogs.isFetching || catalog.query.isFetching
 
     const totalTokens = usage ? usage.totalInputTokens + usage.totalOutputTokens : undefined
     const successRate =
@@ -154,6 +161,15 @@ export function Dashboard() {
             : undefined
 
     const cards = [
+        {
+            title: isAdmin ? '网关 RPM' : '我的 RPM',
+            value: traffic.data?.available && traffic.data.rpm != null
+                ? traffic.data.rpm.toLocaleString()
+                : undefined,
+            sub: '最近 60 秒请求数 / 分钟',
+            icon: Activity,
+            tone: 'bg-acc-soft text-acc',
+        },
         ...(isAdmin
             ? [
                   {
@@ -215,6 +231,7 @@ export function Dashboard() {
                         onClick={() => {
                             wallet.refetch()
                             stats.refetch()
+                            traffic.refetch()
                             recentLogs.refetch()
                             catalog.query.refetch()
                         }}

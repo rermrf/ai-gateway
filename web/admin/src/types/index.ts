@@ -294,6 +294,13 @@ export interface CreateLoadBalanceGroupRequest extends SchedulingSettings {
 export interface RequestLoad {
     limit: number
     inFlight: number | null
+    rpm?: number | null
+}
+
+export interface Traffic {
+    rpm: number | null
+    windowSeconds: number
+    available: boolean
 }
 
 export interface RequestLoads {

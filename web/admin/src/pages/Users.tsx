@@ -178,7 +178,7 @@ export function Users() {
         <div className="space-y-5">
             <PageHeader
                 title="用户管理"
-                description="设置用户权限、总并发上限和余额。实时占用每 5 秒刷新。"
+                description="设置用户权限、总并发上限和余额。实时占用与 RPM 每 5 秒刷新。"
             />
 
             <ConcurrencyNotice loads={loads.data} failed={loads.isError} />
@@ -226,6 +226,7 @@ export function Users() {
                                 <TableHead>角色</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead>总并发</TableHead>
+                                <TableHead>RPM</TableHead>
                                 <TableHead>注册日期</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
@@ -236,6 +237,7 @@ export function Users() {
                                     label: u.status,
                                     variant: 'neutral' as const,
                                 }
+                                const userLoad = loads.data?.users[u.id]
                                 return (
                                     <TableRow key={u.id}>
                                         <TableCell>
@@ -284,6 +286,11 @@ export function Users() {
                                         <TableCell>
                                             <ConcurrencyMeter load={loads.isError ? undefined : loads.data?.users[u.id]}
                                                 configured={u.maxConcurrency ?? 0} enabled={loads.data?.enabled} />
+                                        </TableCell>
+                                        <TableCell className="font-mono text-[12.5px] text-tx-2 tabular-nums">
+                                            {loads.isError || userLoad?.rpm == null
+                                                ? '—'
+                                                : userLoad.rpm.toLocaleString()}
                                         </TableCell>
                                         <TableCell className="font-mono text-[12.5px] text-tx-3 tabular-nums">
                                             {new Date(u.createdAt).toLocaleDateString()}
