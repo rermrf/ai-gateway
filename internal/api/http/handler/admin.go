@@ -119,6 +119,8 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	g.POST("/providers/:id/oauth/anthropic/refresh", h.RefreshAnthropicProviderOAuth)
 	g.DELETE("/providers/:id/oauth/anthropic", h.DisconnectAnthropicProviderOAuth)
 	g.GET("/oauth-providers", h.ListOAuthProviders)
+	g.GET("/oauth-providers/quota", h.subscriptionQuotas)
+	g.POST("/oauth-providers/:id/quota", h.refreshSubscriptionQuota)
 	g.POST("/oauth-providers/batch-refresh", h.BatchRefreshOAuthProviders)
 	g.POST("/oauth-providers/batch-probe", h.BatchProbeOAuthProviders)
 	g.POST("/oauth-providers/batch-enabled", h.BatchSetOAuthProvidersEnabled)

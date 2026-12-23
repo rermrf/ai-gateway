@@ -117,6 +117,8 @@ func InitApp(cfg *config.Config) (*App, error) {
 		usage.NewSnapshotService,
 		wire.Bind(new(job.UsageRefresher), new(*usage.SnapshotService)),
 		job.NewUsageSnapshotJob,
+		wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)),
+		wire.Bind(new(job.QuotaRefresher), new(gateway.ManagedGateway)),
 		provideJobs,
 		job.NewScheduler,
 

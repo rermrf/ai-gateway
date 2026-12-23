@@ -31,6 +31,8 @@ type oauthRefreshStub struct {
 
 func (s oauthRefreshStub) RefreshExpiring(context.Context) error { close(s.refreshed); return nil }
 
+func (s oauthRefreshStub) RefreshQuotas(context.Context) error { return nil }
+
 func TestRegisteredJobs(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Jobs.ResponsePoll.Interval = time.Hour
@@ -39,8 +41,9 @@ func TestRegisteredJobs(t *testing.T) {
 	cfg.Jobs.ProviderOAuthRefresh.Interval = time.Hour
 	svc := maintenanceStub{poll: make(chan struct{}), cleanup: make(chan struct{})}
 	oauthSvc := oauthRefreshStub{refreshed: make(chan struct{})}
-	entries := provideJobs(svc, oauthSvc, job.NewUsageSnapshotJob(usage.NewSnapshotService(nil, nil, cfg)), cfg)
-	require.Len(t, entries, 4)
+	entries := provideJobs(svc, oauthSvc, job.NewUsageSnapshotJob(usage.NewSnapshotService(nil, nil, cfg)), oauthSvc, cfg)
+	require.Len(t, entries, 5)
+	require.Equal(t, "subscription_quota", entries[4].Job.Name())
 	require.Equal(t, "scheduling_usage", entries[3].Job.Name())
 	require.Equal(t, "response_poll", entries[0].Job.Name())
 	require.Equal(t, "response_cleanup", entries[1].Job.Name())

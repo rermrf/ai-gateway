@@ -443,6 +443,31 @@ func TestAdminOAuthCenterOverviewBatchRefreshProbeAndToggle(t *testing.T) {
 		"name": "sub-claude-unbound", "type": "anthropic", "authType": "anthropic_oauth", "enabled": true,
 	}).Code)
 
+	const quotaPath = "/api/admin/oauth-providers/quota"
+	quotaResponse := doReq(http.MethodGet, quotaPath, nil)
+	require.Equal(t, http.StatusOK, quotaResponse.Code)
+	var quotas struct {
+		Data gateway.QuotaReport `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(quotaResponse.Body.Bytes(), &quotas))
+	require.Len(t, quotas.Data.Accounts, 2)
+	require.Equal(t, []int64{2}, quotas.Data.Accounts[0].Channels)
+	require.Equal(t, []int64{3}, quotas.Data.Accounts[1].Channels)
+	require.NotContains(t, quotaResponse.Body.String(), openAIToken)
+	require.NotContains(t, quotaResponse.Body.String(), claudeSetup)
+	const queryPath = "/api/admin/oauth-providers/2/quota"
+	require.Equal(t, http.StatusBadRequest, doReq(http.MethodPost, queryPath, nil).Code)
+	require.Equal(t, http.StatusBadRequest, doReq(http.MethodPost, "/api/admin/oauth-providers/0/quota", nil).Code)
+	userToken, err := authSvc.GenerateToken(3, "member", "user")
+	require.NoError(t, err)
+	for method, path := range map[string]string{http.MethodGet: quotaPath, http.MethodPost: queryPath} {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+userToken)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusForbidden, rec.Code)
+	}
+
 	// 1. 概览接口
 	rec := doReq(http.MethodGet, "/api/admin/oauth-providers", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
