@@ -126,9 +126,9 @@ func TestRequestConcurrencyAPI(t *testing.T) {
 	_, lease, err := store.Acquire(ctx, []redislease.Bucket{{Key: scheduling.User(2)}, {Key: scheduling.APIKey(1)}}, redislease.Affinity{})
 	require.NoError(t, err)
 	defer func() { _ = lease.Release() }()
-	require.JSONEq(t, `{"users":{"2":{"limit":2,"inFlight":1,"rpm":0}},"keys":{"1":{"limit":1,"inFlight":1}},"enabled":true,"available":true}`, string(do(owner, "GET", myKeys+"/load?userId=1", "", 200)))
+	require.JSONEq(t, `{"users":{"2":{"limit":2,"inFlight":1}},"keys":{"1":{"limit":1,"inFlight":1}},"enabled":true,"available":true}`, string(do(owner, "GET", myKeys+"/load?userId=1", "", 200)))
 	do(owner, "GET", "/api/admin/users/load", "", 403)
-	require.Contains(t, string(do(admin, "GET", "/api/admin/users/load", "", 200)), `"2":{"limit":2,"inFlight":1}`)
+	require.Contains(t, string(do(admin, "GET", "/api/admin/users/load", "", 200)), `"2":{"limit":2,"inFlight":1,"rpm":0}`)
 	require.Contains(t, string(do(admin, "GET", "/api/admin/api-keys/load", "", 200)), `"2":{"limit":0,"inFlight":0}`)
 	const messages = `{"model":"gpt-test","messages":[{"role":"user","content":"hi"}],"max_tokens":10}`
 	require.Contains(t, string(do(issued.Key, "POST", "/v1/chat/completions", messages, 429)), "API key concurrency")
