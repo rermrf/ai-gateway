@@ -65,3 +65,15 @@ func TestInvalidJobConfig(t *testing.T) {
 		require.Error(t, err, body)
 	}
 }
+
+func TestMetricsConfig(t *testing.T) {
+	cfg, err := loadJobs(t, `
+metricsAddr: "127.0.0.1:9090"
+metricsModels: ["model-a", "model-b"]
+metricsChannels: [12, 34]
+`)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:9090", cfg.MetricsAddr)
+	require.Equal(t, []string{"model-a", "model-b"}, cfg.MetricsModels)
+	require.Equal(t, []int64{12, 34}, cfg.MetricsChannels)
+}

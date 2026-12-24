@@ -10,8 +10,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MonitoringConfig 只用于管理端查询。空地址关闭对应查询，不影响推理。
+type MonitoringConfig struct {
+	PrometheusURL    string `yaml:"prometheusURL"`
+	TempoURL         string `yaml:"tempoURL"`
+	LokiURL          string `yaml:"lokiURL"`
+	DiscoverChannels bool   `yaml:"discoverChannels"`
+}
+
+type TracingConfig struct {
+	Endpoint          string   `yaml:"endpoint"`
+	SampleRatio       *float64 `yaml:"sampleRatio"`
+	TrustIncoming     bool     `yaml:"trustIncoming"`
+	PropagateUpstream bool     `yaml:"propagateUpstream"`
+}
+
 // Config 代表应用程序配置。
 type Config struct {
+	Monitoring          MonitoringConfig   `yaml:"monitoring"`
+	Tracing             TracingConfig      `yaml:"tracing"`
+	MetricsAddr         string             `yaml:"metricsAddr"`
+	MetricsModels       []string           `yaml:"metricsModels"`
+	MetricsChannels     []int64            `yaml:"metricsChannels"`
 	BillingSpoolDir     string             `yaml:"billingSpoolDir"`
 	Scheduler           SchedulerConfig    `yaml:"scheduler"`
 	Jobs                JobsConfig         `yaml:"jobs"`
@@ -37,8 +57,9 @@ type AppConfig struct {
 
 // LogConfig 包含日志设置。
 type LogConfig struct {
-	Level  string `yaml:"level"`  // debug, info, warn, error
-	Format string `yaml:"format"` // json, console
+	Endpoint string `yaml:"endpoint"` // OTLP/HTTP，留空仅输出本地日志
+	Level    string `yaml:"level"`    // debug, info, warn, error
+	Format   string `yaml:"format"`   // json, console
 }
 
 // HTTPConfig 包含 HTTP 服务器设置。
