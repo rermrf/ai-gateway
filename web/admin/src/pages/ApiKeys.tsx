@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
-import { CheckCircle2, Copy, Key, Pencil, Plus, Trash2 } from 'lucide-react'
+import { CheckCircle2, Copy, History, Key, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { apiKeyApi, adminApiKeyApi, adminUserApi, providerGroupApi, schedulingApi } from '@/api'
@@ -30,13 +30,15 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
     const queryClient = useQueryClient()
     const { user } = useAuth()
     const [params, setParams] = useSearchParams()
+    const creating = !isAdmin && params.get('create') === '1'
     const newGroup = !isAdmin && Number(params.get('newGroup')) > 0 ? Number(params.get('newGroup')) : undefined
     const [editor, setEditor] = useState<APIKey | 'new' | null>(null)
     const closeEditor = () => {
         setEditor(null)
-        if (newGroup) {
+        if (newGroup || creating) {
             const next = new URLSearchParams(params)
             next.delete('newGroup')
+            next.delete('create')
             setParams(next, { replace: true })
         }
     }
@@ -159,13 +161,13 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
     }, [groups.data, keys, search, statusFilter, userMap])
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
-                title={isAdmin ? '系统密钥管理' : '我的 API 密钥'}
+                title={isAdmin ? '系统密钥' : '我的 API 密钥'}
                 description={
                     isAdmin
-                        ? '查看和管理平台全部用户的 API 访问密钥与归属关系。'
-                        : '创建用于调用 OpenAI / Anthropic 兼容接口的访问凭证，支持额度与白名单限制。'
+                        ? '管理所有用户的密钥分组与并发上限。'
+                        : '管理调用凭证、额度与访问白名单。'
                 }
                 actions={
                     !isAdmin && (
@@ -234,7 +236,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
             )}
 
             <Card className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按状态筛选密钥"
                         value={statusFilter}
@@ -325,7 +327,15 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                 return (
                                     <TableRow key={key.id}>
                                         <TableCell className="key-title font-semibold text-tx">
-                                            <span className="block max-w-44 truncate" title={key.name}>{key.name}</span>
+                                            <div className="flex items-center gap-1">
+                                                <span className="block max-w-44 truncate" title={key.name}>{key.name}</span>
+                                                <Button asChild size="iconSm" variant="ghost" className="size-6 shrink-0">
+                                                    <Link to={(isAdmin ? '/admin/audit-logs' : '/usage-logs') + '?apiKeyId=' + key.id}
+                                                        aria-label={'查看 ' + key.name + ' 的调用记录'} title="查看调用记录">
+                                                        <History />
+                                                    </Link>
+                                                </Button>
+                                            </div>
                                             <div className="mt-1 flex max-w-44 items-center gap-1.5 truncate text-[12px] font-normal text-tx-2" title={keyGroup?.name}>
                                                 {keyGroup && <MultiplierBadge value={keyGroup.priceMultiplier} />}
                                                 {keyGroup?.name ??
@@ -438,12 +448,14 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                             </div>
                                         </TableCell>
                                         <TableCell className="key-actions text-right">
-                                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                                {isAdmin && <Button size="sm" variant="plain" onClick={() => setLimiting(key)}>并发上限</Button>}
+                                            <div className="inline-flex items-center justify-end gap-1.5">
+                                                {isAdmin && <Button size="sm" variant="plain" title="设置并发上限"
+                                                    aria-label={`设置 ${key.name} 的并发上限`} onClick={() => setLimiting(key)}>并发</Button>}
                                                 {isAdmin && (
-                                                    <Button size="sm" variant="light" disabled={!allGroups.isSuccess}
+                                                    <Button size="sm" variant="light" disabled={!allGroups.isSuccess} title="更换供应商分组"
+                                                        aria-label={`更换 ${key.name} 的供应商分组`}
                                                         onClick={() => { setTarget(0); setMoving(key) }}>
-                                                        更换分组
+                                                        换组
                                                     </Button>
                                                 )}
                                                 {!isAdmin && (
@@ -500,7 +512,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                 </Dialog>
             )}
 
-            {(editor || newGroup) && !isAdmin && (
+            {(editor || newGroup || creating) && !isAdmin && (
                 <ApiKeyEditor
                     initialGroupId={newGroup}
                     userLimit={userLoad?.limit}

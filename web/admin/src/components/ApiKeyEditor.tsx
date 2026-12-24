@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { format } from 'date-fns'
-import { AlertCircle, Plus } from 'lucide-react'
+import { AlertCircle, Plus, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { apiKeyApi, providerGroupApi } from '@/api'
@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog } from '@/components/ui/dialog'
+import { FormSection } from '@/components/ui/form-section'
 import { Input, SearchInput, Select, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -114,7 +115,7 @@ export function ApiKeyEditor({ apiKey, initialGroupId, userLimit, onClose, onSav
             closeDisabled={save.isPending}
             size="lg"
             title={apiKey ? '编辑 API 密钥' : '创建 API 密钥'}
-            description="设置密钥分组、并发和消费上限、有效期以及访问白名单。"
+            description="选择密钥所属分组，按需设置用量和访问限制。"
             footer={
                 <>
                     <Button type="button" variant="plain" onClick={onClose} disabled={save.isPending}>
@@ -224,7 +225,7 @@ export function ApiKeyEditor({ apiKey, initialGroupId, userLimit, onClose, onSav
                     )}
                     {!!outside.length && (
                         <p role="alert" className="text-[12px] text-warn">
-                            请取消勾选超出分组权限的模型或更换分组 · {outside.join('、')}
+                            请在下方「访问白名单」取消超出分组权限的模型，或更换分组 · {outside.join('、')}
                         </p>
                     )}
                 </div>
@@ -233,7 +234,7 @@ export function ApiKeyEditor({ apiKey, initialGroupId, userLimit, onClose, onSav
                     <div>
                         <div className="text-[13px] font-semibold text-tx">启用此密钥</div>
                         <div className="text-[11.5px] text-tx-2">
-                            关闭后将立即拒绝所有使用此密钥的 API 请求
+                            关闭后将拒绝此密钥的所有请求
                         </div>
                     </div>
                     <Switch checked={enabled} onCheckedChange={setEnabled} ariaLabel="启用密钥" />
@@ -286,108 +287,111 @@ export function ApiKeyEditor({ apiKey, initialGroupId, userLimit, onClose, onSav
                     onChange={setMaxConcurrency}
                     hint={`用户总上限 ${userLimit == null ? '—' : userLimit || '不限'} · 管理员对此密钥的上限 ${apiKey?.adminMaxConcurrency || '不限'}。所有限制同时生效。`}
                 />
-                <div className="space-y-1.5">
-                    <Label htmlFor="key-ips">IP 白名单</Label>
-                    <Textarea
-                        id="key-ips"
-                        rows={2}
-                        className="font-mono"
-                        value={ips}
-                        onChange={(e) => setIps(e.target.value)}
-                        placeholder="192.168.1.0/24, 127.0.0.1, ::1"
-                    />
-                    <p className="text-[11.5px] text-tx-3">
-                        支持 IPv4、IPv6 和 CIDR，每行一个或逗号分隔；留空允许全部 IP。
-                    </p>
-                </div>
-
-                <div className="space-y-2.5 rounded-[14px] bg-surface-2 p-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                            <span className="text-[13px] font-semibold text-tx">模型白名单</span>
-                            <Badge variant={selected.length ? 'accent' : 'neutral'}>
-                                {selected.length ? `已选 ${selected.length} 个` : '不限'}
-                            </Badge>
-                        </div>
-                        {selected.length > 0 && (
-                            <Button type="button" variant="ghost" size="sm" onClick={() => setSelected([])}>
-                                清空限制
-                            </Button>
-                        )}
-                    </div>
-
-                    {group && (
-                        <p className="break-words text-[12px] text-tx-2">
-                            {group.name} ·{' '}
-                            {isLoading
-                                ? '正在读取模型…'
-                                : isError
-                                  ? '目录暂时不可用'
-                                  : (available?.length ?? 0) + ' 个可用模型'}
-                        </p>
-                    )}
-                    <div className="flex gap-2">
-                        <SearchInput
-                            surface="window"
-                            compact
-                            wrapperClassName="flex-1"
-                            id="key-models"
-                            value={search}
-                            placeholder="搜索或输入完整模型 ID"
-                            onChange={(event) => setSearch(event.target.value)}
-                            onClear={() => setSearch('')}
-                            onKeyDown={(event) => {
-                                if (event.key === 'Enter') event.preventDefault()
-                            }}
+                <FormSection title="访问白名单" icon={ShieldCheck}
+                    summary={`IP ${entries(ips).length || '不限'} · 模型 ${selected.length || '组内不限'}`}>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="key-ips">IP 白名单</Label>
+                        <Textarea surface="window"
+                            id="key-ips"
+                            rows={2}
+                            className="font-mono"
+                            value={ips}
+                            onChange={(e) => setIps(e.target.value)}
+                            placeholder="192.168.1.0/24, 127.0.0.1, ::1"
                         />
-                        <Button
-                            type="button"
-                            variant="surface"
-                            disabled={!search.trim()}
-                            onClick={() => {
-                                setSelected([...new Set([...selected, ...entries(search)])])
-                                setSearch('')
-                            }}
-                        >
-                            <Plus />
-                            添加 ID
-                        </Button>
+                        <p className="text-[11.5px] text-tx-3">
+                            支持 IPv4、IPv6 和 CIDR，每行一个或逗号分隔；留空允许全部 IP。
+                        </p>
                     </div>
 
-                    <div className="max-h-36 space-y-0.5 overflow-y-auto rounded-[11px] bg-surface p-2">
-                        {models.map((model) => (
-                            <div
-                                key={model}
-                                className="flex items-center rounded-[8px] px-2 py-1.5 transition-colors hover:bg-surface-2"
-                            >
-                                <Checkbox
-                                    checked={selected.includes(model)}
-                                    onCheckedChange={(checked) =>
-                                        setSelected(
-                                            checked
-                                                ? [...selected, model]
-                                                : selected.filter((id) => id !== model),
-                                        )
-                                    }
-                                    label={<span className="break-all font-mono text-[12px]">{model}</span>}
-                                    className="w-full"
-                                />
+                    <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <span className="text-[13px] font-semibold text-tx">模型白名单</span>
+                                <Badge variant={selected.length ? 'accent' : 'neutral'}>
+                                    {selected.length ? `已选 ${selected.length} 个` : '不限'}
+                                </Badge>
                             </div>
-                        ))}
-                        {!models.length && (
-                            <p className="py-4 text-center text-[12px] text-tx-3">
+                            {selected.length > 0 && (
+                                <Button type="button" variant="ghost" size="sm" onClick={() => setSelected([])}>
+                                    清空限制
+                                </Button>
+                            )}
+                        </div>
+
+                        {group && (
+                            <p className="break-words text-[12px] text-tx-2">
+                                {group.name} ·{' '}
                                 {isLoading
-                                    ? '正在加载可用模型…'
+                                    ? '正在读取模型…'
                                     : isError
-                                      ? '模型列表加载失败，可手动添加 ID'
-                                      : '暂无匹配模型，可手动输入后点击添加'}
+                                      ? '目录暂时不可用'
+                                      : (available?.length ?? 0) + ' 个可用模型'}
                             </p>
                         )}
+                        <div className="flex gap-2">
+                            <SearchInput
+                                surface="window"
+                                compact
+                                wrapperClassName="flex-1"
+                                id="key-models"
+                                value={search}
+                                placeholder="搜索或输入完整模型 ID"
+                                onChange={(event) => setSearch(event.target.value)}
+                                onClear={() => setSearch('')}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Enter') event.preventDefault()
+                                }}
+                            />
+                            <Button
+                                type="button"
+                                variant="surface"
+                                disabled={!search.trim()}
+                                onClick={() => {
+                                    setSelected([...new Set([...selected, ...entries(search)])])
+                                    setSearch('')
+                                }}
+                            >
+                                <Plus />
+                                添加 ID
+                            </Button>
+                        </div>
+
+                        <div className="max-h-36 space-y-0.5 overflow-y-auto rounded-[11px] bg-surface p-2">
+                            {models.map((model) => (
+                                <div
+                                    key={model}
+                                    className="flex items-center rounded-[8px] px-2 py-1.5 transition-colors hover:bg-surface-2"
+                                >
+                                    <Checkbox
+                                        checked={selected.includes(model)}
+                                        onCheckedChange={(checked) =>
+                                            setSelected(
+                                                checked
+                                                    ? [...selected, model]
+                                                    : selected.filter((id) => id !== model),
+                                            )
+                                        }
+                                        label={<span className="break-all font-mono text-[12px]">{model}</span>}
+                                        className="w-full"
+                                    />
+                                </div>
+                            ))}
+                            {!models.length && (
+                                <p className="py-4 text-center text-[12px] text-tx-3">
+                                    {isLoading
+                                        ? '正在加载可用模型…'
+                                        : isError
+                                          ? '模型列表加载失败，可手动添加 ID'
+                                          : '暂无匹配模型，可手动输入后点击添加'}
+                                </p>
+                            )}
+                        </div>
+                        <p className="text-[11.5px] text-tx-3">
+                            按请求中的模型 ID 精确匹配；不勾选时允许访问组内全部可用模型。
+                        </p>
                     </div>
-                    <p className="text-[11.5px] text-tx-3">
-                        按请求中的模型 ID 精确匹配；不勾选时允许访问组内全部可用模型。
-                    </p>
-                </div>
+                </FormSection>
             </form>
         </Dialog>
     )
