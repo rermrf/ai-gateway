@@ -230,7 +230,7 @@ export interface SchedulerPreferences {
     outputWeight: number
 }
 
-interface UsageTotals {
+interface UsageTotals extends CacheStats {
     cost: number
     input: number
     cached: number
@@ -393,7 +393,18 @@ export interface ChangePasswordRequest {
     newPassword: string
 }
 
-export interface UsageStats {
+export interface CacheStats {
+    contextTokens?: number
+    cacheInputTokens?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+    cacheSamples?: number
+    cacheHits?: number
+}
+
+export interface UsageStats extends CacheStats {
+    cacheHitFirstMs?: number | null
+    cacheMissFirstMs?: number | null
     totalRequests: number
     totalInputTokens: number
     totalOutputTokens: number
@@ -402,7 +413,7 @@ export interface UsageStats {
     errorCount: number
 }
 
-export interface DailyUsage {
+export interface DailyUsage extends CacheStats {
     date: string
     requests: number
     inputTokens: number
@@ -519,6 +530,8 @@ export interface BillingTask {
 }
 
 export interface UsageLog {
+    executionId?: string
+    upstreamRequestId?: string
     priceMultiplier?: number
     baseCost?: number
     inputCost?: number
@@ -545,6 +558,8 @@ export interface UsageLog {
     reasoningEffort?: string
     thinkingMode?: string
     thinkingBudget?: number
+    contextTokens?: number
+    cacheInputTokens?: number
     cachedTokens?: number
     cacheWriteTokens?: number
     firstTokenMs?: number

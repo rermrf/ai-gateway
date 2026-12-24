@@ -1,35 +1,32 @@
-import { Link } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import {
-    Activity,
-    AlertCircle,
-    ArrowRight,
-    Building2,
-    Clock,
-    Coins,
-    Cpu,
-    Database,
-    History,
-    Key,
-    RefreshCw,
-    Server,
-    Trophy,
-    Users,
-    Wallet,
+    Activity, AlertCircle, ArrowRight, ArrowUpRight, ChartNoAxesCombined, CheckCircle2,
+    Coins, Cpu, Database, HardDrive, History, Key, Plus, RefreshCw, Server, User, Users, Wallet,
 } from 'lucide-react'
 
-import apiClient from '@/api/client'
 import { dashboardApi, trafficApi, userApi } from '@/api'
-import { useAuth } from '@/contexts/AuthContext'
+import apiClient from '@/api/client'
+import { useMonitoring } from '@/api/monitoring'
+import type { RuntimeSummary } from '@/api/monitoring'
+import { CatalogEmpty, CatalogSearch, ModelGroupFilter, ModelMemberships, ModelName } from '@/components/ModelGroups'
+import { UsageTrend } from '@/components/UsageTrend'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { CatalogEmpty, CatalogSearch, ModelGroupFilter, ModelMemberships, ModelName } from '@/components/ModelGroups'
+import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
+import { SegmentedControl } from '@/components/ui/segmented'
+import { useAuth } from '@/contexts/AuthContext'
+import { cacheRate, logTokens, sampledTokens } from '@/lib/cacheUsage'
 import { useModelCatalog, type CatalogView } from '@/lib/modelCatalog'
-import { EmptyState, PageHeader } from '@/components/ui/empty-state'
-import type { ApiResponse, PaginatedResponse, UsageLog, WalletSummary } from '@/types'
+import { count, duration, percent, ratio, requestTotals } from '@/lib/monitoring'
+import type { ApiResponse, DashboardStats, PaginatedResponse, UsageLog, WalletSummary } from '@/types'
+
+const shortCount = (value?: number) => value != null && value >= 10000
+    ? value.toLocaleString('zh-CN', { notation: 'compact', maximumFractionDigits: 1 }) : count(value)
 
 const dollars = new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -38,458 +35,278 @@ const dollars = new Intl.NumberFormat('en-US', {
     maximumFractionDigits: 6,
 })
 
-function formatDuration(ms?: number) {
-    if (ms == null) return '—'
-    return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`
-}
-
-interface BalancePanelProps {
-    platform?: boolean
-    summary?: WalletSummary
-    loading: boolean
-    failed: boolean
-}
-
-function BalancePanel({ platform = false, summary, loading, failed }: BalancePanelProps) {
-    const Icon = platform ? Building2 : Wallet
-    const title = platform ? '平台资金汇总' : '我的钱包'
-
-    return (
-        <Card aria-label={title} className="min-w-0">
-            <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-                <div className="flex items-center gap-2.5">
-                    <span
-                        className={
-                            platform
-                                ? 'flex h-8 w-8 items-center justify-center rounded-[10px] bg-acc-soft text-acc'
-                                : 'flex h-8 w-8 items-center justify-center rounded-[10px] bg-ok-soft text-ok'
-                        }
-                    >
-                        <Icon className="h-4 w-4" />
-                    </span>
-                    <CardTitle>{title}</CardTitle>
-                </div>
-                <Badge variant="neutral">USD</Badge>
-            </CardHeader>
-            <CardContent>
-                {loading ? (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="h-[82px] animate-pulse rounded-[14px] bg-surface-2" />
-                        <div className="h-[82px] animate-pulse rounded-[14px] bg-surface-2" />
-                    </div>
-                ) : failed || !summary ? (
-                    <Alert variant="destructive">
-                        <AlertCircle />
-                        <AlertDescription>余额加载失败，请点击右上角刷新重试</AlertDescription>
-                    </Alert>
-                ) : (
-                    <dl className="grid gap-3 sm:grid-cols-2">
-                        <div className="min-w-0 rounded-[14px] bg-surface-2 px-4 py-3.5">
-                            <dt className="text-[12px] font-medium text-tx-2">
-                                {platform ? '平台总余额' : '当前可用余额'}
-                            </dt>
-                            <dd className="mt-1.5 break-all font-mono text-[23px] font-bold leading-tight tracking-tight text-ok tabular-nums">
-                                {dollars.format(summary.balance)}
-                            </dd>
-                        </div>
-                        <div className="min-w-0 rounded-[14px] bg-surface-2 px-4 py-3.5">
-                            <dt className="text-[12px] font-medium text-tx-2">
-                                {platform ? '全平台累计已用' : '累计已用金额'}
-                            </dt>
-                            <dd className="mt-1.5 break-all font-mono text-[23px] font-bold leading-tight tracking-tight text-tx tabular-nums">
-                                {dollars.format(summary.usedBalance)}
-                            </dd>
-                        </div>
-                    </dl>
-                )}
-            </CardContent>
-        </Card>
-    )
-}
-
 export function Dashboard() {
     const { user } = useAuth()
+    const [params, setParams] = useSearchParams()
     const isAdmin = user?.role === 'admin'
-
-    const catalog = useModelCatalog(isAdmin ? 'admin' : 'user')
+    const platform = isAdmin && params.get('scope') !== 'user'
+    const scope = platform ? 'admin' : 'user'
+    const [platformPeriod, setPlatformPeriod] = useState('24h')
+    const [personalPeriod, setPersonalPeriod] = useState('7')
+    const catalog = useModelCatalog(scope)
     const wallet = useQuery({
         queryKey: ['wallet-summary', user?.id],
         queryFn: userApi.getWalletSummary,
-        enabled: !!user?.id,
+        enabled: !platform,
         staleTime: 0,
     })
     const adminStats = useQuery({
         queryKey: ['admin-stats', user?.id],
         queryFn: dashboardApi.getStats,
-        enabled: isAdmin,
+        enabled: platform,
         staleTime: 0,
     })
     const userStats = useQuery({
         queryKey: ['user-stats', user?.id],
         queryFn: userApi.getUsage,
-        enabled: !!user?.id && !isAdmin,
+        enabled: !platform,
         staleTime: 0,
     })
     const traffic = useQuery({
-        queryKey: ['traffic', isAdmin ? 'admin' : 'user', user?.id],
-        queryFn: isAdmin ? trafficApi.admin : trafficApi.user,
-        enabled: !!user?.id,
+        queryKey: ['traffic', scope, user?.id],
+        queryFn: platform ? trafficApi.admin : trafficApi.user,
         refetchInterval: 5000,
+        staleTime: 0,
+        retry: false,
+    })
+    const runtime = useMonitoring<RuntimeSummary>('summary', platformPeriod, platform)
+    const daily = useQuery({
+        queryKey: ['daily-usage', user?.id, personalPeriod],
+        queryFn: () => userApi.getDailyUsage(Number(personalPeriod)),
+        enabled: !platform,
         staleTime: 0,
     })
     const recentLogs = useQuery({
-        queryKey: ['dashboard-recent-logs', isAdmin ? 'admin' : 'user', user?.id],
-        queryFn: async () => {
+        queryKey: ['dashboard-recent-logs', scope, user?.id],
+        queryFn: async ({ signal }) => {
             const res = await apiClient.get<ApiResponse<PaginatedResponse<UsageLog>>>(
-                `/${isAdmin ? 'admin' : 'user'}/usage-logs`,
-                { params: { page: 1, pageSize: 6 } },
+                `/${scope}/usage-logs`, { params: { page: 1, pageSize: 6 }, signal },
             )
             return res.data.data
         },
-        enabled: !!user?.id,
         staleTime: 0,
     })
 
-    const stats = isAdmin ? adminStats : userStats
-    const usage = isAdmin ? adminStats.data?.usage : userStats.data
-    const refreshing = wallet.isFetching || stats.isFetching || traffic.isFetching || recentLogs.isFetching || catalog.query.isFetching
-
-    const totalTokens = usage ? usage.totalInputTokens + usage.totalOutputTokens : undefined
-    const successRate =
-        usage && usage.totalRequests > 0
-            ? `${((usage.successCount / usage.totalRequests) * 100).toFixed(1)}% 成功率`
-            : undefined
-
+    const stats = platform ? adminStats : userStats
+    const usage = platform ? adminStats.data?.usage : userStats.data
+    const trend = platform ? runtime : daily
+    const rows = platform
+        ? runtime.data?.trend?.map(({ at, stats }) => ({
+            label: format(at, 'MM-dd HH:mm'), requests: requestTotals(stats).total, ...sampledTokens(stats),
+        })) ?? []
+        : [...(daily.data ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+            .map(row => ({ ...row, label: row.date.slice(5, 10), contextTokens: row.contextTokens ?? row.inputTokens }))
+    const input = usage?.contextTokens ?? usage?.totalInputTokens
+    const rate = cacheRate(usage)
+    const queries = [stats, trend, recentLogs, catalog.query, ...(!platform ? [wallet] : [])]
+    const refreshing = queries.some(q => q.isFetching)
+    const trafficAvailable = !traffic.isError && traffic.data?.available && traffic.data.rpm != null
     const cards = [
         {
-            title: isAdmin ? '网关 RPM' : '我的 RPM',
-            value: traffic.data?.available && traffic.data.rpm != null
-                ? traffic.data.rpm.toLocaleString()
-                : undefined,
-            sub: '最近 60 秒请求数 / 分钟',
-            icon: Activity,
-            tone: 'bg-acc-soft text-acc',
-        },
-        ...(isAdmin
-            ? [
-                  {
-                      title: '总用户数',
-                      value: adminStats.data?.userCount?.toLocaleString(),
-                      sub: '已注册平台账号',
-                      icon: Users,
-                      tone: 'bg-acc-soft text-acc',
-                  },
-                  {
-                      title: 'API 密钥数',
-                      value: adminStats.data?.apiKeyCount?.toLocaleString(),
-                      sub: '全平台有效密钥',
-                      icon: Key,
-                      tone: 'bg-warn-soft text-warn',
-                  },
-              ]
-            : []),
-        {
-            title: '总请求数',
-            value: usage?.totalRequests.toLocaleString(),
-            sub: successRate ?? '网关调用总次数',
-            icon: Activity,
-            tone: 'bg-ok-soft text-ok',
+            title: platform ? '网关 RPM' : '我的 RPM',
+            value: trafficAvailable ? count(traffic.data?.rpm ?? undefined) : '—',
+            sub: trafficAvailable ? '近 60 秒 · 5 秒刷新' : '实时速率暂不可用',
+            loading: traffic.isLoading,
+            icon: Activity, tone: 'bg-acc-soft text-acc',
         },
         {
-            title: isAdmin ? '总消耗 Token' : '消耗 Token',
-            value: totalTokens?.toLocaleString(),
-            sub: usage
-                ? `输入 ${usage.totalInputTokens.toLocaleString()} · 输出 ${usage.totalOutputTokens.toLocaleString()}`
-                : '输入与输出合计',
-            icon: Database,
-            tone: 'bg-acc-soft text-acc',
+            title: '累计请求',
+            value: count(usage?.totalRequests),
+            sub: '平均耗时 ' + duration(usage?.avgLatencyMs),
+            loading: stats.isLoading,
+            icon: ChartNoAxesCombined, tone: 'bg-acc-soft text-acc',
         },
-        ...(!isAdmin
-            ? [
-                  {
-                      title: '平均响应延迟',
-                      value: usage ? `${usage.avgLatencyMs} ms` : undefined,
-                      sub: usage
-                          ? `成功 ${usage.successCount} · 失败 ${usage.errorCount}`
-                          : '端到端平均耗时',
-                      icon: Clock,
-                      tone: 'bg-warn-soft text-warn',
-                  },
-              ]
-            : []),
+        {
+            title: '请求成功率',
+            value: percent(ratio(usage?.successCount, usage?.totalRequests)),
+            sub: '成功 ' + shortCount(usage?.successCount) + ' · 异常 ' + shortCount(usage?.errorCount),
+            loading: stats.isLoading,
+            icon: CheckCircle2, tone: 'bg-ok-soft text-ok',
+        },
+        {
+            title: '缓存命中率',
+            value: percent(rate),
+            sub: rate == null ? '暂无有效缓存样本' : '累计读取 ' + shortCount(usage?.cacheReadTokens) + ' Token',
+            loading: stats.isLoading,
+            icon: HardDrive, tone: 'bg-acc-soft text-acc',
+        },
+        {
+            title: '累计 Token',
+            value: usage && input != null ? count(input + usage.totalOutputTokens) : '—',
+            sub: '输入 ' + shortCount(input) + ' · 输出 ' + shortCount(usage?.totalOutputTokens),
+            loading: stats.isLoading,
+            icon: Database, tone: 'bg-warn-soft text-warn',
+        },
     ]
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
-                title={`欢迎回来，${user?.username ?? ''}`}
-                description="累计已用金额为钱包扣费减去退款，不包含充值记录。"
+                title="仪表盘"
+                className="dashboard-header"
+                description={`欢迎回来，${user?.username ?? ''}${stats.dataUpdatedAt ? ' · 统计更新于 ' + format(stats.dataUpdatedAt, 'HH:mm:ss') : ''}`}
                 actions={
-                    <Button
-                        variant="surface"
-                        disabled={refreshing}
-                        onClick={() => {
-                            wallet.refetch()
-                            stats.refetch()
-                            traffic.refetch()
-                            recentLogs.refetch()
-                            catalog.query.refetch()
-                        }}
-                    >
-                        <RefreshCw className={refreshing ? 'animate-spin' : undefined} />
-                        刷新数据
-                    </Button>
+                    <>
+                        {isAdmin && (
+                            <SegmentedControl ariaLabel="数据范围" value={scope} options={[
+                                { value: 'admin', label: '平台概览' },
+                                { value: 'user', label: '个人用量' },
+                            ]} onChange={value => setParams(value === 'user' ? { scope: 'user' } : {})} />
+                        )}
+                        <Button variant="surface" disabled={refreshing} aria-label="刷新数据" title="刷新数据"
+                            className="max-sm:size-[34px] max-sm:p-0"
+                            onClick={() => [...queries, traffic].forEach(q => q.refetch())}>
+                            <RefreshCw className={refreshing ? 'animate-spin' : ''} />
+                            <span className="hidden sm:inline">刷新</span>
+                        </Button>
+                        <Button asChild className="max-sm:px-2.5">
+                            {platform ? <Link to={'/admin/monitoring?period=' + platformPeriod}><Activity />运行监控</Link>
+                                : <Link to="/api-keys?create=1"><Plus />创建密钥</Link>}
+                        </Button>
+                    </>
                 }
             />
-
-            <div className={isAdmin ? 'grid gap-3.5 xl:grid-cols-2' : 'grid gap-3.5'}>
-                {isAdmin && (
-                    <BalancePanel
-                        platform
-                        summary={adminStats.data?.platformWallet}
-                        loading={adminStats.isLoading}
-                        failed={adminStats.isError}
-                    />
-                )}
-                <BalancePanel
-                    summary={wallet.data}
-                    loading={wallet.isLoading}
-                    failed={wallet.isError}
-                />
-            </div>
-
-            <section className="space-y-3">
-                <div className="flex items-center justify-between px-1">
-                    <h2 className="text-[14px] font-semibold text-tx">
-                        {isAdmin ? '平台运行指标' : '我的使用统计'}
-                    </h2>
-                    {usage && usage.errorCount > 0 && (
-                        <Badge variant="warn" dot>
-                            异常请求 {usage.errorCount.toLocaleString()}
-                        </Badge>
-                    )}
-                </div>
-
-                {stats.isError ? (
-                    <Alert variant="destructive">
-                        <AlertCircle />
-                        <AlertDescription>统计数据加载失败，请刷新重试</AlertDescription>
-                    </Alert>
-                ) : (
-                    <div
-                        className={`grid gap-3.5 sm:grid-cols-2 ${isAdmin ? 'xl:grid-cols-4' : 'lg:grid-cols-3'}`}
-                    >
-                        {cards.map(({ title, value, sub, icon: Icon, tone }) => (
-                            <Card key={title} className="p-5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[12.5px] font-medium text-tx-2">
-                                        {title}
-                                    </span>
-                                    <span
-                                        className={`flex h-8 w-8 items-center justify-center rounded-[10px] ${tone}`}
-                                    >
-                                        <Icon className="h-4 w-4" />
-                                    </span>
-                                </div>
-                                <div className="mt-3 font-mono text-[26px] font-bold leading-none tracking-tight text-tx tabular-nums">
-                                    {stats.isLoading ? (
-                                        <div className="h-7 w-24 animate-pulse rounded-[8px] bg-surface-2" />
-                                    ) : (
-                                        value ?? '—'
-                                    )}
-                                </div>
-                                <p className="mt-2.5 truncate text-[12px] text-tx-3" title={sub}>
-                                    {sub}
-                                </p>
-                            </Card>
-                        ))}
-                    </div>
-                )}
+            {(stats.isError || (!usage && !stats.isLoading)) && (
+                <Alert variant="destructive"><AlertCircle /><AlertDescription>用量统计加载失败，请刷新重试。</AlertDescription></Alert>
+            )}
+            <section aria-label={platform ? '平台运行指标' : '我的使用统计'} className="dashboard-metrics grid grid-cols-2 gap-3 sm:gap-4">
+                {cards.map(({ title, value, sub, icon: Icon, tone, loading }) => (
+                    <Card key={title} className="min-w-0 p-3.5 sm:p-4">
+                        <div className="flex items-center justify-between gap-1 text-[13px] font-medium text-tx-2">
+                            {title}
+                            <span className={'flex size-7 shrink-0 items-center justify-center rounded-[9px] ' + tone}>
+                                <Icon className="size-4" />
+                            </span>
+                        </div>
+                        {loading ? <div className="mt-1.5 h-12 animate-pulse rounded-md bg-surface-2" /> : (
+                            <>
+                                <p className="mt-1 truncate text-[clamp(18px,2.1vw,26px)] font-bold leading-tight tracking-tight tabular-nums" title={value}>{value}</p>
+                                <p className="mt-1.5 truncate text-xs tabular-nums text-tx-3" title={sub}>{sub}</p>
+                            </>
+                        )}
+                    </Card>
+                ))}
             </section>
-
-            {/* Lower Two-Column Activity & Overview (ShellMate Monitor-Overview Layout) */}
-            <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-                <RecentActivityCard
-                    isAdmin={isAdmin}
-                    logs={recentLogs.data?.data ?? []}
-                    total={recentLogs.data?.total ?? 0}
-                    loading={recentLogs.isLoading}
-                />
-                <div className="flex min-w-0 flex-col gap-3.5">
-                    {isAdmin && <AdminQuickOverview />}
-                    <AvailableModels view={catalog} admin={isAdmin} />
-                </div>
+            <div className="dashboard-grid grid gap-4">
+                <UsageTrend platform={platform} period={platform ? platformPeriod : personalPeriod}
+                    onPeriodChange={platform ? setPlatformPeriod : setPersonalPeriod}
+                    rows={rows} totals={platform ? { requests: requestTotals(runtime.data?.totals).total, ...sampledTokens(runtime.data?.totals) } : undefined}
+                    usage={usage} loading={trend.isLoading} failed={trend.isError} />
+                <AccountOverview platform={platform} stats={adminStats.data}
+                    summary={platform ? adminStats.data?.platformWallet : wallet.data}
+                    loading={platform ? adminStats.isLoading : wallet.isLoading}
+                    failed={platform ? adminStats.isError : wallet.isError} />
+                <RecentActivityCard platform={platform} logs={recentLogs.data?.data ?? []}
+                    loading={recentLogs.isLoading} failed={recentLogs.isError} />
+                <AvailableModels view={catalog} admin={platform} />
             </div>
         </div>
     )
 }
 
-function RecentActivityCard({
-    isAdmin,
-    logs,
-    total,
-    loading,
-}: {
-    isAdmin: boolean
-    logs: UsageLog[]
-    total: number
+function AccountOverview({ platform, stats, summary, loading, failed }: {
+    platform: boolean
+    stats?: DashboardStats
+    summary?: WalletSummary
     loading: boolean
+    failed: boolean
 }) {
+    const links = platform ? [
+        { to: '/admin/users', title: '用户管理', icon: Users, value: count(stats?.userCount) },
+        { to: '/admin/api-keys', title: '系统密钥', icon: Key, value: count(stats?.apiKeyCount) },
+        { to: '/providers', title: '提供商', icon: Server },
+        { to: '/model-rates', title: '模型费率', icon: Coins },
+    ] : [
+        { to: '/api-keys', title: '我的密钥', icon: Key },
+        { to: '/usage-logs', title: '使用记录', icon: History },
+        { to: '/settings?tab=models', title: '模型价格', icon: Coins },
+        { to: '/settings?tab=profile', title: '个人资料', icon: User },
+    ]
     return (
-        <Card className="flex flex-col">
-            <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-                <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-surface-2 text-tx-2">
-                        <History className="h-4 w-4" />
-                    </span>
-                    <div>
-                        <CardTitle>近期调用记录</CardTitle>
-                        <p className="mt-0.5 text-[12px] text-tx-3 tabular-nums">
-                            {isAdmin ? '全平台最近请求' : '我的最近请求'} · 共{' '}
-                            {total.toLocaleString()} 条
-                        </p>
-                    </div>
+        <Card className="flex min-w-0 flex-col justify-between gap-4 p-4 sm:p-5">
+            <div>
+                <div className="flex items-center gap-2">
+                    <Wallet className="size-[18px] text-acc" />
+                    <CardTitle>{platform ? '平台总余额' : '我的可用余额'}</CardTitle>
+                    <Badge variant="secondary" className="ml-auto">USD</Badge>
                 </div>
-                <Button asChild size="sm" variant="light">
-                    <Link to={isAdmin ? '/admin/audit-logs' : '/usage-logs'}>
-                        查看全部
-                        <ArrowRight />
-                    </Link>
-                </Button>
-            </CardHeader>
-            <CardContent className="flex-1">
-                {loading ? (
-                    <div className="space-y-2">
-                        {Array.from({ length: 4 }).map((_, i) => (
-                            <div
-                                key={i}
-                                className="h-14 animate-pulse rounded-[12px] bg-surface-2"
-                            />
-                        ))}
-                    </div>
-                ) : logs.length === 0 ? (
-                    <EmptyState
-                        icon={<Activity className="h-5 w-5" />}
-                        title="暂无调用记录"
-                        description="当客户端通过网关请求模型后，最新记录会实时呈现在这里。"
-                        className="py-8"
-                    />
+                {loading ? <div className="mt-3 h-16 animate-pulse rounded-md bg-surface-2" /> : failed || !summary ? (
+                    <p role="alert" className="mt-4 text-[13px] text-err">余额加载失败，请刷新重试。</p>
                 ) : (
-                    <div className="space-y-2">
-                        {logs.map((log) => {
-                            const ok = log.statusCode >= 200 && log.statusCode < 300
-                            const warn = log.statusCode >= 400 && log.statusCode < 500
-                            const dotColor = ok ? 'bg-ok' : warn ? 'bg-warn' : 'bg-err'
-                            const tokens = log.inputTokens + log.outputTokens
-                            return (
-                                <Link
-                                    key={log.id}
-                                    to={isAdmin ? '/admin/audit-logs' : '/usage-logs'}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-surface-2 px-3.5 py-2.5 transition-colors duration-fast hover:bg-surface-3/70"
-                                >
-                                    <div className="flex min-w-0 items-center gap-2.5">
-                                        <span
-                                            className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
-                                        />
-                                        <div className="min-w-0">
-                                            <div className="flex items-center gap-2">
-                                                <span className="truncate font-mono text-[13px] font-semibold text-tx">
-                                                    {log.model}
-                                                </span>
-                                                {log.channelName && (
-                                                    <Badge variant="neutral">
-                                                        {log.channelName}
-                                                    </Badge>
-                                                )}
-                                            </div>
-                                            <div className="mt-0.5 text-[11.5px] text-tx-3 tabular-nums">
-                                                {format(new Date(log.createdAt), 'MM-dd HH:mm:ss')} ·
-                                                #{log.id}
-                                                {log.providerGroupName && <span className="inline-block max-w-36 truncate align-bottom" title={log.providerGroupName}>{' · '}{log.providerGroupName}</span>}
-                                                {log.apiKeyName ? ` · ${log.apiKeyName}` : ''}
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-3 text-right font-mono text-[12px] tabular-nums">
-                                        <div>
-                                            <div className="font-medium text-tx">
-                                                {tokens.toLocaleString()} tok
-                                            </div>
-                                            <div className="text-[11px] text-tx-3">
-                                                {formatDuration(log.latencyMs)}
-                                            </div>
-                                        </div>
-                                        <Badge variant={ok ? 'ok' : warn ? 'warn' : 'err'}>
-                                            {log.statusCode}
-                                        </Badge>
-                                    </div>
-                                </Link>
-                            )
-                        })}
-                    </div>
+                    <>
+                        <p className="my-2 break-all text-[26px] font-bold tracking-tight tabular-nums text-acc">
+                            {dollars.format(summary.balance)}
+                        </p>
+                        <p className="text-[12.5px] tabular-nums text-tx-2" title="钱包扣费减去退款，不包含充值记录">
+                            累计已用 <span className="ml-1 font-medium text-tx">{dollars.format(summary.usedBalance)}</span>
+                        </p>
+                    </>
                 )}
-            </CardContent>
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-line pt-4">
+                {links.map(({ to, title, icon: Icon, value }) => (
+                    <Link key={to} to={to} className="group flex min-h-11 items-center gap-2 rounded-lg bg-surface-2 px-3 text-[13px] font-medium transition-colors hover:bg-acc-soft hover:text-acc">
+                        <Icon className="size-4 shrink-0 text-tx-2 group-hover:text-acc" />
+                        <span className="truncate">{title}</span>
+                        {value ? <span className="ml-auto text-xs tabular-nums text-tx-2">{value}</span>
+                            : <ArrowUpRight className="ml-auto size-3.5 text-tx-3" />}
+                    </Link>
+                ))}
+            </div>
         </Card>
     )
 }
 
-function AdminQuickOverview() {
-    const shortcuts = [
-        {
-            to: '/providers',
-            title: '提供商配置',
-            desc: '管理上游渠道与协议',
-            icon: Server,
-            tone: 'bg-acc-soft text-acc',
-        },
-        {
-            to: '/model-rates',
-            title: '模型费率',
-            desc: '定价与阶梯配置',
-            icon: Coins,
-            tone: 'bg-ok-soft text-ok',
-        },
-        {
-            to: '/admin/users',
-            title: '用户与充值',
-            desc: '审核账号与余额充值',
-            icon: Users,
-            tone: 'bg-warn-soft text-warn',
-        },
-        {
-            to: '/admin/leaderboard',
-            title: '使用量排行',
-            desc: '洞察高频消费来源',
-            icon: Trophy,
-            tone: 'bg-acc-soft text-acc',
-        },
-    ]
-
+function RecentActivityCard({ platform, logs, loading, failed }: {
+    platform: boolean
+    logs: UsageLog[]
+    loading: boolean
+    failed: boolean
+}) {
+    const path = platform ? '/admin/audit-logs' : '/usage-logs'
     return (
-        <Card>
-            <CardHeader className="pb-3">
-                <CardTitle>快捷管理</CardTitle>
+        <Card className="min-w-0">
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+                <div className="flex items-center gap-2">
+                    <History className="size-[18px] text-acc" />
+                    <CardTitle>近期调用</CardTitle>
+                </div>
+                <Button asChild size="sm" variant="light"><Link to={path}>查看全部<ArrowRight /></Link></Button>
             </CardHeader>
-            <CardContent className="grid gap-2.5 sm:grid-cols-2">
-                {shortcuts.map(({ to, title, desc, icon: Icon, tone }) => (
-                    <Link
-                        key={to}
-                        to={to}
-                        className="group flex items-center gap-3 rounded-[14px] bg-surface-2 p-3 transition-colors duration-fast hover:bg-surface-3/80"
-                    >
-                        <span
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${tone}`}
-                        >
-                            <Icon className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                            <div className="truncate text-[13px] font-semibold text-tx group-hover:text-acc">
-                                {title}
-                            </div>
-                            <div className="truncate text-[11.5px] text-tx-3">{desc}</div>
-                        </div>
-                    </Link>
-                ))}
+            <CardContent>
+                {loading ? <LoadingState /> : failed ? (
+                    <p role="alert" className="py-8 text-center text-err">调用记录加载失败，请刷新重试。</p>
+                ) : !logs.length ? (
+                    <EmptyState icon={<Activity className="size-5" />} title="暂无调用记录"
+                        description="通过网关请求模型后，将在这里显示最近的调用。" />
+                ) : (
+                    <ul className="divide-y divide-line">
+                        {logs.map(log => {
+                            const id: Record<string, string> | undefined = log.executionId ? { executionId: log.executionId } : log.requestId ? { requestId: log.requestId } : undefined
+                            const tokens = logTokens(log)
+                            const ok = log.statusCode >= 200 && log.statusCode < 300
+                            const warn = log.statusCode >= 400 && log.statusCode < 500
+                            return (
+                                <li key={log.id}>
+                                    <Link to={{ pathname: path, search: id ? new URLSearchParams(id).toString() : '' }}
+                                        className="group -mx-2 flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface-2">
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate font-mono text-[13px] font-semibold group-hover:text-acc" title={log.model}>{log.model}</p>
+                                            <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-tx-3">
+                                                {[format(new Date(log.createdAt), 'MM-dd HH:mm:ss'), '#' + log.id, log.channelName, log.providerGroupName, log.apiKeyName].filter(Boolean).join(' · ')}
+                                            </p>
+                                        </div>
+                                        <div className="shrink-0 text-right text-xs tabular-nums">
+                                            <p className="font-medium">{count(tokens.context + log.outputTokens)} tok</p>
+                                            <p className="mt-0.5 text-[11.5px] text-tx-3">{tokens.rate != null && <span className="mr-2 text-acc">缓存 {percent(tokens.rate)}</span>}{duration(log.latencyMs)}</p>
+                                        </div>
+                                        <Badge variant={ok ? 'ok' : warn ? 'warn' : 'err'} dot>{log.statusCode}</Badge>
+                                    </Link>
+                                </li>
+                            )
+                        })}
+                    </ul>
+                )}
             </CardContent>
         </Card>
     )
@@ -504,8 +321,8 @@ function AvailableModels({ view, admin }: { view: CatalogView; admin: boolean })
         <Card className="min-w-0 flex-1">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
                 <div className="flex items-center gap-2">
-                    <span className="flex size-8 items-center justify-center rounded-[10px] bg-acc-soft text-acc">
-                        <Cpu className="size-4" />
+                    <span className="flex items-center text-acc">
+                        <Cpu className="size-[18px]" />
                     </span>
                     <CardTitle>{admin ? '平台开放模型' : '可用模型'}</CardTitle>
                     {view.query.isSuccess && !view.invalidGroup && <Badge variant="secondary">{view.matching.length}</Badge>}
@@ -522,7 +339,7 @@ function AvailableModels({ view, admin }: { view: CatalogView; admin: boolean })
                     <ModelGroupFilter view={view} compact />
                 </>}
                 {view.invalidGroup || !view.matching.length ? <CatalogEmpty view={view} admin={admin} /> : (
-                    <ul key={view.selected?.id ?? 0} className="max-h-80 divide-y divide-line overflow-y-auto border-t border-line">
+                    <ul key={view.selected?.id ?? 0} className="max-h-72 divide-y divide-line overflow-y-auto border-t border-line">
                         {view.matching.map(row => (
                             <li key={row.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2">
                                 <ModelName name={row.name} />
