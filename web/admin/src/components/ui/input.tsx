@@ -112,6 +112,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
         const currentValue = value !== undefined ? String(value) : internalValue
         const selectedOption = options.find((opt) => opt.value === currentValue)
 
+        const menuId = React.useId()
         const [open, setOpen] = React.useState(false)
         const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties>({})
         const triggerRef = React.useRef<HTMLButtonElement>(null)
@@ -129,10 +130,11 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
             const estimatedHeight = Math.min(options.length * 34 + 12, 260)
             const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow
 
+            const width = Math.min(Math.max(rect.width, 120), window.innerWidth - 16)
             setMenuStyle({
                 position: 'fixed',
-                left: rect.left,
-                width: Math.max(rect.width, 120),
+                left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+                width,
                 ...(openUpward
                     ? { bottom: viewportHeight - rect.top + 6, maxHeight: Math.min(spaceAbove, 260) }
                     : { top: rect.bottom + 6, maxHeight: Math.min(spaceBelow, 260) }),
@@ -143,6 +145,11 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
         React.useEffect(() => {
             if (!open) return
             updatePosition()
+            const selected = menuRef.current?.querySelector<HTMLButtonElement>('button[aria-selected="true"]:enabled')
+            const first = menuRef.current?.querySelector<HTMLButtonElement>('button:enabled')
+            const focus = selected ?? first
+            focus?.focus({ preventScroll: true })
+            if (focus && menuRef.current) menuRef.current.scrollTop = Math.max(0, focus.offsetTop - 100)
             const onPointerDown = (event: MouseEvent) => {
                 const target = event.target as Node
                 if (
@@ -154,12 +161,23 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                 setOpen(false)
             }
             const onKeyDown = (event: KeyboardEvent) => {
-                if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
+                if (event.key === 'Escape' || event.key === 'Tab') {
+                    if (event.key === 'Escape') {
+                        event.preventDefault()
+                        event.stopPropagation()
+                    }
                     setOpen(false)
                     triggerRef.current?.focus()
+                    return
                 }
+                const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
+                if (!keys.includes(event.key)) return
+                event.preventDefault()
+                const enabled = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
+                const index = enabled.findIndex(option => option === document.activeElement)
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? enabled.length - 1
+                    : index + (event.key === 'ArrowDown' ? 1 : -1)
+                enabled[(next + enabled.length) % enabled.length]?.focus()
             }
             window.addEventListener('mousedown', onPointerDown)
             window.addEventListener('keydown', onKeyDown, true)
@@ -197,6 +215,13 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                     type="button"
                     role="combobox"
                     aria-expanded={open}
+                    aria-controls={open ? menuId : undefined}
+                    onKeyDown={event => {
+                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                            event.preventDefault()
+                            setOpen(true)
+                        }
+                    }}
                     aria-haspopup="listbox"
                     aria-label={ariaLabel}
                     disabled={disabled}
@@ -224,6 +249,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                     createPortal(
                         <div
                             ref={menuRef}
+                            id={menuId}
                             role="listbox"
                             style={menuStyle}
                             className="animate-flyme-modal overflow-y-auto rounded-[14px] border border-line bg-surface p-1 shadow-modal"
@@ -235,11 +261,12 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                                         key={`${opt.value}-${opt.label}`}
                                         type="button"
                                         role="option"
+                                        tabIndex={-1}
                                         aria-selected={selected}
                                         disabled={opt.disabled}
                                         onClick={() => !opt.disabled && pick(opt.value)}
                                         className={cn(
-                                            'flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors duration-fast disabled:cursor-not-allowed disabled:opacity-45',
+                                            'flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors duration-fast focus-visible:outline-acc disabled:cursor-not-allowed disabled:opacity-45',
                                             selected
                                                 ? 'bg-acc-soft font-semibold text-acc'
                                                 : 'text-tx hover:bg-surface-2',
@@ -295,6 +322,7 @@ const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
                 <input
                     ref={ref}
                     type="text"
+                    aria-label={props.placeholder}
                     value={value}
                     className={cn(
                         'min-w-0 flex-1 bg-transparent text-[13px] text-tx placeholder:text-tx-3 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50',

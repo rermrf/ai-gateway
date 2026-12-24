@@ -51,7 +51,8 @@ export function SegmentedControl<T extends string = string>({
             role="radiogroup"
             aria-label={ariaLabel}
             className={cn(
-                'inline-flex items-center gap-0.5 bg-surface-3 p-[3px] select-none',
+                'inline-flex max-w-full items-center gap-0.5 bg-surface-3 p-[3px] select-none',
+                !equal && 'flex-wrap',
                 trackRadius,
                 equal && 'flex w-full',
                 className,
@@ -67,9 +68,22 @@ export function SegmentedControl<T extends string = string>({
                         role="radio"
                         aria-checked={active}
                         disabled={opt.disabled}
-                        onClick={() => onChange(opt.value)}
+                        tabIndex={active || !options.some(o => o.value === value && !o.disabled) ? 0 : -1}
+                        onClick={() => { if (!active) onChange(opt.value) }}
+                        onKeyDown={event => {
+                            const keys = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End']
+                            if (!keys.includes(event.key)) return
+                            event.preventDefault()
+                            const enabled = options.filter(o => !o.disabled)
+                            const index = enabled.indexOf(opt)
+                            const next = event.key === 'Home' ? 0 : event.key === 'End' ? enabled.length - 1
+                                : (index + (keys.indexOf(event.key) < 2 ? -1 : 1) + enabled.length) % enabled.length
+                            const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button:enabled')
+                            buttons?.[next]?.focus()
+                            onChange(enabled[next].value)
+                        }}
                         className={cn(
-                            'inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-fast ease-flyme focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acc/40 disabled:cursor-not-allowed disabled:opacity-45',
+                            'inline-flex max-w-full items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-fast ease-flyme focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acc/40 disabled:cursor-not-allowed disabled:opacity-45',
                             heightClass,
                             equal && 'min-w-0 flex-1',
                             opt.badge !== undefined && 'pr-2',

@@ -1,6 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useId } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
+
+import { useModalFocus } from '@/lib/useModalFocus'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 
@@ -38,10 +41,12 @@ export function Dialog({
     className,
     bodyClassName,
 }: DialogProps) {
+    const dialogRef = useModalFocus<HTMLDivElement>(open)
+    const titleId = useId()
     useEffect(() => {
         if (!open) return
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && !closeDisabled) {
+            if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !closeDisabled) {
                 event.preventDefault()
                 onClose()
             }
@@ -57,24 +62,27 @@ export function Dialog({
 
     if (!open) return null
 
-    return (
+    return createPortal(
         <div
-            className="animate-flyme-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-[4px]"
+            className="animate-flyme-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 backdrop-blur-[4px] sm:p-4"
             role="presentation"
         >
             <div
+                ref={dialogRef}
+                tabIndex={-1}
+                aria-labelledby={title !== undefined ? titleId : undefined}
                 role="dialog"
                 aria-modal="true"
                 className={cn(
-                    'animate-flyme-modal flex max-h-[90vh] w-full flex-col overflow-hidden rounded-[22px] bg-surface text-tx shadow-modal',
+                    'animate-flyme-modal flex max-h-[calc(100dvh-1rem)] w-full min-w-0 flex-col overflow-hidden rounded-[22px] bg-surface text-tx shadow-modal outline-none sm:max-h-[90dvh]',
                     sizeClasses[size],
                     className,
                 )}
             >
                 {title !== undefined && (
-                    <div className="flex shrink-0 items-start justify-between gap-3 px-6 pt-5 pb-3">
+                    <div className="flex shrink-0 items-start justify-between gap-3 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
                         <div className="min-w-0">
-                            <h2 className="text-[19px] font-bold leading-snug tracking-tight text-tx">
+                            <h2 id={titleId} className="break-words text-[19px] font-bold leading-snug tracking-tight text-tx">
                                 {title}
                             </h2>
                             {description && (
@@ -98,17 +106,18 @@ export function Dialog({
                     </div>
                 )}
 
-                <div className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-2', bodyClassName)}>
+                <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 [overflow-wrap:anywhere] sm:px-6', bodyClassName)}>
                     {children}
                 </div>
 
                 {footer && (
-                    <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-6 py-4">
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3 sm:px-6 sm:py-4">
                         {footer}
                     </div>
                 )}
             </div>
-        </div>
+        </div>,
+        document.body,
     )
 }
 

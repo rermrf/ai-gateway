@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
-import { Loader2 } from 'lucide-react'
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from './button'
 
 export type MonogramTone = 'accent' | 'ok' | 'warn' | 'err' | 'neutral'
 
@@ -76,16 +77,16 @@ export function PageHeader({
     className?: string
 }) {
     return (
-        <header className={cn('flex flex-wrap items-center justify-between gap-3', className)}>
-            <div className="min-w-0">
-                <h1 className="text-[22px] font-bold leading-tight tracking-tight text-tx">
+        <header className={cn('page-header flex flex-wrap items-center justify-between gap-x-4 gap-y-3', className)}>
+            <div className="min-w-0 flex-[1_1_17rem]">
+                <h1 className="text-[20px] font-bold leading-tight sm:text-[22px] tracking-tight text-tx">
                     {title}
                 </h1>
                 {description && (
-                    <p className="mt-1 text-[13px] leading-relaxed text-tx-2">{description}</p>
+                    <p className="mt-1 break-words text-[12.5px] leading-relaxed text-tx-2 sm:text-[13px]">{description}</p>
                 )}
             </div>
-            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+            {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
     )
 }
@@ -134,6 +135,15 @@ export function LoadingState({ label = '加载中…', className }: { label?: st
         >
             <Loader2 className="h-4 w-4 animate-spin text-acc" />
             <span>{label}</span>
+        </div>
+    )
+}
+
+export function LoadError({ label, retry }: { label: string; retry: () => void }) {
+    return (
+        <div role="alert">
+            <EmptyState icon={<AlertCircle className="size-5 text-err" />} title={label + '加载失败'}
+                action={<Button variant="plain" onClick={retry}><RefreshCw />重新加载</Button>} />
         </div>
     )
 }
