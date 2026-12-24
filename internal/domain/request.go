@@ -203,11 +203,12 @@ type ToolCallDelta struct {
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
 	// 原生 SSE 事件直接写出，额外提取的元数据只用于统计和超时判断。
-	NativeFrame []byte `json:"-"`
-	HasOutput   bool   `json:"-"`
-	LeaseLost   bool   `json:"-"`
-	TimedOut    bool   `json:"-"`
-	ResponseID  string `json:"-"`
+	NativeFrame   []byte `json:"-"`
+	HasOutput     bool   `json:"-"`
+	LeaseLost     bool   `json:"-"`
+	FailureReason string `json:"-"`
+	TimedOut      bool   `json:"-"`
+	ResponseID    string `json:"-"`
 	// 原生事件独立于计费所需的统一增量，保留工具、推理及新事件字段。
 	EventType string          `json:"-"`
 	EventData json.RawMessage `json:"-"`

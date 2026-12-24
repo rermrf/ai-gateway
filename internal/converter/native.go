@@ -89,6 +89,8 @@ func PrepareMessageRequest(req *domain.ChatRequest, upstream string) error {
 	}
 	// model、stream 由入口按精确键解析，禁止转换器的大小写兼容覆盖已校验值。
 	converted.Model, converted.Stream = req.Model, req.Stream
+	// 调度信息仅来自网关。跨协议重建请求时保留本次切换次数和价格快照。
+	converted.Scheduling = req.Scheduling
 	*req = *converted
 	return nil
 }

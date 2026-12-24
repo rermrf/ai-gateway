@@ -37,7 +37,7 @@ type UsageLog struct {
 	APIKeyID          *int64         `gorm:"index" json:"apiKeyId,omitempty"`
 	APIKeyName        string         `gorm:"size:64" json:"apiKeyName,omitempty"`
 	APIKeyMasked      string         `gorm:"size:32" json:"apiKeyMasked,omitempty"`
-	ChannelID         int64          `json:"channelId,omitempty"`
+	ChannelID         int64          `gorm:"index:idx_usage_channel_created,priority:1" json:"channelId,omitempty"`
 	ChannelName       string         `gorm:"size:64" json:"channelName,omitempty"`
 	ReasoningEffort   string         `gorm:"size:32" json:"reasoningEffort,omitempty"`
 	ThinkingMode      string         `gorm:"size:16" json:"thinkingMode,omitempty"`
@@ -56,8 +56,10 @@ type UsageLog struct {
 	StatusCode        int            `gorm:"" json:"statusCode"`
 	ClientIP          string         `gorm:"size:45;index" json:"clientIp"`
 	UserAgent         string         `gorm:"size:512" json:"userAgent"`
-	RequestID         string         `gorm:"size:64" json:"requestId"`
-	CreatedAt         time.Time      `gorm:"autoCreateTime;index" json:"createdAt"`
+	ExecutionID       string         `gorm:"size:36;index"`
+	UpstreamRequestID string         `gorm:"size:128;index"`
+	RequestID         string         `gorm:"size:128;index" json:"requestId"`
+	CreatedAt         time.Time      `gorm:"autoCreateTime;index;index:idx_usage_channel_created,priority:2" json:"createdAt"`
 }
 
 // TableName 返回 UsageLog 的表名。
@@ -134,7 +136,7 @@ func auditText(text string, limit int) string {
 
 func (d *GormUsageLogDAO) Create(ctx context.Context, log *UsageLog) error {
 	log.UserAgent = auditText(log.UserAgent, 512)
-	log.RequestID = auditText(log.RequestID, 64)
+	log.RequestID = auditText(log.RequestID, 128)
 	log.ErrorMessage = auditText(log.ErrorMessage, 256)
 	log.Model = auditText(log.Model, 255)
 	now := time.Now()
@@ -220,6 +222,15 @@ func (d *GormUsageLogDAO) filteredLogs(ctx context.Context, filters map[string]a
 	for _, column := range []string{"provider_group_id", "model", "channel_name", "reasoning_effort", "status_code"} {
 		if value, ok := filters[column]; ok {
 			query = query.Where(column+" = ?", value)
+		}
+	}
+	for _, column := range []string{"request_id", "execution_id", "upstream_request_id"} {
+		if id, ok := filters[column].(string); ok && id != "" {
+			// Keep the indexed predicate and enforce case-sensitive ID equality on MySQL.
+			query = query.Where(column+" = ?", id)
+			if d.db.Dialector.Name() == "mysql" {
+				query = query.Where("BINARY "+column+" = ?", id)
+			}
 		}
 	}
 	if from, ok := filters["from"]; ok {

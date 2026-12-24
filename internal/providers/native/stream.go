@@ -81,7 +81,7 @@ func Stream(ctx context.Context, body io.ReadCloser, passThrough bool, decode fu
 			frame, data, event = nil, nil, ""
 		}
 		if ctx.Err() == nil {
-			send(domain.StreamDelta{Type: "error", FinishReason: domain.FinishReasonError})
+			send(domain.StreamDelta{Type: "error", FailureReason: "early_eof", FinishReason: domain.FinishReasonError})
 		}
 	}()
 	return out

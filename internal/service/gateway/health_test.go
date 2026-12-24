@@ -19,6 +19,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/repositorytest"
 	"ai-gateway/internal/service/provideroauth"
@@ -373,7 +374,11 @@ func TestGatewayChatStreamPreStartFailoverOn429(t *testing.T) {
 		Stream:   true,
 		Messages: []domain.Message{{Role: domain.RoleUser, Content: []domain.ContentPart{{Type: domain.ContentTypeText, Text: "hi"}}}},
 	}
-	ch, providerType, err := gw.ChatStream(t.Context(), req)
+	m := metrics.New(nil, 1, 2)
+	ctx := metrics.Start(metrics.WithMeter(t.Context(), m), logger.NewNopLogger(), "request", "http", "", time.Now())
+	x := metrics.Current(ctx)
+	ctx = x.Begin(ctx, domain.ProtocolAnthropic, req.Model, true, false)
+	ch, providerType, err := gw.ChatStream(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, domain.ProtocolAnthropic, providerType)
 	require.Equal(t, "s-b", req.ChannelName)
@@ -385,6 +390,21 @@ func TestGatewayChatStreamPreStartFailoverOn429(t *testing.T) {
 		}
 	}
 	require.Equal(t, "stream-ok", text)
+	x.Outcome("completed", "completed")
+	x.Finish()
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+	require.Contains(t, body, `aigw_upstream_attempts_total{channel="1",kind="initial",provider="anthropic",reason="http_error",status="429"} 1`)
+	require.Contains(t, body, `aigw_upstream_attempts_total{channel="2",kind="failover",provider="anthropic",reason="completed",status="200"} 1`)
+	require.NotContains(t, body, `kind="retry"`)
+	for _, event := range []string{"initial", "limited", "finished", "delivered", "recovered", "switched"} {
+		require.Contains(t, body, `aigw_channel_events_total{channel="1",event="`+event+`"} 1`)
+	}
+	require.Contains(t, body, `aigw_channel_events_total{channel="1",event="first_success"} 0`)
+	require.Contains(t, body, `aigw_channel_events_total{channel="2",event="failover"} 1`)
+	require.Contains(t, body, `aigw_channel_events_total{channel="2",event="success"} 1`)
+	require.Contains(t, body, `aigw_channel_events_total{channel="2",event="delivered"} 0`)
 }
 
 func TestGateway400DoesNotPenalizeChannelHealth(t *testing.T) {
@@ -458,4 +478,26 @@ func TestLateSuccessPreservesActiveChannelRestrictions(t *testing.T) {
 	health.markSuccess(2)
 	require.True(t, health.snapshot()[1].Isolated)
 	require.NotNil(t, health.snapshot()[2].CooldownUntil)
+}
+
+func TestMonitoredGatewayDiscoveryOnReload(t *testing.T) {
+	for _, explicit := range []bool{true, false} {
+		cfg := config.DefaultConfig()
+		cfg.Monitoring.DiscoverChannels = true
+		if explicit {
+			cfg.MetricsChannels = []int64{42}
+		}
+		repo := &stubLookupProviderRepo{providers: []domain.Provider{
+			{ID: 5, Name: "live", Type: domain.ProtocolOpenAI, APIKey: "example", Enabled: true},
+			{ID: 6, Name: "disabled", Type: domain.ProtocolOpenAI, APIKey: "example"},
+		}}
+		m := metrics.New(nil, cfg.MetricsChannels...)
+		gw := NewMonitoredGateway(repo, stubGWRuleRepo{}, stubGWLBRepo{}, nil, nil, logger.NewNopLogger(), cfg, nil, nil, nil, m)
+		require.Equal(t, explicit, m.TracksChannel(42))
+		require.Equal(t, !explicit, m.TracksChannel(5))
+		require.False(t, m.TracksChannel(6))
+		repo.providers[1].Enabled = true
+		require.NoError(t, gw.Reload(t.Context()))
+		require.Equal(t, !explicit, m.TracksChannel(6))
+	}
 }

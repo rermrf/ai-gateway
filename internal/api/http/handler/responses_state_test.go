@@ -22,6 +22,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/pkg/lifecycle"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
@@ -93,7 +94,7 @@ func (ownerKeys) ValidateAPIKey(ctx context.Context, key string) (*domain.APIKey
 	}
 	return k, nil
 }
-func savedEngine(base string) (*gin.Engine, responseLogs, *testRefs) {
+func savedEngine(base string, handlers ...gin.HandlerFunc) (*gin.Engine, responseLogs, *testRefs) {
 	l := logger.NewNopLogger()
 	p := domain.Provider{ID: 3, Type: "openai", BaseURL: base, APIKey: "upstream", Name: "test", Enabled: true}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
@@ -101,6 +102,7 @@ func savedEngine(base string) (*gin.Engine, responseLogs, *testRefs) {
 	refs := &testRefs{rows: make(map[string]domain.ResponseRef)}
 	svc := chat.NewPersistentService(gw, nil, logs, l, refs, config.DefaultConfig().Responses)
 	engine := gin.New()
+	engine.Use(handlers...)
 	NewOpenAIHandler(gw, svc, ownerKeys{}, l).RegisterRoutes(engine)
 	return engine, logs, refs
 }
@@ -185,7 +187,8 @@ func TestBackgroundResponseLifecycle(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			engine, logs, _ := savedEngine(srv.URL)
+			m := metrics.New(nil)
+			engine, logs, _ := savedEngine(srv.URL, captureMetrics(m)...)
 			serveResponse(t, engine, "responses", `{"model":"example","input":"hi","background":true}`, 200)
 			require.Equal(t, 400, management(engine, "DELETE", "job", "client").Code)
 			var wg sync.WaitGroup
@@ -201,6 +204,15 @@ func TestBackgroundResponseLifecycle(t *testing.T) {
 				}()
 			}
 			wg.Wait()
+			body := scrapeMetrics(m)
+			require.Contains(t, body, `aigw_billing_settlement_total{path="background",result="committed"} 1`)
+			require.Contains(t, body, `aigw_generations_total{mode="background",model="other",protocol="responses",reason="accepted",result="accepted",transport="http"} 1`)
+			result := "completed"
+			if cancel {
+				result = "cancelled"
+			}
+			require.Contains(t, body, `aigw_responses_finished_total{result="`+result+`"} 1`)
+			require.Equal(t, 1, strings.Count(body, "\naigw_upstream_attempts_total{"))
 			log := logs.next(t)
 			require.Equal(t, "history", log.ProviderGroupName)
 			require.True(t, log.Background)
@@ -254,13 +266,15 @@ func TestResponsesWebSocket(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n", exampleResponse)
 	}))
 	defer upstream.Close()
-	engine, logs, _ := savedEngine(upstream.URL)
+	m := metrics.New(nil)
+	engine, logs, _ := savedEngine(upstream.URL, captureMetrics(m)...)
 	server := httptest.NewServer(engine)
 	defer server.Close()
 	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", http.Header{"Authorization": []string{"Bearer client"}})
 	require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	var previous string
 	for _, input := range []string{"first", "second"} {
 		req := gin.H{"type": "response.create", "model": "example", "input": input, "stream_id": "main"}
 		if input == "second" {
@@ -273,13 +287,24 @@ func TestResponsesWebSocket(t *testing.T) {
 			require.Equal(t, kind, ev["type"])
 			require.Equal(t, "main", ev["stream_id"])
 		}
-		require.Equal(t, 8, logs.next(t).OutputTokens)
+		log := logs.next(t)
+		require.Equal(t, 8, log.OutputTokens)
+		require.NotEmpty(t, log.ExecutionID)
+		require.NotEqual(t, previous, log.ExecutionID)
+		previous = log.ExecutionID
 	}
 	require.NoError(t, conn.WriteJSON(gin.H{"type": "response.create", "model": "denied", "input": "x"}))
 	var ev map[string]any
 	require.NoError(t, conn.ReadJSON(&ev))
 	require.Equal(t, float64(403), ev["status"])
 	require.Equal(t, int64(2), calls.Load())
+	require.NoError(t, conn.Close())
+	require.Eventually(t, func() bool {
+		return strings.Contains(scrapeMetrics(m), `aigw_websocket_connection_duration_seconds_count{route="/v1/responses"} 1`)
+	}, 2*time.Second, 10*time.Millisecond)
+	body := scrapeMetrics(m)
+	require.Contains(t, body, `aigw_http_requests_total{method="GET",route="/v1/responses",status_class="1xx"} 1`)
+	require.Contains(t, body, `result="completed",transport="websocket"} 2`)
 }
 
 func TestResponsesWebSocketClosesForServiceRestart(t *testing.T) {

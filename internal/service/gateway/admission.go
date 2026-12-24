@@ -8,6 +8,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/pkg/redislease"
 	"ai-gateway/internal/repository/cache/scheduling"
 )
@@ -74,6 +75,7 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 	tried := state.tried
 	common, required := g.requestBuckets(req.Scheduling)
 	if required && !g.store.Available() {
+		metrics.From(ctx).Admission("scheduler", "unavailable")
 		return admission{}, errs.ErrSchedulerUnavailable
 	}
 	monitorOnly := g.settings().QuotaMonitorOnly
@@ -134,6 +136,7 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 		buckets := append(common, n.buckets...)
 		limited := required || n.limited()
 		if (!g.store.Available() || unavailable) && !limited {
+			metrics.From(ctx).Admission("scheduler", "bypass")
 			return admission{node: n, ctx: ctx}, nil
 		}
 		if unavailable {
@@ -142,6 +145,29 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 		}
 		callCtx, lease, err := g.store.Acquire(ctx, buckets, a)
 		if err != nil {
+			var full *redislease.LimitError
+			if errors.As(err, &full) {
+				scope := "channel"
+				switch full.Key {
+				case scheduling.User(req.Scheduling.UserID):
+					scope = "user"
+				case scheduling.APIKey(req.Scheduling.APIKeyID):
+					scope = "key"
+				default:
+					if req.Scheduling.Group != nil && full.Key == scheduling.ProviderGroup(req.Scheduling.Group.ID) {
+						scope = "group"
+					} else if len(n.buckets) > 1 && full.Key == n.buckets[1].Key {
+						scope = "shared"
+					}
+				}
+				decision := "rejected"
+				if scope == "channel" || scope == "shared" {
+					decision = "full"
+				}
+				metrics.From(ctx).Admission(scope, decision)
+			} else if !errors.Is(err, redislease.ErrBindingChanged) && ctx.Err() == nil {
+				metrics.From(ctx).Admission("scheduler", "unavailable")
+			}
 			err = admissionError(err, req.Scheduling)
 		}
 		switch {
@@ -157,6 +183,7 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 					return admission{}, err
 				}
 			}
+			metrics.From(ctx).Admission("scheduler", "admitted")
 			return admission{node: n, ctx: callCtx, lease: lease}, nil
 		case ctx.Err() != nil:
 			return admission{}, ctx.Err()
@@ -197,6 +224,7 @@ func (g *gatewayService) admit(ctx context.Context, req *domain.ChatRequest, pla
 				return admission{}, errs.ErrSchedulerUnavailable
 			}
 			if !limited {
+				metrics.From(ctx).Admission("scheduler", "bypass")
 				return admission{node: n, ctx: ctx}, nil
 			}
 			if len(plan.nodes) == 1 {

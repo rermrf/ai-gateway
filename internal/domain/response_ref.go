@@ -23,6 +23,9 @@ type ResponseRef struct {
 	ChannelID          int64
 	ChannelName        string
 	ChannelFingerprint string
+	TraceParent        string `json:"-"`
+	ExecutionID        string `json:"executionId,omitempty"`
+	UpstreamRequestID  string `json:"upstreamRequestId,omitempty"`
 	RequestID          string
 	IsStream           bool
 	Pending            bool

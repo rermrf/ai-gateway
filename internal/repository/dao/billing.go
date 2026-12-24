@@ -12,7 +12,8 @@ import (
 type BillingTask struct {
 	ID            string     `gorm:"type:char(36);primaryKey"`
 	UserID        int64      `gorm:"not null"`
-	RequestID     string     `gorm:"size:64"`
+	ExecutionID   string     `gorm:"size:36"`
+	RequestID     string     `gorm:"size:128"`
 	Model         string     `gorm:"size:255"`
 	Attempts      int        `gorm:"not null;default:0"`
 	LastError     string     `gorm:"size:128"`
@@ -27,7 +28,7 @@ func NewBillingDAO(db *gorm.DB) *BillingDAO { return &BillingDAO{db: db} }
 
 func (d *BillingDAO) Insert(ctx context.Context, task *BillingTask) error {
 	task.Model = auditText(task.Model, 255)
-	task.RequestID = auditText(task.RequestID, 64)
+	task.RequestID = auditText(task.RequestID, 128)
 	return d.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(task).Error
 }
 

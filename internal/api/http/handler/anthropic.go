@@ -3,7 +3,6 @@ package handler
 
 import (
 	"io"
-	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -12,6 +11,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/chat"
 )
@@ -86,17 +86,18 @@ func (h *AnthropicHandler) handleNonStream(c *gin.Context, req *domain.ChatReque
 	}
 
 	if resp.NativeBody != nil {
-		c.Data(http.StatusOK, "application/json", resp.NativeBody)
+		writeInferenceJSON(c, resp.NativeBody)
 		return
 	}
 	respBody, err := h.converter.EncodeResponse(resp)
 	if err != nil {
+		metrics.Current(c.Request.Context()).Outcome("failed", "encode_error")
 		h.logger.Error("failed to encode response", logger.Error(err))
 		writeAnthropicError(c, errs.Wrap(errs.CodeInternalError, "无法编码响应", err))
 		return
 	}
 
-	c.Data(http.StatusOK, "application/json", respBody)
+	writeInferenceJSON(c, respBody)
 }
 
 func (h *AnthropicHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {

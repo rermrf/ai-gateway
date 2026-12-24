@@ -13,6 +13,8 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 	"ai-gateway/internal/service/apikey"
 )
 
@@ -20,12 +22,14 @@ import (
 // 此中间件从数据库验证 API keys，并记录使用统计。
 func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		meter := metrics.From(c.Request.Context())
 		key := RequestAPIKey(c)
 		// 检查是否提供了 API key
 		if key == "" {
-			l.Warn("missing API key",
-				logger.String("path", c.Request.URL.Path),
-				logger.String("ip", c.ClientIP()),
+			meter.Admission("auth", "rejected")
+			tracing.Logger(c.Request.Context(), l).Warn("missing API key",
+				logger.String("path", c.FullPath()),
+				logger.String("request_id", c.GetString("request_id")),
 			)
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{
@@ -37,12 +41,15 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 		}
 
 		// 验证 API key
-		apiKey, err := apiKeyService.ValidateAPIKey(c.Request.Context(), key)
+		ctx, span := tracing.Start(c.Request.Context(), "gateway.auth")
+		apiKey, err := apiKeyService.ValidateAPIKey(ctx, key)
+		tracing.Finish(span, err)
 		if err != nil {
-			l.Warn("API key validation failed",
+			meter.Admission("auth", "rejected")
+			tracing.Logger(c.Request.Context(), l).Warn("API key validation failed",
 				logger.Error(err),
-				logger.String("path", c.Request.URL.Path),
-				logger.String("ip", c.ClientIP()),
+				logger.String("path", c.FullPath()),
+				logger.String("request_id", c.GetString("request_id")),
 			)
 
 			if errors.Is(err, errs.ErrForbidden) {
@@ -71,6 +78,7 @@ func APIKeyAuth(apiKeyService apikey.Service, l logger.Logger) gin.HandlerFunc {
 		}
 
 		if !apiKey.AllowsIP(c.ClientIP()) {
+			meter.Admission("auth", "rejected")
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{
 				"message": "此密钥不允许当前 IP 访问", "type": "permission_error",
 			}})

@@ -260,7 +260,11 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 	if err := scanner.Err(); err != nil {
 		p.logger.Warn("failed to read SSE stream", logger.Error(err))
 	}
-	if done.FinishReason != "" || done.Usage != nil {
+	if done.FinishReason == "" && done.Usage != nil {
+		// 用量帧本身不代表生成完成，提前关闭时仍需结算已报告的用量。
+		done.Type, done.FailureReason, done.FinishReason = "error", "early_eof", domain.FinishReasonError
+	}
+	if done.FinishReason != "" {
 		select {
 		case ch <- done:
 		case <-ctx.Done():

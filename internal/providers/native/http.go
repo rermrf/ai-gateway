@@ -12,6 +12,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 )
 
 // Post 由渠道设置认证信息，并按实际出口应用请求头策略。
@@ -31,7 +32,7 @@ func Post(ctx context.Context, client *http.Client, endpoint string, req *domain
 func Do(client *http.Client, r *http.Request, l logger.Logger) (io.ReadCloser, error) {
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := c.Do(r)
+	resp, err := metrics.Do(&c, r)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil, context.Canceled

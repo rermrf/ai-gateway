@@ -306,6 +306,7 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 			d.ToolCalls = []domain.ToolCallDelta{{Index: call.index, Arguments: args}}
 		}
 	case "response.completed", "response.incomplete":
+		d.EventType = e.Type
 		d.Type = "done"
 		d.ResponseID = e.Response.ID
 		d.Usage = e.Response.tokens()
@@ -317,6 +318,7 @@ func (s *responseStreamDecoder) decode(data []byte) domain.StreamDelta {
 			d.FinishReason = domain.FinishReasonLength
 		}
 	case "response.failed", "response.cancelled", "error":
+		failed.EventType = e.Type
 		failed.ResponseID = e.Response.ID
 		failed.Usage = e.Response.tokens()
 		return failed

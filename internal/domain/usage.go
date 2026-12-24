@@ -51,6 +51,8 @@ type UsageLog struct {
 	StatusCode        int            `json:"statusCode"`
 	ClientIP          string         `json:"clientIp,omitempty"`
 	UserAgent         string         `json:"userAgent,omitempty"`
+	ExecutionID       string         `json:"executionId,omitempty"`
+	UpstreamRequestID string         `json:"upstreamRequestId,omitempty"`
 	RequestID         string         `json:"requestId,omitempty"`
 	CreatedAt         time.Time      `json:"createdAt"`
 }

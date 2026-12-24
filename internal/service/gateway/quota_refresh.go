@@ -11,6 +11,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 )
 
 type quotaSource interface {
@@ -45,6 +46,7 @@ func (g *gatewayService) queryQuota(ctx context.Context, n *providerNode) error 
 		}
 		return errs.New(errs.CodeProviderError, "暂时无法读取订阅额度，请检查账号权限或稍后重试")
 	}
+	g.meter.ObserveQuota(n.channelID, sample)
 	if err := g.store.SaveQuota(ctx, n.quotaKey, sample); err != nil {
 		return errs.ErrSchedulerUnavailable
 	}
@@ -86,9 +88,14 @@ func (g *gatewayService) RefreshQuotas(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if err := g.queryQuota(ctx, n); err != nil && !errors.Is(err, errs.ErrRateLimited) {
+			result := "success"
+			if err := g.queryQuota(ctx, n); errors.Is(err, errs.ErrRateLimited) {
+				result = "limited"
+			} else if err != nil {
 				failed.Add(1)
+				result = "failed"
 			}
+			metrics.From(ctx).Item("subscription_quota", result)
 			return nil
 		})
 	}

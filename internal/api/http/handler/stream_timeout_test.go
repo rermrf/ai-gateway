@@ -16,11 +16,12 @@ import (
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/service/chat"
 	"ai-gateway/internal/service/gateway"
 )
 
-func timeoutServer(t *testing.T, kind string, ms int, cfg config.HTTPConfig, upstream http.HandlerFunc) (*httptest.Server, responseLogs) {
+func timeoutServer(t *testing.T, kind string, ms int, cfg config.HTTPConfig, upstream http.HandlerFunc, handlers ...gin.HandlerFunc) (*httptest.Server, responseLogs) {
 	t.Helper()
 	srv := httptest.NewServer(upstream)
 	t.Cleanup(srv.Close)
@@ -30,6 +31,7 @@ func timeoutServer(t *testing.T, kind string, ms int, cfg config.HTTPConfig, ups
 	logs := responseLogs{logs: make(chan domain.UsageLog, 20)}
 	svc := chat.NewService(gw, nil, logs, l)
 	e := gin.New()
+	e.Use(handlers...)
 	e.Use(InferenceHTTP(cfg))
 	NewOpenAIHandler(gw, svc, responseKeys{}, l).RegisterRoutes(e)
 	NewAnthropicHandler(svc, responseKeys{}, l).RegisterRoutes(e)
@@ -105,6 +107,7 @@ func TestSSEFirstTokenTimeout(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			cfg := config.HTTPConfig{FirstTokenTimeout: 200 * time.Millisecond, StreamIdleTimeout: time.Second, SSEHeartbeat: 25 * time.Millisecond}
+			m := metrics.New(nil)
 			srv, logs := timeoutServer(t, tc.kind, 3000, cfg, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.Copy(io.Discard, r.Body)
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -121,7 +124,7 @@ func TestSSEFirstTokenTimeout(t *testing.T) {
 					case <-time.After(55 * time.Millisecond):
 					}
 				}
-			})
+			}, captureMetrics(m)...)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			resp := timedRequest(t, ctx, srv, tc.path, timedStreamBody)
@@ -134,11 +137,15 @@ func TestSSEFirstTokenTimeout(t *testing.T) {
 			require.Equal(t, 504, log.StatusCode)
 			require.Nil(t, log.FirstTokenMs)
 			require.Zero(t, log.OutputTokens)
+			body := scrapeMetrics(m)
+			require.Contains(t, body, `reason="first_output_timeout",result="failed",transport="sse"} 1`)
+			require.NotContains(t, body, "aigw_first_output_seconds_count")
 		})
 	}
 }
 
 func TestSSEIdleTimeout(t *testing.T) {
+	m := metrics.New(nil)
 	cfg := config.HTTPConfig{FirstTokenTimeout: 3 * time.Second, StreamIdleTimeout: 150 * time.Millisecond, SSEHeartbeat: 25 * time.Millisecond}
 	srv, logs := timeoutServer(t, "openai", 3000, cfg, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -148,7 +155,7 @@ func TestSSEIdleTimeout(t *testing.T) {
 		case <-r.Context().Done():
 		case <-time.After(3 * time.Second):
 		}
-	})
+	}, captureMetrics(m)...)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	got := timeoutBody(t, timedRequest(t, ctx, srv, "responses", timedStreamBody))
@@ -158,6 +165,9 @@ func TestSSEIdleTimeout(t *testing.T) {
 	log := logs.next(t)
 	require.NotNil(t, log.FirstTokenMs)
 	require.Equal(t, 504, log.StatusCode)
+	body := scrapeMetrics(m)
+	require.Contains(t, body, `reason="idle_timeout",result="failed",transport="sse"} 1`)
+	require.Contains(t, body, `aigw_first_output_seconds_count{model="other",protocol="responses",transport="sse"} 1`)
 }
 
 func TestActiveStreamOutlivesProviderAndWriteTimeout(t *testing.T) {

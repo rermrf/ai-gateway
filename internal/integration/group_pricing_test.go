@@ -153,6 +153,7 @@ func TestPriceChangeDuringRequest(t *testing.T) {
 	balancers := repository.NewLoadBalanceRepository(dao.NewGormLoadBalanceDAO(db))
 	received, release := make(chan struct{}, 1), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-ID", "Provider-A")
 		received <- struct{}{}
 		select {
 		case <-release:
@@ -181,16 +182,17 @@ func TestPriceChangeDuringRequest(t *testing.T) {
 	logs := repository.NewUsageLogRepository(dao.NewGormUsageLogDAO(db))
 	u := usage.NewService(logs, w, rates, keys, l)
 	engine := gin.New()
-	engine.Use(middleware.RequestID())
+	engine.Use(middleware.RequestID(), middleware.Logger(l))
 	cfg := config.DefaultConfig()
 	cfg.BillingSpoolDir = t.TempDir()
 	bills := billing.NewService(repository.NewBillingRepository(dao.NewBillingDAO(db), cfg), u, l)
 	handler.NewOpenAIHandler(g, chat.NewPersistentService(g, w, bills, l, nil, cfg.Responses), keys, l).RegisterRoutes(engine)
+	clientID := strings.Repeat("ReqA", 32)
 	send := func() int {
 		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"alias","messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+raw)
 		req.Header.Set("User-Agent", strings.Repeat("agent", 150))
-		req.Header.Set("X-Request-ID", strings.Repeat("req", 60))
+		req.Header.Set("X-Request-ID", clientID)
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)
 		return rec.Code
@@ -226,7 +228,23 @@ func TestPriceChangeDuringRequest(t *testing.T) {
 	require.NotNil(t, rows[1].SettlementID)
 	require.NotEqual(t, *rows[0].SettlementID, *rows[1].SettlementID)
 	require.Len(t, rows[0].UserAgent, 512)
-	require.Len(t, rows[0].RequestID, 64)
+	require.Equal(t, clientID, rows[0].RequestID)
+	require.Equal(t, clientID, rows[1].RequestID)
+	require.Len(t, rows[0].ExecutionID, 36)
+	require.Len(t, rows[1].ExecutionID, 36)
+	require.NotEqual(t, rows[0].ExecutionID, rows[1].ExecutionID)
+	require.Equal(t, "Provider-A", rows[0].UpstreamRequestID)
+	for _, tc := range []struct {
+		column, value string
+		want          int64
+	}{
+		{"request_id", clientID, 2}, {"request_id", strings.ToLower(clientID), 0},
+		{"execution_id", rows[0].ExecutionID, 1}, {"upstream_request_id", "Provider-A", 2},
+	} {
+		_, n, err := u.ListLogs(ctx, 1, 10, map[string]any{tc.column: tc.value, "user_id": int64(1)})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, n)
+	}
 	require.Equal(t, 0.6, *rows[0].PriceMultiplier)
 	require.Equal(t, 0.18, *rows[0].Cost)
 	require.Equal(t, 1.5, *rows[1].PriceMultiplier)

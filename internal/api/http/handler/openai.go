@@ -16,6 +16,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/lifecycle"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/chat"
 	gatewaysvc "ai-gateway/internal/service/gateway"
@@ -109,17 +110,18 @@ func (h *OpenAIHandler) handleNonStream(c *gin.Context, req *domain.ChatRequest)
 	}
 
 	if resp.NativeBody != nil {
-		c.Data(http.StatusOK, "application/json", resp.NativeBody)
+		writeInferenceJSON(c, resp.NativeBody)
 		return
 	}
 	respBody, err := h.converter.EncodeResponse(resp)
 	if err != nil {
+		metrics.Current(c.Request.Context()).Outcome("failed", "encode_error")
 		h.logger.Error("failed to encode response", logger.Error(err))
 		writeOpenAIError(c, errs.Wrap(errs.CodeInternalError, "Failed to encode response", err))
 		return
 	}
 
-	c.Data(http.StatusOK, "application/json", respBody)
+	writeInferenceJSON(c, respBody)
 }
 
 func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {

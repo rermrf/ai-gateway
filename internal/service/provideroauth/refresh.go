@@ -3,6 +3,7 @@ package provideroauth
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,7 +72,7 @@ func (s *service) acquireRefreshLock(ctx context.Context, providerID int64) (fun
 	}
 }
 
-func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAuthCredential) (*AccessToken, error) {
+func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAuthCredential) (access *AccessToken, refreshErr error) {
 	providerID := initial.ProviderID
 	unlock, err := s.acquireRefreshLock(ctx, providerID)
 	if err != nil {
@@ -128,6 +129,15 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 		return nil, errs.New(errs.CodeProviderUnavailable, "OAuth 凭据已变更或正在刷新，请稍后重试")
 	}
 
+	started := time.Now()
+	defer func() {
+		result := "failed"
+		if refreshErr == nil && access != nil {
+			result = "success"
+		}
+		s.logger.Info("oauth refresh finished", logger.String("channel_id", strconv.FormatInt(providerID, 10)),
+			logger.String("result", result), logger.Duration("duration", time.Since(started)))
+	}()
 	if cred.ProviderType == domain.ProtocolAnthropic {
 		tok, permanent, err := s.requestAnthropicRefreshToken(ctx, client, proxyLabel, refreshToken)
 		if err != nil {

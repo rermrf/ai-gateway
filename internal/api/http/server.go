@@ -3,6 +3,7 @@ package http
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -14,7 +15,9 @@ import (
 	"ai-gateway/internal/api/http/middleware"
 	"ai-gateway/internal/pkg/lifecycle"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/pkg/ratelimit"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 // Server 是 AI 网关的 HTTP 服务器。
@@ -49,10 +52,10 @@ func NewServer(
 
 	// 全局中间件
 	engine.Use(
-		middleware.Recovery(l),
-		middleware.Logger(l),
-		middleware.Cors(),
 		middleware.RequestID(),
+		middleware.Logger(l),
+		middleware.Recovery(l),
+		middleware.Cors(),
 		rejectDrainingInference(drain),
 		handler.InferenceHTTP(cfg.HTTP),
 		middleware.RateLimiter(limiter, l),
@@ -99,6 +102,13 @@ func rejectDrainingInference(drain *lifecycle.Drain) gin.HandlerFunc {
 
 // BeginDrain 标记实例不可再接收新流量，并关闭已有 WebSocket。
 func (s *Server) BeginDrain() { s.drain.Begin() }
+
+// SetTelemetry 在监听前为每个请求设置应用私有的采集器。
+func (s *Server) SetTelemetry(m *metrics.Meter, p *tracing.Provider) {
+	s.server.BaseContext = func(net.Listener) context.Context {
+		return tracing.WithProvider(metrics.WithMeter(context.Background(), m), p)
+	}
+}
 
 // Start 启动 HTTP 服务器。提前构造 server，保证启动期间收到停机信号也能安全关闭。
 func (s *Server) Start() error {

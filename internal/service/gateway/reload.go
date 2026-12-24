@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -142,7 +143,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			continue
 		}
 		quotaKey := providerfactory.SubscriptionKey(p, status)
-		built, err := g.providerFactory.Build(p, status, g.observeQuota(quotaKey))
+		built, err := g.providerFactory.Build(p, status, g.observeQuota(p.ID, quotaKey))
 		if err != nil {
 			g.logger.Warn("skipping provider with invalid configuration",
 				logger.Int64("id", p.ID),
@@ -295,6 +296,9 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 		}
 	}
 
+	if g.discoverChannels && g.meter != nil {
+		g.meter.DiscoverChannels(maps.Keys(activeFingerprints))
+	}
 	g.mu.Lock()
 	g.preferences = preferences
 	g.version = version

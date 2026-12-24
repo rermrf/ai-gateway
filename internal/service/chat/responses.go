@@ -11,6 +11,8 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/wallet"
@@ -92,7 +94,7 @@ func responseRef(req *domain.ChatRequest, meta RequestMeta, model, id string, pe
 		SharedKey: req.Scheduling.SharedKey, StickyHit: req.Scheduling.StickyHit,
 		CapacitySkips: req.Scheduling.CapacitySkips, Failovers: req.Scheduling.Failovers, ScheduleMs: req.Scheduling.ScheduleMs,
 		ResponseID: id, UserID: meta.UserID, APIKeyID: *meta.APIKeyID, Model: model, ActualModel: req.Model,
-		ChannelFingerprint: req.ChannelFingerprint, ChannelID: req.ChannelID, ChannelName: req.ChannelName, RequestID: meta.RequestID,
+		ChannelFingerprint: req.ChannelFingerprint, ChannelID: req.ChannelID, ChannelName: req.ChannelName, ExecutionID: meta.ExecutionID, UpstreamRequestID: meta.UpstreamRequestID, RequestID: meta.RequestID,
 		Pending: pending, NextPoll: now, CreatedAt: now, IsStream: req.Stream,
 	}
 	if meta.Group != nil {
@@ -108,6 +110,9 @@ func (s *service) saveResponse(ctx context.Context, ref *domain.ResponseRef) err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	if ref.Pending {
+		ref.TraceParent = tracing.Parent(ctx)
+	}
 	if err := s.refs.Create(ctx, ref); err != nil {
 		s.logger.Error("failed to persist response ownership", logger.Error(err))
 		return errs.New(errs.CodeInternalError, "Cannot save response metadata")
@@ -137,7 +142,11 @@ func (s *service) trackStream(ctx context.Context, req *domain.ChatRequest, meta
 		if ref == nil {
 			return nil, errs.ErrProviderError
 		}
-		return ref, s.settle(context.WithoutCancel(ctx), *ref, &domain.ChatResponse{Status: "completed", Usage: d.Usage})
+		status := "completed"
+		if d.EventType == "response.incomplete" {
+			status = "incomplete"
+		}
+		return ref, s.settle(context.WithoutCancel(ctx), *ref, &domain.ChatResponse{Status: status, Usage: d.Usage})
 	}
 	return ref, nil
 }
@@ -195,7 +204,7 @@ func (s *service) settle(ctx context.Context, ref domain.ResponseRef, resp *doma
 		SharedKey: ref.SharedKey, StickyHit: ref.StickyHit, CapacitySkips: ref.CapacitySkips,
 		Failovers: ref.Failovers, ScheduleMs: ref.ScheduleMs,
 		UserID: ref.UserID, APIKeyID: &ref.APIKeyID, Model: ref.ActualModel, ChannelID: ref.ChannelID, ChannelName: ref.ChannelName,
-		ClientProtocol: domain.ProtocolResponses, Provider: domain.ProtocolResponses, StatusCode: http.StatusOK, RequestID: ref.RequestID,
+		ClientProtocol: domain.ProtocolResponses, Provider: domain.ProtocolResponses, StatusCode: http.StatusOK, ExecutionID: ref.ExecutionID, UpstreamRequestID: ref.UpstreamRequestID, RequestID: ref.RequestID,
 		CreatedAt: ref.CreatedAt, LatencyMs: int(time.Since(ref.CreatedAt).Milliseconds()), IsStream: &ref.IsStream,
 	}
 	if resp.Usage != nil {
@@ -203,11 +212,33 @@ func (s *service) settle(ctx context.Context, ref domain.ResponseRef, resp *doma
 	}
 	markStatus(log, resp.Status)
 	log.Background = true
-	if err := s.refs.Finish(ctx, ref.ResponseID, func(txCtx context.Context) error {
+	recorded := false
+	m := metrics.From(ctx)
+	ctx, span := tracing.Start(ctx, "responses.settle")
+	tracing.Link(ctx, ref.TraceParent)
+	err := s.refs.Finish(ctx, ref.ResponseID, func(txCtx context.Context) error {
+		recorded = true
 		return s.usageSvc.LogRequest(txCtx, log)
-	}); err != nil {
-		s.logger.Error("failed to record background usage", logger.String("response_id", ref.ResponseID), logger.Error(err))
+	})
+	if err == nil && recorded && resp.Usage != nil {
+		tracing.Tokens(ctx, log.InputTokens, log.OutputTokens)
+	}
+	tracing.Finish(span, err)
+	l := s.logger.With(logger.String("execution_id", ref.ExecutionID), logger.String("request_id", ref.RequestID), logger.String("response_id", ref.ResponseID))
+	l = tracing.Logger(ctx, l)
+	if err != nil {
+		m.Settled("background", "failed")
+		l.Error("failed to record background usage", logger.Error(err))
 		return errs.Wrap(errs.CodeInternalError, "Cannot record background usage", err)
+	}
+	if recorded {
+		m.Settled("background", "committed")
+		result, _ := responseResult(resp.Status)
+		m.Response(result)
+		observeUsage(ctx, log, resp.Usage != nil)
+		l.Info("background response settled", logger.String("result", result))
+	} else {
+		m.Settled("background", "skipped")
 	}
 	return nil
 }

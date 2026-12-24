@@ -5,11 +5,15 @@ import (
 	"errors"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/loadbalancer"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/pkg/redislease"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 type execution struct {
@@ -22,12 +26,16 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 	// 每轮只记一次，包含准入拒绝与上游失败。重试、切换渠道和流式数据块不重复计数。
 	if req.ResponseOperation != domain.CountResponseTokens {
 		g.RecordRequest(ctx, req.Scheduling.UserID)
+		defer func() { metrics.From(ctx).Scheduled(time.Duration(req.Scheduling.ScheduleMs) * time.Millisecond) }()
 	}
 	start := time.Now()
-	if err := g.syncVersion(ctx); err != nil {
+	routeCtx, routeSpan := tracing.Start(ctx, "gateway.route")
+	if err := g.syncVersion(routeCtx); err != nil {
+		tracing.Finish(routeSpan, err)
 		return execution{}, err
 	}
 	plan, err := g.routePlan(req)
+	tracing.Finish(routeSpan, err)
 	if err == nil && g.rates != nil && req.Scheduling.UserID > 0 && req.ResponseOperation != domain.CountResponseTokens {
 		// 路由决定实际计费模型。所有故障转移和后续异步结算共用这份不可变快照。
 		multiplier := 1.0
@@ -37,7 +45,9 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 		if !domain.ValidPriceMultiplier(multiplier) {
 			return execution{}, errs.New(errs.CodeInternalError, "分组计费配置无效")
 		}
-		rate, priceErr := g.rates.Resolve(ctx, plan.model)
+		priceCtx, priceSpan := tracing.Start(ctx, "gateway.pricing")
+		rate, priceErr := g.rates.Resolve(priceCtx, plan.model)
+		tracing.Finish(priceSpan, priceErr)
 		if priceErr != nil {
 			g.logger.Error("cannot resolve request pricing", logger.Error(priceErr))
 			return execution{}, errs.New(errs.CodeInternalError, "暂时无法获取模型价格")
@@ -59,7 +69,9 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 	base := *req
 	var lastErr error
 	for i := 0; i < maxLBFailoverAttempts; i++ {
-		slot, err := g.admit(ctx, &base, plan, &state)
+		admitCtx, admitSpan := tracing.Start(ctx, "gateway.admission")
+		slot, err := g.admit(admitCtx, &base, plan, &state)
+		tracing.Finish(admitSpan, err)
 		req.Scheduling = base.Scheduling
 		if err != nil {
 			if lastErr != nil && ctx.Err() == nil && !requestLimitHit(err) && !errors.Is(err, errs.ErrSchedulerUnavailable) {
@@ -67,6 +79,10 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 			}
 			copyRouteMeta(req, &base)
 			return execution{}, err
+		}
+		// 保留渠道租约的取消信号。上游调用与准入是同一轮生成下的独立阶段。
+		if admitSpan.SpanContext().IsValid() {
+			slot.ctx = trace.ContextWithSpan(slot.ctx, trace.SpanFromContext(ctx))
 		}
 		base.Scheduling.Failovers = i
 		base.Scheduling.SharedKey = ""
@@ -103,7 +119,10 @@ func (g *gatewayService) executeAttempt(ctx context.Context, slot admission, req
 			g.release(slot.lease)
 		}
 	}()
-	if err = g.prepareNodeRequest(req, slot.node, model); err != nil {
+	_, convertSpan := tracing.Start(ctx, "gateway.convert")
+	err = g.prepareNodeRequest(req, slot.node, model)
+	tracing.Finish(convertSpan, err)
+	if err != nil {
 		return result, err, false
 	}
 	if stream {

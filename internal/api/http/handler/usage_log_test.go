@@ -47,6 +47,45 @@ func TestPersonalUsageScope(t *testing.T) {
 	}
 }
 
+func TestUsageIDFiltersRespectVisibility(t *testing.T) {
+	userSvc := usagemocks.NewMockService(gomock.NewController(t))
+	userHandler := UserHandler{usageSvc: userSvc, logger: logger.NewNopLogger()}
+	userID := int64(7)
+	userSvc.EXPECT().ListLogs(gomock.Any(), 1, 20, map[string]any{
+		"user_id": int64(7), "request_id": "client-request", "execution_id": "execution-id",
+	}).Return([]*domain.UsageLog{{ExecutionID: "execution-id", UpstreamRequestID: "private-upstream-id"}}, int64(1), nil)
+	userRec := httptest.NewRecorder()
+	userCtx, _ := gin.CreateTestContext(userRec)
+	userCtx.Request = httptest.NewRequest(http.MethodGet,
+		"/api/user/usage-logs?requestId=client-request&executionId=execution-id", nil)
+	userCtx.Set(string(middleware.UserIDKey), userID)
+	userHandler.ListMyUsageLogs(userCtx)
+	require.Equal(t, http.StatusOK, userRec.Code)
+	require.Contains(t, userRec.Body.String(), "execution-id")
+	require.NotContains(t, userRec.Body.String(), "private-upstream-id")
+
+	adminSvc := usagemocks.NewMockService(gomock.NewController(t))
+	adminHandler := AdminHandler{usageSvc: adminSvc, logger: logger.NewNopLogger()}
+	adminSvc.EXPECT().ListLogs(gomock.Any(), 1, 20, map[string]any{
+		"request_id": "client-request", "execution_id": "execution-id", "upstream_request_id": "upstream-id",
+	}).Return([]*domain.UsageLog{{UpstreamRequestID: "upstream-id"}}, int64(1), nil)
+	adminRec := httptest.NewRecorder()
+	adminCtx, _ := gin.CreateTestContext(adminRec)
+	adminCtx.Request = httptest.NewRequest(http.MethodGet,
+		"/api/admin/usage-logs?requestId=client-request&executionId=execution-id&upstreamRequestId=upstream-id", nil)
+	adminHandler.ListUsageLogs(adminCtx)
+	require.Equal(t, http.StatusOK, adminRec.Code)
+	require.Contains(t, adminRec.Body.String(), "upstream-id")
+
+	deniedRec := httptest.NewRecorder()
+	deniedCtx, _ := gin.CreateTestContext(deniedRec)
+	deniedCtx.Request = httptest.NewRequest(http.MethodGet,
+		"/api/user/usage-logs?upstreamRequestId=upstream-id", nil)
+	deniedCtx.Set(string(middleware.UserIDKey), userID)
+	userHandler.ListMyUsageLogs(deniedCtx)
+	require.Equal(t, http.StatusBadRequest, deniedRec.Code)
+}
+
 func TestPersonalCacheSummaryAndLog(t *testing.T) {
 	svc := usagemocks.NewMockService(gomock.NewController(t))
 	h := UserHandler{usageSvc: svc, logger: logger.NewNopLogger()}

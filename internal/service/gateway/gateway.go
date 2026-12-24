@@ -20,6 +20,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/loadbalancer"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/pkg/redislease"
 	"ai-gateway/internal/pkg/retry"
 	"ai-gateway/internal/pkg/upstreamproxy"
@@ -86,23 +87,25 @@ func officialClientRequiredError(providerType string) error {
 
 type gatewayService struct {
 	*traffic.Meter
-	rates           modelrate.Service
-	toolPrices      map[string]float64
-	tables          map[int64]*routeTable
-	store           *scheduling.Store
-	scheduler       config.SchedulerConfig
-	preferences     *domain.SchedulingSettings
-	scheduleRepo    repository.SchedulingRepository
-	reloadMu        sync.Mutex
-	version         string
-	resync          atomic.Bool
-	publishPending  bool
-	retryPending    bool
-	providerRepo    repository.ProviderRepository
-	routingRuleRepo repository.RoutingRuleRepository
-	loadBalanceRepo repository.LoadBalanceRepository
-	oauthSvc        provideroauth.Service
-	providerFactory *providerfactory.Factory
+	meter            *metrics.Meter
+	discoverChannels bool
+	rates            modelrate.Service
+	toolPrices       map[string]float64
+	tables           map[int64]*routeTable
+	store            *scheduling.Store
+	scheduler        config.SchedulerConfig
+	preferences      *domain.SchedulingSettings
+	scheduleRepo     repository.SchedulingRepository
+	reloadMu         sync.Mutex
+	version          string
+	resync           atomic.Bool
+	publishPending   bool
+	retryPending     bool
+	providerRepo     repository.ProviderRepository
+	routingRuleRepo  repository.RoutingRuleRepository
+	loadBalanceRepo  repository.LoadBalanceRepository
+	oauthSvc         provideroauth.Service
+	providerFactory  *providerfactory.Factory
 
 	mu           sync.RWMutex             // 保护配置数据的读写锁
 	providers    map[string]*providerNode // 名称 -> 供应商
@@ -200,6 +203,23 @@ func NewManagedGateway(
 	scheduleRepo repository.SchedulingRepository,
 	rates modelrate.Service,
 ) ManagedGateway {
+	return NewMonitoredGateway(providerRepo, routingRuleRepo, loadBalanceRepo, oauthSvc, proxyMgr, l, cfg, rdb, scheduleRepo, rates, nil)
+}
+
+// NewMonitoredGateway 与 HTTP 入口共用同一份有界指标目录。
+func NewMonitoredGateway(
+	providerRepo repository.ProviderRepository,
+	routingRuleRepo repository.RoutingRuleRepository,
+	loadBalanceRepo repository.LoadBalanceRepository,
+	oauthSvc provideroauth.Service,
+	proxyMgr *upstreamproxy.Manager,
+	l logger.Logger,
+	cfg *config.Config,
+	rdb redis.Cmdable,
+	scheduleRepo repository.SchedulingRepository,
+	rates modelrate.Service,
+	m *metrics.Meter,
+) ManagedGateway {
 	scheduler := cfg.Scheduler
 	if scheduler.Concurrency.LeaseTTL == 0 {
 		scheduler = config.DefaultScheduler()
@@ -208,23 +228,25 @@ func NewManagedGateway(
 		proxyMgr = upstreamproxy.NewDefaultManager()
 	}
 	g := &gatewayService{
-		Meter:           traffic.NewMeter(rdb, l),
-		rates:           rates,
-		toolPrices:      maps.Clone(cfg.ResponsesToolPrices),
-		store:           scheduling.New(rdb, scheduler),
-		scheduler:       scheduler,
-		scheduleRepo:    scheduleRepo,
-		httpConfig:      cfg.HTTP,
-		providerRepo:    providerRepo,
-		routingRuleRepo: routingRuleRepo,
-		loadBalanceRepo: loadBalanceRepo,
-		oauthSvc:        oauthSvc,
-		providerFactory: providerfactory.New(proxyMgr, oauthSvc, l),
-		providers:       make(map[string]*providerNode),
-		typeDefaults:    make(map[string]string),
-		health:          newChannelHealthTracker(),
-		proxyMgr:        proxyMgr,
-		logger:          l.With(logger.String("service", "gateway")),
+		meter:            m,
+		discoverChannels: cfg.Monitoring.DiscoverChannels && len(cfg.MetricsChannels) == 0,
+		Meter:            traffic.NewMeter(rdb, l),
+		rates:            rates,
+		toolPrices:       maps.Clone(cfg.ResponsesToolPrices),
+		store:            scheduling.New(rdb, scheduler),
+		scheduler:        scheduler,
+		scheduleRepo:     scheduleRepo,
+		httpConfig:       cfg.HTTP,
+		providerRepo:     providerRepo,
+		routingRuleRepo:  routingRuleRepo,
+		loadBalanceRepo:  loadBalanceRepo,
+		oauthSvc:         oauthSvc,
+		providerFactory:  providerfactory.New(proxyMgr, oauthSvc, l),
+		providers:        make(map[string]*providerNode),
+		typeDefaults:     make(map[string]string),
+		health:           newChannelHealthTracker(),
+		proxyMgr:         proxyMgr,
+		logger:           l.With(logger.String("service", "gateway")),
 	}
 
 	if oauthSvc != nil {
@@ -540,9 +562,28 @@ func (g *gatewayService) executeChat(
 	if requiresSingleExecution(req) {
 		cfg.MaxAttempts = 1
 	}
+	repeated := false
 	err := retry.Do(callCtx, cfg, func() error {
+		ctx, attempt := metrics.NewAttempt(callCtx, provider.Name(), provider.channelID, req.Scheduling.Failovers > 0, repeated)
+		repeated = true
 		var e error
-		resp, e = provider.Chat(callCtx, req)
+		resp, e = provider.Chat(ctx, req)
+		reason := "completed"
+		if e != nil {
+			reason = "provider_error"
+		} else if resp != nil {
+			switch resp.Status {
+			case "failed":
+				reason = "upstream_error"
+			case "cancelled":
+				reason = "upstream_cancelled"
+			case "incomplete":
+				reason = "incomplete"
+			case "queued", "in_progress":
+				reason = "accepted"
+			}
+		}
+		attempt.Finish(reason)
 		return e
 	})
 

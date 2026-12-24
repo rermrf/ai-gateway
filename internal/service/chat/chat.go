@@ -11,6 +11,8 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/usage"
@@ -19,20 +21,22 @@ import (
 
 // RequestMeta 表示本次请求的上下文信息（由 API 层采集）。
 type RequestMeta struct {
-	Limits         domain.ConcurrencyLimits `json:"-"`
-	Group          *domain.ProviderGroup    `json:"-"`
-	ThreadID       string                   `json:"-"`
-	SessionID      string                   `json:"-"`
-	AllowedModels  []string
-	ClientProtocol string
-	StartedAt      time.Time
-	APIKeyName     string
-	APIKeyMasked   string
-	UserID         int64
-	APIKeyID       *int64
-	RequestID      string
-	ClientIP       string
-	UserAgent      string
+	Limits            domain.ConcurrencyLimits `json:"-"`
+	Group             *domain.ProviderGroup    `json:"-"`
+	ThreadID          string                   `json:"-"`
+	SessionID         string                   `json:"-"`
+	AllowedModels     []string
+	ClientProtocol    string
+	StartedAt         time.Time
+	APIKeyName        string
+	APIKeyMasked      string
+	UserID            int64
+	APIKeyID          *int64
+	ExecutionID       string
+	UpstreamRequestID string
+	RequestID         string
+	ClientIP          string
+	UserAgent         string
 }
 
 // Service 统一封装 Chat + 计费/用量记录。
@@ -71,7 +75,7 @@ func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.Usa
 		ClientProtocol: meta.ClientProtocol,
 		CreatedAt:      meta.StartedAt, UserID: meta.UserID, APIKeyID: meta.APIKeyID,
 		APIKeyName: meta.APIKeyName, APIKeyMasked: meta.APIKeyMasked,
-		RequestID: meta.RequestID, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent,
+		ExecutionID: meta.ExecutionID, RequestID: meta.RequestID, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent,
 		Model: req.Model, IsStream: &stream, StatusCode: http.StatusOK,
 	}
 	if meta.Group != nil {
@@ -108,7 +112,8 @@ func setUsage(log *domain.UsageLog, u *domain.TokenUsage) {
 	log.CachedTokens, log.CacheWriteTokens = u.CachedTokens, u.CacheWriteTokens
 }
 
-func (s *service) recordFailure(log *domain.UsageLog, err error) {
+func (s *service) recordFailure(ctx context.Context, log *domain.UsageLog, err error) {
+	observeFailure(ctx, err)
 	status := http.StatusInternalServerError
 	var appErr *errs.AppError
 	if errors.Is(err, context.Canceled) {
@@ -139,59 +144,77 @@ func (s *service) recordFailure(log *domain.UsageLog, err error) {
 	if status == httpStatusClientClosed {
 		log.ErrorMessage = "客户端断开连接"
 	}
-	_ = s.record(log)
+	_ = s.record(ctx, log)
 }
 
 func (s *service) Chat(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (*domain.ChatResponse, error) {
+	ctx, x := observeStart(ctx, req, meta, false)
+	meta.ExecutionID = metrics.Current(ctx).ID()
 	log := meta.newLog(req, false)
 	model := req.Model
 	if err := s.prepare(ctx, req, meta); err != nil {
-		s.recordFailure(log, err)
+		s.recordFailure(ctx, log, err)
 		return nil, err
 	}
 	resp, err := s.gw.Chat(ctx, req)
 	setRoute(log, req)
+	meta.UpstreamRequestID = x.UpstreamID()
+	log.UpstreamRequestID = meta.UpstreamRequestID
 	if err != nil {
-		s.recordFailure(log, err)
+		s.recordFailure(ctx, log, err)
 		return nil, err
 	}
 	log.Provider = resp.Provider
 	if resp.Usage != nil {
 		setUsage(log, resp.Usage)
 	}
+	if x != nil && !req.Background {
+		if resp.Usage != nil {
+			tracing.Tokens(ctx, log.InputTokens, log.OutputTokens)
+		}
+		observeUsage(ctx, log, resp.Usage != nil)
+	}
 	if req.StoreResponse {
 		ref := responseRef(req, meta, model, resp.ID, req.Background)
 		if err := s.saveResponse(ctx, ref); err != nil {
-			s.recordFailure(log, err)
+			s.recordFailure(ctx, log, err)
 			return nil, err
 		}
 		if req.Background {
 			if !pending(resp.Status) {
 				if err := s.settle(context.WithoutCancel(ctx), *ref, resp); err != nil {
+					x.Outcome("failed", "settlement")
 					return nil, err
 				}
 			}
+			x.Outcome("accepted", "accepted")
 			return resp, nil
 		}
 	}
 	markStatus(log, resp.Status)
-	if err := s.record(log); err != nil {
+	if err := s.record(ctx, log); err != nil {
+		x.Outcome("failed", "billing_persist")
 		return nil, err
 	}
+	x.Outcome(responseResult(resp.Status))
 	return resp, nil
 }
 
 func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) (<-chan domain.StreamDelta, string, error) {
+	ctx, x := observeStart(ctx, req, meta, true)
+	meta.ExecutionID = metrics.Current(ctx).ID()
 	log := meta.newLog(req, true)
 	model := req.Model
 	if err := s.prepare(ctx, req, meta); err != nil {
-		s.recordFailure(log, err)
+		s.recordFailure(ctx, log, err)
 		return nil, "", err
 	}
 	in, provider, err := s.gw.ChatStream(ctx, req)
 	setRoute(log, req)
+	meta.UpstreamRequestID = x.UpstreamID()
+	log.UpstreamRequestID = meta.UpstreamRequestID
 	if err != nil {
-		s.recordFailure(log, err)
+		s.recordFailure(ctx, log, err)
 		return nil, "", err
 	}
 	log.Provider = provider
@@ -201,17 +224,25 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 		defer close(out)
 		var tracked *domain.ResponseRef
 		recorded := false
+		reported := false
+		var lastOutput time.Time
+		defer func() {
+			if x != nil && tracked == nil && !req.Background {
+				observeUsage(ctx, log, reported)
+			}
+		}()
 		defer func() {
 			if tracked == nil && !recorded {
 				// 客户端断开时仍结算已到达缓冲区的最终用量，不等待新的上游数据。
 				if log.StatusCode == httpStatusClientClosed {
 					for range len(in) {
 						if d := <-in; d.Usage != nil {
+							reported = true
 							setUsage(log, d.Usage)
 						}
 					}
 				}
-				_ = s.record(log)
+				_ = s.record(ctx, log)
 			}
 		}()
 		for {
@@ -223,34 +254,45 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if !ok {
 					if ctx.Err() != nil {
 						log.StatusCode = httpStatusClientClosed
-					} else if responses {
+					} else {
 						log.StatusCode = http.StatusBadGateway
 						log.ErrorMessage = "上游流提前结束"
 					}
 					return
 				}
 				text := delta.Content != nil && (delta.Content.Text != "" || delta.Content.Thinking != "")
-				if log.FirstTokenMs == nil && (delta.HasOutput || text || len(delta.ToolCalls) > 0) {
+				if delta.HasOutput || text || len(delta.ToolCalls) > 0 {
+					lastOutput = time.Now()
+				}
+				if log.FirstTokenMs == nil && !lastOutput.IsZero() {
 					first := int(time.Since(log.CreatedAt).Milliseconds())
 					log.FirstTokenMs = &first
+					x.First()
 				}
 				if req.StoreResponse {
 					var err error
 					tracked, err = s.trackStream(ctx, req, meta, model, tracked, delta)
 					if err != nil {
-						delta = domain.StreamDelta{Type: "error", Usage: delta.Usage}
+						delta = domain.StreamDelta{Type: "error", FailureReason: "response_storage", Usage: delta.Usage}
 					}
 				}
 				if delta.Usage != nil {
+					reported = true
 					setUsage(log, delta.Usage)
+					if !req.Background {
+						tracing.Tokens(ctx, log.InputTokens, log.OutputTokens)
+					}
 				} else if text && !responses {
 					log.OutputTokens++
 				}
 				// 普通流必须先持久化最终用量，再向下游交付结束事件。
+				if delta.Type == "done" && reported && !req.Background {
+					x.StreamSpeed(log.OutputTokens, lastOutput)
+				}
 				if delta.Type == "done" && tracked == nil {
 					recorded = true
-					if err := s.record(log); err != nil {
-						delta = domain.StreamDelta{Type: "error"}
+					if err := s.record(ctx, log); err != nil {
+						delta = domain.StreamDelta{Type: "error", FailureReason: "billing_persist"}
 					}
 				}
 				select {
@@ -262,6 +304,9 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if delta.Type == "error" {
 					log.StatusCode = http.StatusBadGateway
 					log.ErrorMessage = "上游流式请求失败"
+					if delta.FailureReason == "early_eof" {
+						log.ErrorMessage = "上游流提前结束"
+					}
 					if delta.LeaseLost {
 						log.StatusCode = http.StatusServiceUnavailable
 						log.ErrorMessage = "渠道并发租约已失效"
@@ -288,7 +333,9 @@ func (s *service) preflight(ctx context.Context, userID int64) error {
 	if s.walletSvc == nil {
 		return nil
 	}
+	ctx, span := tracing.Start(ctx, "gateway.balance")
 	has, err := s.walletSvc.HasBalance(ctx, userID)
+	tracing.Finish(span, err)
 	if err != nil {
 		return errs.Wrap(errs.CodeInternalError, "Failed to check balance", err)
 	}
@@ -300,7 +347,7 @@ func (s *service) preflight(ctx context.Context, userID int64) error {
 
 const httpStatusClientClosed = 499
 
-func (s *service) record(log *domain.UsageLog) error {
+func (s *service) record(parent context.Context, log *domain.UsageLog) error {
 	if log.UserID <= 0 {
 		return nil
 	}
@@ -309,10 +356,10 @@ func (s *service) record(log *domain.UsageLog) error {
 		log.ErrorMessage = "客户端断开连接"
 	}
 	write := func(log *domain.UsageLog) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
 		defer cancel()
 		if err := s.usageSvc.LogRequest(ctx, log); err != nil {
-			s.logger.Error("failed to settle request", logger.String("requestId", log.RequestID),
+			s.logger.Error("failed to settle request", logger.String("execution_id", log.ExecutionID), logger.String("request_id", log.RequestID),
 				logger.Int64("userId", log.UserID), logger.Int64("providerGroupId", log.ProviderGroupID),
 				logger.String("model", log.Model), logger.Error(err))
 			return errs.New(errs.CodeInternalError, "无法保存计费任务")

@@ -10,6 +10,8 @@ import (
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 // PollPendingResponses 只领取并处理一批。领取和幂等结算仍由数据库协调多个网关实例。
@@ -28,7 +30,10 @@ func (s *service) PollPendingResponses(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			result := "success"
+			defer func() { metrics.From(ctx).Item("response_poll", result) }()
 			if err := s.pollOne(ctx, ref); err != nil {
+				result = "failed"
 				failures[i] = fmt.Errorf("poll response %s: %w", ref.ResponseID, err)
 			}
 		}()
@@ -41,10 +46,13 @@ func (s *service) PollPendingResponses(ctx context.Context) error {
 }
 
 func (s *service) pollOne(ctx context.Context, ref domain.ResponseRef) (err error) {
+	ctx, span := tracing.Start(ctx, "responses.poll")
+	tracing.Link(ctx, ref.TraceParent)
+	defer func() { tracing.Finish(span, err) }()
 	// 调度器的 recover 不能跨 goroutine，单个上游异常不能影响同批其他任务。
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			s.logger.Error("response poll panicked", logger.String("response_id", ref.ResponseID), logger.String("stack", string(debug.Stack())))
+			tracing.Logger(ctx, s.logger).Error("response poll panicked", logger.String("response_id", ref.ResponseID), logger.String("stack", string(debug.Stack())))
 			err = fmt.Errorf("response poll panicked (%T)", recovered)
 		}
 	}()

@@ -9,11 +9,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"go.opentelemetry.io/otel/trace"
 
 	"ai-gateway/internal/api/http/middleware"
 	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 const maxSocketBytes = 16 << 20
@@ -41,6 +44,9 @@ func (h *OpenAIHandler) responsesSocket(c *gin.Context) {
 	if err != nil {
 		return
 	}
+	connectionID := uuid.NewString()
+	c.Set("connection_id", connectionID)
+	c.Set("websocket_upgraded", true)
 	defer func() { _ = conn.Close() }()
 	if h.drain != nil {
 		unregister, accepted := h.drain.Register(func() {
@@ -87,7 +93,7 @@ func (h *OpenAIHandler) responsesSocket(c *gin.Context) {
 				return
 			}
 			first = false
-			if err := h.socketTurn(ctx, c, conn, body, &history); err != nil {
+			if err := h.socketTurn(ctx, c, conn, body, &history, connectionID); err != nil {
 				if writeSocketError(conn, err) != nil {
 					return
 				}
@@ -125,7 +131,7 @@ func writeSocketError(conn *websocket.Conn, err error) error {
 	return conn.WriteJSON(gin.H{"type": "error", "status": app.HTTPStatus(), "error": gin.H{"type": app.APIErrorType(), "message": app.Message}})
 }
 
-func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *websocket.Conn, body []byte, history *socketHistory) error {
+func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *websocket.Conn, body []byte, history *socketHistory, connectionID string) error {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil || string(fields["type"]) != `"response.create"` {
 		return errs.New(errs.CodeInvalidRequest, "Expected response.create")
@@ -251,6 +257,19 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 	meta := chatRequestMeta(c, domain.ProtocolResponses)
 	meta.RequestID = uuid.NewString()
 	meta.StartedAt = time.Now()
+	// 独立采样每轮生成，避免长连接共用一个巨大 trace。
+	parent := tracing.Parent(ctx)
+	ctx, turn := tracing.Start(ctx, "gateway.websocket.turn", trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindServer))
+	defer turn.End()
+	tracing.Link(ctx, parent)
+	ctx = metrics.Start(ctx, h.logger, meta.RequestID, "websocket", connectionID, meta.StartedAt)
+	x := metrics.Current(ctx)
+	defer x.Finish()
+	defer func() {
+		if writeErr != nil {
+			x.Outcome("failed", "write_error")
+		}
+	}()
 	ch, _, err := h.chatSvc.ChatStream(ctx, req, meta)
 	if err != nil {
 		return err
@@ -262,10 +281,15 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 	for {
 		select {
 		case <-ctx.Done():
+			x.Outcome("cancelled", "client_cancelled")
 			return ctx.Err()
 		case d, ok := <-ch:
 			if !ok {
+				x.Outcome("failed", "early_eof")
 				return errs.ErrProviderError
+			}
+			if d.Type == "done" || d.Type == "error" {
+				streamOutcome(x, d)
 			}
 			if converted != nil {
 				converted.WriteDelta(d)

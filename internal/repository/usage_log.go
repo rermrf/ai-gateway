@@ -81,6 +81,8 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 		StatusCode:        log.StatusCode,
 		ClientIP:          log.ClientIP,
 		UserAgent:         log.UserAgent,
+		ExecutionID:       log.ExecutionID,
+		UpstreamRequestID: log.UpstreamRequestID,
 		RequestID:         log.RequestID,
 		CreatedAt:         log.CreatedAt,
 	}
@@ -131,6 +133,8 @@ func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
 		StatusCode:        log.StatusCode,
 		ClientIP:          log.ClientIP,
 		UserAgent:         log.UserAgent,
+		ExecutionID:       log.ExecutionID,
+		UpstreamRequestID: log.UpstreamRequestID,
 		RequestID:         log.RequestID,
 		CreatedAt:         log.CreatedAt,
 	}

@@ -28,7 +28,10 @@ type ResponseRef struct {
 	ChannelID          int64                 `gorm:"not null"`
 	ChannelName        string                `gorm:"size:64"`
 	ChannelFingerprint string                `gorm:"size:64;not null"`
-	RequestID          string                `gorm:"size:64"`
+	TraceParent        string                `gorm:"size:55" json:"-"`
+	ExecutionID        string                `gorm:"size:36"`
+	UpstreamRequestID  string                `gorm:"size:128"`
+	RequestID          string                `gorm:"size:128"`
 	IsStream           bool                  `gorm:"not null"`
 	Pending            bool                  `gorm:"index:idx_response_poll;not null"`
 	NextPoll           time.Time             `gorm:"index:idx_response_poll;not null"`
@@ -40,7 +43,7 @@ type ResponseRefDAO struct{ db *gorm.DB }
 func NewResponseRefDAO(db *gorm.DB) *ResponseRefDAO { return &ResponseRefDAO{db: db} }
 
 func (d *ResponseRefDAO) Create(ctx context.Context, r *ResponseRef) error {
-	r.RequestID = auditText(r.RequestID, 64)
+	r.RequestID = auditText(r.RequestID, 128)
 	return d.db.WithContext(ctx).Create(r).Error
 }
 

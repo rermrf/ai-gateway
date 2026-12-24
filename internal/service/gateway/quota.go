@@ -18,8 +18,9 @@ func subscriptionKey(p domain.Provider, st *domain.ProviderOAuthStatus) string {
 	return providerfactory.SubscriptionKey(p, st)
 }
 
-func (g *gatewayService) observeQuota(key string) func(context.Context, domain.SubscriptionQuota) {
+func (g *gatewayService) observeQuota(id int64, key string) func(context.Context, domain.SubscriptionQuota) {
 	return func(ctx context.Context, q domain.SubscriptionQuota) {
+		g.meter.ObserveQuota(id, q)
 		if err := g.store.SaveQuota(ctx, key, q); err != nil && ctx.Err() == nil {
 			g.logger.Warn("failed to share subscription quota", logger.Error(err))
 		}

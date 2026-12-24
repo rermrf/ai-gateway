@@ -10,6 +10,8 @@ import (
 
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 // InferenceHTTP 将服务器配置传给三种协议的处理器，不影响管理后台等普通 HTTP 路由。
@@ -74,6 +76,8 @@ func streamError(d domain.StreamDelta) string {
 
 // 一次请求只由一个协程写 SSE，避免心跳与 JSON 分片交错。注释帧不进入计费和首 token 统计。
 func serveSSE(c *gin.Context, ch <-chan domain.StreamDelta, init func(*sseWriter) func(domain.StreamDelta)) {
+	x := metrics.Current(c.Request.Context())
+	_, span := tracing.Start(c.Request.Context(), "gateway.sse.delivery")
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("X-Accel-Buffering", "no")
@@ -85,6 +89,20 @@ func serveSSE(c *gin.Context, ch <-chan domain.StreamDelta, init func(*sseWriter
 		ctl = http.NewResponseController(wrapped.Unwrap())
 	}
 	writer := &sseWriter{c: c}
+	flushedTerminal := false
+	defer func() {
+		if writer.err != nil {
+			tracing.End(span, "write_error", true)
+			x.Outcome("failed", "write_error")
+		} else if c.Request.Context().Err() != nil {
+			tracing.End(span, "cancelled", false)
+		} else if flushedTerminal {
+			// 写出错误帧也可能成功，生成结果由 gateway.generation 单独记录。
+			tracing.End(span, "written", false)
+		} else {
+			span.End()
+		}
+	}()
 	write := init(writer)
 	timer := time.NewTimer(cfg.SSEHeartbeat)
 	defer timer.Stop()
@@ -92,7 +110,7 @@ func serveSSE(c *gin.Context, ch <-chan domain.StreamDelta, init func(*sseWriter
 	for writer.err == nil {
 		// 工具参数可能被转换器暂存，没有下行数据时仍须按时发送心跳。
 		if size := c.Writer.Size(); size != lastSize {
-			if ctl.Flush() != nil {
+			if writer.err = ctl.Flush(); writer.err != nil {
 				return
 			}
 			timer.Reset(cfg.SSEHeartbeat)
@@ -101,6 +119,7 @@ func serveSSE(c *gin.Context, ch <-chan domain.StreamDelta, init func(*sseWriter
 		_ = ctl.SetWriteDeadline(time.Time{})
 		select {
 		case <-c.Request.Context().Done():
+			x.Outcome("cancelled", "client_cancelled")
 			return
 		case <-timer.C:
 			_ = ctl.SetWriteDeadline(time.Now().Add(cfg.WriteTimeout))
@@ -108,11 +127,15 @@ func serveSSE(c *gin.Context, ch <-chan domain.StreamDelta, init func(*sseWriter
 		case d, ok := <-ch:
 			_ = ctl.SetWriteDeadline(time.Now().Add(cfg.WriteTimeout))
 			if !ok {
-				d = domain.StreamDelta{Type: "error"}
+				d = domain.StreamDelta{Type: "error", FailureReason: "early_eof"}
 			}
 			write(d)
 			if d.Type == "done" || d.Type == "error" {
-				_ = ctl.Flush()
+				streamOutcome(x, d)
+				if writer.err == nil {
+					writer.err = ctl.Flush()
+					flushedTerminal = writer.err == nil
+				}
 				return
 			}
 		}

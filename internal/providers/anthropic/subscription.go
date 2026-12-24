@@ -16,6 +16,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/providers/native"
 )
 
@@ -271,7 +272,7 @@ func (p *Provider) doSubscriptionRequest(
 		p.setSubscriptionHeaders(httpReq, cred, req, body != nil, streamAccept)
 
 		quotaStarted := time.Now()
-		resp, err := c.Do(httpReq)
+		resp, err := metrics.Do(&c, httpReq)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil, context.Canceled

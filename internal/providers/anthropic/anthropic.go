@@ -258,6 +258,9 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 			send(domain.StreamDelta{Type: "error", FinishReason: domain.FinishReasonError})
 			return
 		case "message_delta":
+			if event.Usage != nil {
+				initialUsage = mergeUsage(initialUsage, event.Usage)
+			}
 			if event.Delta != nil && event.Delta.StopReason != "" {
 				delta := domain.StreamDelta{
 					Type:         "done",
@@ -267,14 +270,20 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 				if initialUsage != nil {
 					delta.Usage = initialUsage.tokens()
 				}
-				if event.Usage != nil {
-					delta.Usage = mergeUsage(initialUsage, event.Usage).tokens()
-				}
 				send(delta)
 				return
 			}
 
 		case "message_stop":
+			// 部分兼容上游只发送 message_stop，不带 stop_reason。
+			done := domain.StreamDelta{Type: "done", FinishReason: domain.FinishReasonStop}
+			if toolIndex > 0 {
+				done.FinishReason = domain.FinishReasonToolCalls
+			}
+			if initialUsage != nil {
+				done.Usage = initialUsage.tokens()
+			}
+			send(done)
 			return
 		}
 	}

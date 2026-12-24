@@ -6,6 +6,7 @@ import "time"
 type BillingTask struct {
 	ID            string     `json:"id"`
 	UserID        int64      `json:"userId"`
+	ExecutionID   string     `json:"executionId,omitempty"`
 	RequestID     string     `json:"requestId"`
 	Model         string     `json:"model"`
 	Attempts      int        `json:"attempts"`

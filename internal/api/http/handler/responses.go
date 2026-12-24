@@ -12,6 +12,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 )
 
 // Responses 处理 POST /v1/responses，与 Chat 共用授权、路由、余额检查和用量记录。
@@ -65,11 +66,12 @@ func (h *OpenAIHandler) runResponse(c *gin.Context, op domain.ResponseOperation)
 	}
 	data, err := converter.EncodeResponsesResponse(req, resp)
 	if err != nil {
+		metrics.Current(c.Request.Context()).Outcome("failed", "encode_error")
 		h.logger.Error("failed to encode Responses response", logger.Error(err))
 		writeOpenAIError(c, errs.New(errs.CodeInternalError, "Failed to encode response"))
 		return
 	}
-	c.Data(http.StatusOK, "application/json", data)
+	writeInferenceJSON(c, data)
 }
 
 func streamResponses(c *gin.Context, req *domain.ChatRequest, ch <-chan domain.StreamDelta) {

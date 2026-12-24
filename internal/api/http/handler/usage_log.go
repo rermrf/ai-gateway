@@ -12,6 +12,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/service/usage"
 )
 
@@ -66,6 +67,15 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 			filters[column] = value
 		}
 	}
+	for key, column := range map[string]string{"requestId": "request_id", "executionId": "execution_id", "upstreamRequestId": "upstream_request_id"} {
+		if id := strings.TrimSpace(c.Query(key)); id != "" {
+			if !metrics.SafeID(id) || (key == "executionId" && len(id) > 36) || (owner != nil && key == "upstreamRequestId") {
+				ginx.Fail(c, errs.CodeInvalidParameter, "无效的 "+key)
+				return
+			}
+			filters[column] = id
+		}
+	}
 	for _, key := range []string{"from", "to"} {
 		if value := c.Query(key); value != "" {
 			timestamp, err := time.Parse(time.RFC3339, value)
@@ -100,6 +110,11 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 	}
 	rows := make([]logRow, len(logs))
 	for i, row := range logs {
+		if owner != nil {
+			safe := *row
+			safe.UpstreamRequestID = ""
+			row = &safe
+		}
 		tokens := row.CacheStats()
 		rows[i] = logRow{row, tokens.ContextTokens, tokens.CacheInputTokens}
 	}

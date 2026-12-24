@@ -16,6 +16,7 @@ import (
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/tracing"
 	"ai-gateway/internal/repository/dao"
 )
 
@@ -34,23 +35,28 @@ type billingRepository struct {
 }
 
 func NewBillingRepository(d *dao.BillingDAO, cfg *config.Config) BillingRepository {
+	return &billingRepository{BillingDAO: d, dir: billingDirectory(cfg)}
+}
+
+func billingDirectory(cfg *config.Config) string {
 	dir := cfg.BillingSpoolDir
 	if dir == "" {
 		dir = "data/billing"
 	}
-	return &billingRepository{BillingDAO: d, dir: dir}
+	return dir
 }
 
 // 内部报价和共享账号标识不会随公开的 UsageLog 序列化，补偿必须单独保存。
 type billingSnapshot struct {
-	Log       domain.UsageLog       `json:"log"`
-	Pricing   *domain.PriceSnapshot `json:"pricing"`
-	SharedKey string                `json:"sharedKey"`
+	TraceParent string                `json:"traceParent,omitempty"`
+	Log         domain.UsageLog       `json:"log"`
+	Pricing     *domain.PriceSnapshot `json:"pricing"`
+	SharedKey   string                `json:"sharedKey"`
 }
 
 func (r *billingRepository) insert(ctx context.Context, id string, log *domain.UsageLog, raw []byte) error {
 	now := time.Now().Truncate(time.Millisecond)
-	return r.Insert(ctx, &dao.BillingTask{ID: id, UserID: log.UserID, RequestID: log.RequestID, Model: log.Model,
+	return r.Insert(ctx, &dao.BillingTask{ID: id, UserID: log.UserID, ExecutionID: log.ExecutionID, RequestID: log.RequestID, Model: log.Model,
 		CreatedAt: now, NextAttemptAt: &now, Payload: string(raw)})
 }
 
@@ -59,7 +65,7 @@ func (r *billingRepository) Enqueue(ctx context.Context, id string, log *domain.
 	if len(id) != 36 || uuid.Validate(id) != nil || log.Pricing == nil || !log.Billable() {
 		return false, errs.ErrInvalidParameter
 	}
-	raw, err := json.Marshal(billingSnapshot{Log: *log, Pricing: log.Pricing, SharedKey: log.SharedKey})
+	raw, err := json.Marshal(billingSnapshot{TraceParent: tracing.Parent(ctx), Log: *log, Pricing: log.Pricing, SharedKey: log.SharedKey})
 	if err != nil {
 		return false, err
 	}
@@ -149,6 +155,7 @@ func (r *billingRepository) Settle(ctx context.Context, id string, manual bool, 
 		if snap.Pricing == nil || !snap.Log.Billable() {
 			return errors.New("invalid billing snapshot")
 		}
+		tracing.Link(tx, snap.TraceParent)
 		snap.Log.SettlementID = &id
 		snap.Log.Pricing = snap.Pricing
 		snap.Log.SharedKey = snap.SharedKey
@@ -167,7 +174,7 @@ func (r *billingRepository) List(ctx context.Context, offset, limit int) ([]doma
 	}
 	out := make([]domain.BillingTask, len(rows))
 	for i, row := range rows {
-		out[i] = domain.BillingTask{ID: row.ID, UserID: row.UserID, RequestID: row.RequestID, Model: row.Model,
+		out[i] = domain.BillingTask{ID: row.ID, UserID: row.UserID, ExecutionID: row.ExecutionID, RequestID: row.RequestID, Model: row.Model,
 			Attempts: row.Attempts, LastError: row.LastError, NextAttemptAt: row.NextAttemptAt, CreatedAt: row.CreatedAt}
 	}
 	return out, total, nil
