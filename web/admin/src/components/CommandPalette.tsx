@@ -2,17 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { LogOut, Monitor, Moon, Search, Sun } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+
+import type { NavItem } from '@/lib/navigation'
 import { useTheme } from '@/contexts/theme'
 import { useAuth } from '@/contexts/AuthContext'
 import { Kbd } from '@/components/ui/kbd'
+import { useModalFocus } from '@/lib/useModalFocus'
 import { cn } from '@/lib/utils'
 
-export interface PaletteNavItem {
-    path: string
-    label: string
+export interface PaletteNavItem extends NavItem {
     group: string
-    keywords?: string
-    icon: LucideIcon
 }
 
 interface PaletteEntry {
@@ -36,6 +35,7 @@ export function CommandPalette({
     navItems: PaletteNavItem[]
     currentPath: string
 }) {
+    const dialogRef = useModalFocus<HTMLDivElement>(open)
     const navigate = useNavigate()
     const { mode, setMode } = useTheme()
     const { logout } = useAuth()
@@ -43,15 +43,13 @@ export function CommandPalette({
     const [selectedIndex, setSelectedIndex] = useState(0)
     const inputRef = useRef<HTMLInputElement>(null)
 
+    const activeRef = useRef<HTMLButtonElement>(null)
     const entries = useMemo<PaletteEntry[]>(() => {
-        const q = query.trim().toLowerCase()
+        const q = query.trim().toLowerCase().replace(/\s+/g, '')
+        const matches = (text: string) => text.toLowerCase().replace(/\s+/g, '').includes(q)
         const navEntries: PaletteEntry[] = navItems
-            .filter((item) => {
-                if (!q) return true
-                return `${item.label} ${item.group} ${item.path} ${item.keywords ?? ''}`
-                    .toLowerCase()
-                    .includes(q)
-            })
+            .filter(item => matches([item.label, item.group, item.path, item.keywords].join(' ')))
+            .sort((a, b) => Number(matches(b.label)) - Number(matches(a.label)))
             .map((item) => ({
                 id: `nav:${item.path}`,
                 group: '页面导航',
@@ -116,10 +114,7 @@ export function CommandPalette({
         ]
 
         const filteredActions = actionDefs.filter((act) => {
-            if (!q) return true
-            return `${act.label} ${act.hint ?? ''} theme dark light 主题 深色 浅色 退出`
-                .toLowerCase()
-                .includes(q)
+            return matches([act.label, act.hint, act.id, act.id.startsWith('theme:') ? '主题' : ''].join(' '))
         })
 
         return [...navEntries, ...filteredActions]
@@ -128,14 +123,13 @@ export function CommandPalette({
     const activeIndex = entries.length === 0 ? 0 : Math.min(selectedIndex, entries.length - 1)
 
     useEffect(() => {
-        if (!open) return
-        const id = window.requestAnimationFrame(() => inputRef.current?.focus())
-        return () => window.cancelAnimationFrame(id)
-    }, [open])
+        activeRef.current?.scrollIntoView({ block: 'nearest' })
+    }, [activeIndex, query])
 
     useEffect(() => {
         if (!open) return
         const onKeyDown = (event: KeyboardEvent) => {
+            if (event.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape') {
                 event.preventDefault()
                 onClose()
@@ -147,7 +141,7 @@ export function CommandPalette({
                 setSelectedIndex((prev) =>
                     entries.length ? (prev - 1 + entries.length) % entries.length : 0,
                 )
-            } else if (event.key === 'Enter' && entries[activeIndex]) {
+            } else if (event.key === 'Enter' && event.target === inputRef.current && entries[activeIndex]) {
                 event.preventDefault()
                 entries[activeIndex].run()
             }
@@ -168,6 +162,7 @@ export function CommandPalette({
             role="presentation"
         >
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label="快捷命令面板"
@@ -178,7 +173,13 @@ export function CommandPalette({
                     <Search className="h-4 w-4 shrink-0 text-tx-3" />
                     <input
                         ref={inputRef}
+                        data-initial-focus
                         type="text"
+                        aria-label="搜索页面和操作"
+                        role="combobox"
+                        aria-expanded="true"
+                        aria-controls="palette-options"
+                        aria-activedescendant={entries.length ? 'command-' + activeIndex : undefined}
                         value={query}
                         onChange={(event) => {
                             setQuery(event.target.value)
@@ -190,7 +191,7 @@ export function CommandPalette({
                     <Kbd>esc</Kbd>
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                <div role="listbox" id="palette-options" aria-label="搜索结果" className="min-h-0 flex-1 overflow-y-auto p-2">
                     {entries.length === 0 ? (
                         <div className="py-10 text-center text-[13px] text-tx-3">
                             没有匹配的功能或页面
@@ -213,7 +214,12 @@ export function CommandPalette({
                                                 <button
                                                     key={entry.id}
                                                     type="button"
-                                                    onMouseEnter={() => setSelectedIndex(idx)}
+                                                    role="option"
+                                                    id={'command-' + idx}
+                                                    ref={selected ? activeRef : undefined}
+                                                    aria-selected={selected}
+                                                    tabIndex={-1}
+                                                    onMouseMove={() => setSelectedIndex(idx)}
                                                     onClick={entry.run}
                                                     className={cn(
                                                         'flex w-full items-center gap-3 rounded-[11px] px-3 py-2.5 text-left transition-colors duration-fast',

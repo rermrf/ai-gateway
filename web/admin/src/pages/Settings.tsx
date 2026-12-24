@@ -6,16 +6,11 @@ import {
     Activity,
     AlertCircle,
     CheckCircle2,
-    Coins,
-    Globe,
     Info,
-    KeyRound,
     Monitor,
     Moon,
-    Palette,
     ShieldCheck,
     Sun,
-    User as UserIcon,
     Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -34,31 +29,15 @@ import { Monogram, PageHeader } from '@/components/ui/empty-state'
 import { Input, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { settingsSections } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
-
-type SettingsTab = 'profile' | 'password' | 'appearance' | 'scheduler' | 'proxy' | 'models' | 'about'
-
-const SECTIONS: Array<{
-    id: SettingsTab
-    label: string
-    icon: typeof UserIcon
-    adminOnly?: boolean
-}> = [
-    { id: 'scheduler', label: '粘性会话与调度', icon: Activity, adminOnly: true },
-    { id: 'profile', label: '个人资料', icon: UserIcon },
-    { id: 'password', label: '安全与密码', icon: KeyRound },
-    { id: 'appearance', label: '外观偏好', icon: Palette },
-    { id: 'proxy', label: '全局代理', icon: Globe, adminOnly: true },
-    { id: 'models', label: '模型及费率', icon: Coins },
-    { id: 'about', label: '关于系统', icon: Info },
-]
 
 export function Settings() {
     const { user, updateUser } = useAuth()
     const [params, setParams] = useSearchParams()
 
     const isAdmin = user?.role === 'admin'
-    const visibleSections = SECTIONS.filter((sec) => !sec.adminOnly || isAdmin)
+    const visibleSections = settingsSections(isAdmin)
     const activeTab = visibleSections.find((sec) => sec.id === params.get('tab'))?.id ?? 'profile'
 
     const activeSection = useRef<HTMLButtonElement>(null)
@@ -70,11 +49,20 @@ export function Settings() {
         }
     }, [activeTab, isAdmin])
 
+    if (activeTab === 'models') {
+        return (
+            <div className="space-y-4">
+                <PageHeader title="模型价格" description="查看可用模型，按密钥所在分组比较输入和输出单价。" />
+                <ModelPricingList />
+            </div>
+        )
+    }
+
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="系统设置"
-                description={isAdmin ? "管理粘性会话、渠道调度、全局代理和个人偏好。" : "管理个人资料、登录密码、界面外观和模型参考定价。"}
+                description={isAdmin ? "管理个人偏好、渠道调度与全局代理。" : "管理个人资料、登录密码与界面外观。"}
             />
 
             <div className="flex flex-col gap-5 md:flex-row md:items-start">
@@ -120,7 +108,6 @@ export function Settings() {
                     {activeTab === 'password' && <PasswordSettings />}
                     {activeTab === 'appearance' && <AppearanceSettings />}
                     {activeTab === 'proxy' && isAdmin && <GlobalProxySettingsPanel />}
-                    {activeTab === 'models' && <ModelPricingList />}
                     {activeTab === 'about' && <AboutSection />}
                 </div>
             </div>

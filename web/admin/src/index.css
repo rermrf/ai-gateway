@@ -182,7 +182,7 @@
   .catalog-price-line .catalog-amounts:where(.bg-surface-2 *) { padding-inline: 0.75rem; }
 }
 
-@media (max-width: 767px) {
+@container workspace (max-width: 959px) {
   .rate-coverage-table, .rate-coverage-table tbody { display: block; }
   .rate-coverage-table thead { display: none; }
   .rate-coverage-table tr {
@@ -204,7 +204,7 @@
 }
 
 .key-capacity-table :is(td, th) { padding-inline: 0.625rem; }
-@media (max-width: 767px) {
+@container workspace (max-width: 959px) {
   .key-capacity-table, .key-capacity-table tbody { display: block; }
   .key-capacity-table thead { display: none; }
   .key-capacity-table tr {
@@ -221,4 +221,209 @@
   .key-capacity-table .mobile-key-label { display: block; margin-bottom: 0.25rem; }
   .key-capacity-table .key-value:not(:has(button)) { text-align: right; }
   .key-capacity-table .key-value:has(button) { grid-column: 1 / -1; }
+}
+
+.workspace { container: workspace / inline-size; }
+@container workspace (min-width: 890px) {
+  .dashboard-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container workspace (max-width: 889px) {
+  .dashboard-metrics > :last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+  .dashboard-metrics > :last-child > :first-child { gap: 0.5rem; }
+  .dashboard-metrics > :last-child > :not(:first-child) { margin: 0; }
+  .dashboard-metrics > :last-child > :last-child { margin-left: auto; }
+}
+@container workspace (max-width: 469px) {
+  .trend-header [role="radiogroup"] { display: flex; width: 100%; }
+  .trend-header [role="radio"] { flex: 1 1 auto; }
+}
+@container workspace (min-width: 850px) {
+  .dashboard-grid { grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr); }
+}
+
+@media (min-width: 1024px) and (max-height: 840px) {
+  .sidebar-nav > div + div { margin-top: 0.25rem; }
+  .sidebar-nav .sidebar-link + .sidebar-link { margin-top: 0; }
+  .sidebar-link { height: 32px; }
+}
+@media (min-width: 1024px) and (max-height: 780px) {
+  .sidebar-nav > div + div { margin-top: 0.125rem; }
+  .sidebar-nav > div > button { height: 21px; }
+  .sidebar-nav .sidebar-link { height: 30px; margin-top: 0; }
+}
+
+@layer components {
+  .list-toolbar {
+    @apply flex flex-wrap items-center justify-between gap-3 border-b border-line p-3.5 sm:px-5;
+  }
+}
+
+.log-filter-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(6rem, 0.6fr) auto;
+}
+.log-filter-grid input { min-width: 0; }
+@container workspace (max-width: 750px) {
+  .log-filter-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr); }
+  .log-filter-grid > div { grid-column: 1 / -1; justify-content: end; }
+  .monitor-views { display: grid; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .monitor-views > button { padding-inline: 2px; }
+}
+@container workspace (min-width: 751px) {
+  .monitor-views { display: inline-grid; grid-template-columns: repeat(8, auto); width: auto; }
+  .monitor-views > button { padding-inline: 1rem; }
+}
+@container workspace (max-width: 440px) {
+  .list-toolbar > [role="radiogroup"] { width: 100%; }
+  .list-toolbar > [role="radiogroup"] button { flex: 1 1 auto; padding-inline: 0.35rem; gap: 0.25rem; }
+  .log-filter-grid input { padding-inline: 0.5rem; }
+  .dashboard-metrics p:last-child { white-space: normal; overflow-wrap: anywhere; }
+}
+@container workspace (max-width: 350px) {
+  .list-toolbar > [role="radiogroup"]:has(button:nth-child(4)) { display: grid; grid-template-columns: repeat(2, 1fr); }
+}
+
+.provider-table :is(td, th), .log-table :is(td, th), .users-table :is(td, th) { padding-inline: 0.75rem; }
+.provider-table .row-title { min-width: 210px; max-width: 288px; }
+.provider-table .row-title > div { gap: 0.5rem; }
+.provider-table .row-title > div > div { overflow-wrap: anywhere; }
+.provider-table .row-actions, .users-table .row-actions { white-space: nowrap; }
+.users-table .user-email { max-width: 13rem; white-space: normal; overflow-wrap: anywhere; }
+
+/* 列表随内容区宽度切换，侧栏展开时同样能直接操作每一行。 */
+@container workspace (max-width: 959px) {
+  .responsive-table, .responsive-table tbody, .log-table, .log-table tbody { display: block; }
+  .responsive-table thead, .log-table thead { display: none; }
+  .responsive-table tr, .log-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    align-items: center;
+    padding: 1rem;
+  }
+  .responsive-table td, .log-table td {
+    min-width: 0;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .responsive-table td[data-label], .log-table td[data-label] { text-align: left; }
+  :is(.responsive-table, .log-table) td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font: 400 11.5px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    color: rgb(var(--tx3));
+  }
+  .responsive-table .row-title {
+    grid-area: 1 / 1 / 2 / -1;
+    min-width: 0;
+    max-width: none;
+    padding-right: 5rem;
+  }
+  .responsive-table .row-status { grid-area: 1 / 2; justify-self: end; }
+  .responsive-table .row-actions { grid-column: 1 / -1; }
+  .responsive-table .row-actions > div { flex-wrap: wrap; justify-content: end; }
+  .provider-table .row-status > div { align-items: end; }
+  .provider-table td:nth-child(2) { grid-area: 2 / 1; }
+  .provider-table td:nth-child(3) { grid-area: 3 / 1; }
+  .provider-table td:nth-child(3) .truncate { max-width: 100%; }
+  .provider-table td[data-label] { grid-area: 2 / 2 / 4; align-self: start; }
+  .users-table tr, .usageleaderboard-table tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .users-table .row-status { grid-area: 1 / 3; }
+  .users-table .user-email { grid-column: 1 / 3; max-width: none; }
+  .users-table td:nth-child(3) { justify-self: end; }
+  .usageleaderboard-table td:first-child { grid-area: 1 / 3; justify-self: end; }
+  .usageleaderboard-table td:last-child { grid-column: 1 / -1; display: flex; justify-content: space-between; }
+  .log-table tr { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+  .log-table td:first-child { grid-area: 2 / 1 / 3 / 3; }
+  .log-table td:nth-child(2) { grid-area: 2 / 2 / 3 / -1; justify-self: end; max-width: 85%; text-align: right; }
+  .log-table td:nth-child(2) > div:first-child { justify-content: end; }
+  .log-table td:nth-child(3) { grid-area: 1 / 1 / 2 / -1; }
+  .log-table td:nth-child(3) > div:first-child { max-width: calc(100% - 5.5rem); }
+  .log-table td:nth-child(3) > div:last-child { flex-wrap: wrap; padding-right: 1.875rem; }
+  .log-table td:nth-child(8) { grid-area: 1 / -2; align-self: start; text-align: right; padding-right: 1.875rem; }
+  .log-table td:last-child { grid-area: 1 / -2; align-self: start; justify-self: end; margin-top: -0.25rem; }
+  .log-table td[data-label] { grid-row: 3; font-size: 11.5px; align-self: start; }
+  .log-table td[data-label]:nth-child(7) { text-align: right; }
+}
+
+@container workspace (min-width: 960px) {
+  .metric-table :is(td, th) { padding-inline: 0.75rem; }
+  .log-table td:nth-child(2) > div { max-width: 10rem; }
+  .log-table .log-route { flex-wrap: wrap; max-width: 22rem; }
+  .log-table :is(td, th):last-child { padding-left: 0; }
+  .key-capacity-table :is(td, th) { padding-inline: 0.5rem; }
+  .key-capacity-table .key-actions > div { flex-wrap: nowrap; }
+}
+@container workspace (min-width: 960px) and (max-width: 1120px) {
+  .log-table :is(td, th), .provider-table :is(td, th) { padding-inline: 0.5rem; }
+  .log-table .log-route { max-width: 14rem; }
+  .log-table td:nth-child(2) > div { max-width: 9rem; }
+  .provider-table td:nth-child(3) .truncate { max-width: 164px; }
+}
+@container workspace (max-width: 580px) {
+  .page-header:has(> div:nth-child(2) > :only-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem;
+  }
+  .page-header:has(> div:nth-child(2) > :only-child) > div:first-child { display: contents; }
+  .page-header p { grid-area: 2 / 1 / 3 / -1; margin-top: 0; }
+}
+
+@container workspace (max-width: 959px) {
+  .metric-table tr { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+  .metric-table .row-status { grid-area: 1 / 2 / 2 / -1; padding-right: 1.5rem; }
+  .metric-table .row-title { padding-right: 0; }
+  .metric-table tr:has(.row-status) .row-title { padding-right: 7rem; }
+  .metric-table .row-detail { grid-area: 1 / -2; place-self: start end; }
+}
+
+@container workspace (min-width: 640px) and (max-width: 959px) {
+  .responsive-table:not(.metric-table) tbody, .key-capacity-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .responsive-table:not(.metric-table) tr:nth-child(odd), .key-capacity-table tr:nth-child(odd) { border-right: 1px solid var(--line); }
+  .metric-table tr { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .log-table tr { grid-template-columns: minmax(0, 1.2fr) repeat(4, minmax(0, 1fr)); }
+  .log-table td:first-child { grid-area: 2 / 1; }
+  .log-table td:nth-child(2) { grid-area: 1 / 4; justify-self: start; text-align: left; max-width: 100%; }
+  .log-table td:nth-child(3) { grid-column: 1 / 4; }
+
+  .log-table td[data-label] { grid-row: 2; }
+}
+@container workspace (min-width: 960px) and (max-width: 1120px) {
+  .key-capacity-table :is(td, th) { padding-inline: 0.375rem; }
+  .key-capacity-table td:nth-last-child(2) { max-width: 6.5rem; white-space: normal; }
+  .key-capacity-table .key-value { max-width: 6.5rem; white-space: normal; overflow-wrap: anywhere; }
+}
+@container workspace (max-width: 343px) {
+  :is(.dashboard-header, .monitor-header, .trend-header) [role="radio"] { padding-inline: 6px; }
+  .log-filter-grid button { padding-inline: 10px; }
+}
+
+@container workspace (max-width: 959px) {
+  .log-table .log-cache > div { text-align: left; }
+  .log-table .log-cache > div > span { justify-content: start; }
+}
+@container workspace (max-width: 460px) {
+  .log-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .log-table td:first-child { grid-column: 1; }
+  .log-table td:nth-child(2) { max-width: 100%; }
+  .log-table td[data-label] { grid-row: auto; }
+  .log-table td[data-label]:nth-child(5) { text-align: right; }
+  .log-table .log-cache > div > span { justify-content: end; }
+}
+@container workspace (min-width: 960px) and (max-width: 1170px) {
+  .log-table :is(td, th), .metric-table :is(td, th) { padding-inline: 0.375rem; }
+  .log-table td:nth-child(3) { max-width: 11rem; }
+  .log-table td:nth-child(2) > div { max-width: 7rem; }
+  .metric-table .row-title { white-space: normal; overflow-wrap: anywhere; max-width: 9rem; }
 }
