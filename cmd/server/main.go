@@ -13,6 +13,8 @@ import (
 	"ai-gateway/cmd/server/ioc"
 	"ai-gateway/config"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 func main() {
@@ -69,12 +71,37 @@ func main() {
 		}
 	}
 
+	if endpoint, ok := os.LookupEnv("MONITORING_PROMETHEUS_URL"); ok {
+		cfg.Monitoring.PrometheusURL = endpoint
+	}
+	if endpoint, ok := os.LookupEnv("MONITORING_TEMPO_URL"); ok {
+		cfg.Monitoring.TempoURL = endpoint
+	}
+	if endpoint, ok := os.LookupEnv("MONITORING_LOKI_URL"); ok {
+		cfg.Monitoring.LokiURL = endpoint
+	}
+	if addr, ok := os.LookupEnv("METRICS_ADDR"); ok {
+		cfg.MetricsAddr = addr
+	}
+	if endpoint, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"); ok {
+		cfg.Tracing.Endpoint = endpoint
+	}
+	if endpoint, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"); ok {
+		cfg.Log.Endpoint = endpoint
+	}
 	app, err := ioc.InitApp(cfg)
 	if err != nil {
 		panic("failed to init app: " + err.Error())
 	}
 
 	l := app.Logger
+	flushLogs := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := app.Logs.Shutdown(ctx); err != nil {
+			l.Warn("log shutdown incomplete")
+		}
+	}
 
 	l.Info("starting ai-gateway",
 		logger.String("addr", cfg.HTTP.Addr),
@@ -83,8 +110,23 @@ func main() {
 
 	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	runCtx = metrics.WithMeter(runCtx, app.Metrics)
+	runCtx = tracing.WithProvider(runCtx, app.Tracing)
+	app.HTTPServer.SetTelemetry(app.Metrics, app.Tracing)
+	var monitor *http.Server
+	if app.Metrics != nil {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", app.Metrics.Handler())
+		monitor = &http.Server{Addr: cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+		go func() {
+			if err := monitor.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				l.Error("metrics listener unavailable", logger.Error(err))
+			}
+		}()
+	}
 	if err := app.Scheduler.Start(runCtx); err != nil {
 		l.Error("scheduler startup failed", logger.Error(err))
+		flushLogs()
 		os.Exit(1)
 	}
 
@@ -109,9 +151,21 @@ func main() {
 	if err := app.Scheduler.Shutdown(ctx); err != nil {
 		l.Error("scheduler shutdown failed", logger.Error(err))
 	}
+	if monitor != nil {
+		if err := monitor.Shutdown(ctx); err != nil {
+			l.Warn("metrics shutdown failed", logger.Error(err))
+		}
+	}
+	flushCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := app.Tracing.Shutdown(flushCtx); err != nil {
+		l.Warn("trace shutdown incomplete")
+	}
+	finish()
 	if serveErr != nil && serveErr != http.ErrServerClosed {
 		l.Error("http server failed", logger.Error(serveErr))
+		flushLogs()
 		os.Exit(1)
 	}
 	l.Info("server exited")
+	flushLogs()
 }

@@ -2,16 +2,18 @@
 package ioc
 
 import (
-	"ai-gateway/config"
-	"ai-gateway/internal/pkg/logger"
 	"os"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"ai-gateway/config"
+	"ai-gateway/internal/pkg/logexport"
+	"ai-gateway/internal/pkg/logger"
 )
 
 // InitLogger 初始化日志记录器。
-func InitLogger(cfg *config.Config) logger.Logger {
+func InitLogger(cfg *config.Config, logs *logexport.Provider) logger.Logger {
 	jsonFormat := cfg.Log.Format == "json"
 
 	var zapLevel zapcore.Level
@@ -56,8 +58,10 @@ func InitLogger(cfg *config.Config) logger.Logger {
 		zapLevel,
 	)
 
+	if logs != nil {
+		core = zapcore.NewTee(core, logs.Core(zapLevel))
+	}
 	l := zap.New(core, zap.AddCaller(), zap.AddCallerSkip(1))
 
 	return logger.NewZapLogger(l)
-
 }

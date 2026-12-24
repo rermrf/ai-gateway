@@ -10,10 +10,11 @@ import (
 
 	"ai-gateway/config"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 )
 
 // InitRedis 初始化 Redis 客户端。
-func InitRedis(cfg *config.Config, l logger.Logger) (redis.Cmdable, error) {
+func InitRedis(cfg *config.Config, l logger.Logger, m *metrics.Meter) (redis.Cmdable, error) {
 	// 如果未配置 Redis 地址，且未启用限流，则返回 nil
 	if cfg.Redis.Addr == "" {
 		if cfg.RateLimit.Enabled {
@@ -34,6 +35,10 @@ func InitRedis(cfg *config.Config, l logger.Logger) (redis.Cmdable, error) {
 		PoolSize:              10,
 		MinIdleConns:          5,
 	})
+
+	if m != nil || cfg.Tracing.Endpoint != "" {
+		rdb.AddHook(metrics.RedisHook{Meter: m})
+	}
 
 	// 测试连接
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

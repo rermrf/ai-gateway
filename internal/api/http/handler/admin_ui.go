@@ -22,7 +22,7 @@ func registerAdminUI(engine *gin.Engine, root string) {
 	for _, path := range []string{
 		"/", "/login", "/register", "/oauth/callback", "/settings",
 		"/providers", "/provider-groups", "/oauth-credentials", "/routing-rules", "/load-balance", "/model-rates",
-		"/api-keys", "/usage-logs", "/admin/api-keys", "/admin/users", "/admin/audit-logs", "/admin/leaderboard",
+		"/api-keys", "/usage-logs", "/admin/api-keys", "/admin/users", "/admin/monitoring", "/admin/audit-logs", "/admin/leaderboard",
 	} {
 		engine.GET(path, func(c *gin.Context) {
 			c.Header("Cache-Control", "no-cache")

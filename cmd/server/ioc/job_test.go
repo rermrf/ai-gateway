@@ -47,6 +47,25 @@ type billingStub struct {
 
 func (s billingStub) Recover(context.Context) error { close(s.recovered); return nil }
 
+func TestBacklogJobRequiresMetricsListener(t *testing.T) {
+	cfg := config.DefaultConfig()
+	backlog := job.NewBacklogJob(nil)
+	entries := func() []job.Entry {
+		return provideJobs(nil, nil, nil, nil, nil, nil, backlog, cfg)
+	}
+	require.Nil(t, provideMeter(cfg))
+	without := entries()
+	cfg.MetricsAddr = "127.0.0.1:9090"
+	require.NotNil(t, provideMeter(cfg))
+	with := entries()
+	require.Len(t, with, len(without)+1)
+	snapshot := with[len(with)-1]
+	require.Same(t, backlog, snapshot.Job)
+	require.True(t, snapshot.Options.Enabled)
+	require.True(t, snapshot.Options.RunOnStart)
+	require.Equal(t, 15*time.Second, snapshot.Options.Interval)
+}
+
 func TestRegisteredJobs(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Jobs.ResponsePoll.Interval = time.Hour
@@ -64,6 +83,7 @@ func TestRegisteredJobs(t *testing.T) {
 		job.NewUsageSnapshotJob(usage.NewSnapshotService(nil, nil, cfg)),
 		job.NewSubscriptionQuotaJob(quotaSvc),
 		job.NewBillingJob(billingSvc),
+		nil,
 		cfg,
 	)
 	require.Len(t, entries, 6)

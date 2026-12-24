@@ -13,11 +13,12 @@ import (
 
 	"ai-gateway/config"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/repository/dao"
 )
 
 // InitDB 根据配置初始化 GORM 数据库连接。
-func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
+func InitDB(cfg *config.Config, l logger.Logger, m *metrics.Meter) (*gorm.DB, error) {
 	// 从配置构建 DSN
 	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=%s&parseTime=True&loc=Local",
 		cfg.MySQL.User,
@@ -84,11 +85,17 @@ func InitDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
 	}
 	if password != "" {
 		// 独立输出到启动日志，避免 log.level=error 时丢失唯一一次初始密码提示。
-		startup := InitLogger(&config.Config{Log: config.LogConfig{Level: "warn", Format: cfg.Log.Format}})
+		startup := InitLogger(&config.Config{Log: config.LogConfig{Level: "warn", Format: cfg.Log.Format}}, nil)
 		startup.Warn("已创建初始管理员，请立即登录并在「设置 → 修改密码」中更改密码",
 			logger.String("username", "admin"),
 			logger.String("initial_admin_password", password),
 		)
+	}
+
+	if m != nil || cfg.Tracing.Endpoint != "" {
+		if err := db.Use(metrics.GORMPlugin{Meter: m}); err != nil {
+			return nil, fmt.Errorf("注册 GORM 采集插件失败: %w", err)
+		}
 	}
 
 	l.Info("database initialized",

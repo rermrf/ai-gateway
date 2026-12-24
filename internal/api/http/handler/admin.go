@@ -20,6 +20,7 @@ import (
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
+	"ai-gateway/internal/service/monitoring"
 	"ai-gateway/internal/service/provider"
 	"ai-gateway/internal/service/providergroup"
 	"ai-gateway/internal/service/provideroauth"
@@ -32,6 +33,7 @@ import (
 
 // AdminHandler 处理管理后台 API 请求。
 type AdminHandler struct {
+	monitoring       *monitoring.Service
 	catalog          catalog.Service
 	groups           providergroup.Service
 	jwtAuth          gin.HandlerFunc
@@ -97,6 +99,16 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	}
 	g.Use(middleware.RequireAdmin())
 
+	if h.monitoring != nil {
+		g.GET("/monitoring/live", h.liveMetrics)
+		g.GET("/monitoring/summary", monitoringWindow(h.monitoring.Summary))
+		g.GET("/monitoring/alerts", monitoringWindow(h.monitoring.Alerts))
+		g.GET("/monitoring/traces", h.traces)
+		g.GET("/monitoring/traces/:traceId", h.traceDetail)
+		g.GET("/monitoring/models", monitoringWindow(h.monitoring.Models))
+		g.GET("/monitoring/channels", h.channelQuality)
+		g.GET("/monitoring/channels/:id", h.channelQuality)
+	}
 	if h.groups != nil {
 		h.registerProviderGroups(g)
 	}

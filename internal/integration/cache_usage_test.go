@@ -72,4 +72,8 @@ func TestCacheUsageAggregates(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1080, global.CacheInputTokens)
 	require.EqualValues(t, 240, global.CacheReadTokens)
+	models, err := dao.NewMonitoringDAO(db).Models(ctx, at, at.Add(time.Second))
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	require.Equal(t, global.CacheStats, models[0].CacheStats)
 }

@@ -18,7 +18,7 @@ func TestAdminSchedulerDeepLink(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "assets", "app.js"), []byte("script"), 0600))
 	engine := gin.New()
 	registerAdminUI(engine, root)
-	for _, path := range []string{"/provider-groups", "/settings?tab=scheduler", "/load-balance?edit=1", "/admin/users", "/assets/app.js", "/admin/assets/app.js", "/api/admin/not-found"} {
+	for _, path := range []string{"/provider-groups", "/settings?tab=scheduler", "/load-balance?edit=1", "/admin/users", "/admin/monitoring", "/assets/app.js", "/admin/assets/app.js", "/api/admin/not-found"} {
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		switch path {

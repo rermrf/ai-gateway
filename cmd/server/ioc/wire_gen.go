@@ -12,12 +12,16 @@ import (
 	"ai-gateway/internal/api/http/handler"
 	"ai-gateway/internal/ioc"
 	"ai-gateway/internal/job"
+	"ai-gateway/internal/pkg/logexport"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/pkg/ratelimit"
+	"ai-gateway/internal/pkg/tracing"
 	"ai-gateway/internal/pkg/upstreamproxy"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/cache"
 	"ai-gateway/internal/repository/dao"
+	"ai-gateway/internal/repository/monitoring"
 	"ai-gateway/internal/service/apikey"
 	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/billing"
@@ -26,6 +30,7 @@ import (
 	"ai-gateway/internal/service/gateway"
 	"ai-gateway/internal/service/loadbalance"
 	"ai-gateway/internal/service/modelrate"
+	monitoring2 "ai-gateway/internal/service/monitoring"
 	"ai-gateway/internal/service/oauth/linuxdo"
 	"ai-gateway/internal/service/provider"
 	"ai-gateway/internal/service/providergroup"
@@ -46,13 +51,18 @@ import (
 
 // InitApp 初始化应用（Wire 生成实现位于 wire_gen.go）。
 func InitApp(cfg *config.Config) (*App, error) {
-	logger := provideLogger(cfg)
-	db, err := provideDB(cfg, logger)
+	meter := provideMeter(cfg)
+	logexportProvider, err := provideLogs(cfg, meter)
+	if err != nil {
+		return nil, err
+	}
+	logger := provideLogger(cfg, logexportProvider)
+	db, err := provideDB(cfg, logger, meter)
 	if err != nil {
 		return nil, err
 	}
 	providerDAO := dao.NewGormProviderDAO(db)
-	cmdable, err := provideRedis(cfg, logger)
+	cmdable, err := provideRedis(cfg, logger, meter)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +88,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	modelRateCache := provideModelRateCache(cmdable)
 	modelRateRepository := repository.NewModelRateRepository(modelRateDAO, modelRateCache)
 	modelrateService := modelrate.NewServiceWithProxy(modelRateRepository, manager, logger)
-	managedGateway := gateway.NewManagedGateway(providerRepository, routingRuleRepository, loadBalanceRepository, service, manager, logger, cfg, cmdable, schedulingRepository, modelrateService)
+	managedGateway := gateway.NewMonitoredGateway(providerRepository, routingRuleRepository, loadBalanceRepository, service, manager, logger, cfg, cmdable, schedulingRepository, modelrateService, meter)
 	walletDAO := dao.NewGormWalletDAO(db)
 	walletRepository := repository.NewWalletRepository(walletDAO)
 	walletService := wallet.NewService(walletRepository, logger)
@@ -106,13 +116,20 @@ func InitApp(cfg *config.Config) (*App, error) {
 	usageSnapshotJob := job.NewUsageSnapshotJob(snapshotService)
 	subscriptionQuotaJob := job.NewSubscriptionQuotaJob(managedGateway)
 	billingJob := job.NewBillingJob(billingService)
-	v := provideJobs(responsePollJob, responseCleanupJob, providerOAuthRefreshJob, usageSnapshotJob, subscriptionQuotaJob, billingJob, cfg)
+	backlogDAO := dao.NewBacklogDAO(db)
+	backlogRepository := repository.NewBacklogRepository(backlogDAO, cfg)
+	backlogService := billing.NewBacklogService(backlogRepository)
+	backlogJob := job.NewBacklogJob(backlogService)
+	v := provideJobs(responsePollJob, responseCleanupJob, providerOAuthRefreshJob, usageSnapshotJob, subscriptionQuotaJob, billingJob, backlogJob, cfg)
 	scheduler := job.NewScheduler(v, logger)
 	chatService := provideChatService(persistentService)
 	openAIHandler := handler.NewOpenAIHandler(managedGateway, chatService, apikeyService, logger)
 	anthropicHandler := handler.NewAnthropicHandler(chatService, apikeyService, logger)
-	catalogService := catalog.NewService(providergroupService, managedGateway, modelrateService, logger)
 	providerService := provider.NewServiceWithProxy(providerRepository, service, manager, logger)
+	monitoringDAO := dao.NewMonitoringDAO(db)
+	store := monitoring.New(cfg, monitoringDAO)
+	monitoringService := monitoring2.NewService(providerService, managedGateway, store, meter, logger)
+	catalogService := catalog.NewService(providergroupService, managedGateway, modelrateService, logger)
 	routingruleService := routingrule.NewService(routingRuleRepository, logger)
 	loadbalanceService := loadbalance.NewService(loadBalanceRepository, providerRepository, logger)
 	userDAO := dao.NewGormUserDAO(db)
@@ -120,7 +137,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 	userService := user.NewService(userRepository, usageLogRepository, logger)
 	authService := provideAuthService(cfg)
 	proxyService := provideProxyService(proxySettingsRepository, manager, managedGateway, logger)
-	adminHandler := provideAdminHandler(billingService, catalogService, providergroupService, providerService, service, routingruleService, loadbalanceService, apikeyService, userService, usageService, managedGateway, modelrateService, walletService, authService, proxyService, logger)
+	adminHandler := provideAdminHandler(monitoringService, billingService, catalogService, providergroupService, providerService, service, routingruleService, loadbalanceService, apikeyService, userService, usageService, managedGateway, modelrateService, walletService, authService, proxyService, logger)
 	authHandler := handler.NewAuthHandler(userService, authService, logger)
 	userHandler := handler.NewUserHandler(userService, apikeyService, walletService, managedGateway, catalogService, providergroupService, usageService, authService, logger)
 	healthHandler := handler.NewHealthHandler(db, cmdable, logger)
@@ -128,10 +145,17 @@ func InitApp(cfg *config.Config) (*App, error) {
 	oAuthHandler := provideOAuthHandler(linuxdoService, userService, authService, cfg, logger)
 	limiter := provideLimiter(cfg, cmdable)
 	server := http.NewServer(openAIHandler, anthropicHandler, adminHandler, authHandler, userHandler, healthHandler, oAuthHandler, limiter, logger, cfg)
+	tracingProvider, err := provideTracing(cfg, meter)
+	if err != nil {
+		return nil, err
+	}
 	app := &App{
+		Metrics:    meter,
 		Scheduler:  scheduler,
 		Logger:     logger,
 		HTTPServer: server,
+		Tracing:    tracingProvider,
+		Logs:       logexportProvider,
 	}
 	return app, nil
 }
@@ -140,38 +164,47 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 // App 应用依赖集合。
 type App struct {
+	Metrics    *metrics.Meter
 	Scheduler  *job.Scheduler
 	Logger     logger.Logger
 	HTTPServer *http.Server
+	Tracing    *tracing.Provider
+	Logs       *logexport.Provider
 }
 
 var (
 	baseSet = wire.NewSet(
-		provideLogger, provideDB, provideRedis, provideLimiter, provideAuthService,
+		provideMeter, provideTracing, provideLogs, provideLogger, provideDB, provideRedis, provideLimiter, provideAuthService,
 	)
 	cacheSet = wire.NewSet(
 		provideAPIKeyCache, provideProviderCache, provideRoutingRuleCache, provideModelRateCache,
 	)
-	daoSet        = wire.NewSet(dao.NewProviderGroupDAO, dao.NewGormProviderDAO, dao.NewGormProviderOAuthDAO, dao.NewGormSystemSettingDAO, dao.NewSchedulingDAO, dao.NewResponseRefDAO, dao.NewBillingDAO, dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO, dao.NewGormLoadBalanceDAO, dao.NewGormUserDAO, dao.NewGormUsageLogDAO, dao.NewGormWalletDAO, dao.NewGormModelRateDAO)
-	repositorySet = wire.NewSet(repository.NewProviderGroupRepository, repository.NewProviderRepository, repository.NewProviderOAuthRepository, repository.NewResponseRefRepository, repository.NewBillingRepository, repository.NewRoutingRuleRepository, repository.NewAPIKeyRepository, repository.NewLoadBalanceRepository, repository.NewSchedulingRepository, repository.NewUserRepository, repository.NewUsageLogRepository, repository.NewWalletRepository, repository.NewModelRateRepository, repository.NewProxySettingsRepository)
-	serviceSet    = wire.NewSet(
-		provideProxyManager, provideProxyService, provideLinuxDoService, providergroup.NewService, wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)), apikey.NewService, modelrate.NewServiceWithProxy, wallet.NewService, user.NewService, usage.NewPricedService, usage.NewSnapshotService, billing.NewService, wire.Bind(new(chat.Recorder), new(billing.Service)), provideroauth.NewServiceWithProxy, provider.NewServiceWithProxy, routingrule.NewService, loadbalance.NewService, gateway.NewManagedGateway, wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)), wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)), provideResponsesConfig, chat.NewPersistentService, provideChatService, catalog.NewService,
-	)
-	jobSet     = wire.NewSet(job.NewResponsePollJob, job.NewResponseCleanupJob, job.NewProviderOAuthRefreshJob, job.NewUsageSnapshotJob, job.NewSubscriptionQuotaJob, job.NewBillingJob, provideJobs, job.NewScheduler)
-	handlerSet = wire.NewSet(handler.NewOpenAIHandler, handler.NewAnthropicHandler, handler.NewAuthHandler, handler.NewUserHandler, provideAdminHandler, handler.NewHealthHandler, provideOAuthHandler)
-	serverSet  = wire.NewSet(http.NewServer, wire.Struct(new(App), "*"))
+	daoSet        = wire.NewSet(dao.NewMonitoringDAO, dao.NewProviderGroupDAO, dao.NewGormProviderDAO, dao.NewGormProviderOAuthDAO, dao.NewGormSystemSettingDAO, dao.NewSchedulingDAO, dao.NewResponseRefDAO, dao.NewBillingDAO, dao.NewGormRoutingRuleDAO, dao.NewGormAPIKeyDAO, dao.NewGormLoadBalanceDAO, dao.NewGormUserDAO, dao.NewGormUsageLogDAO, dao.NewGormWalletDAO, dao.NewGormModelRateDAO)
+	repositorySet = wire.NewSet(monitoring.New, repository.NewProviderGroupRepository, repository.NewProviderRepository, repository.NewProviderOAuthRepository, repository.NewResponseRefRepository, repository.NewBillingRepository, repository.NewRoutingRuleRepository, repository.NewAPIKeyRepository, repository.NewLoadBalanceRepository, repository.NewSchedulingRepository, repository.NewUserRepository, repository.NewUsageLogRepository, repository.NewWalletRepository, repository.NewModelRateRepository, repository.NewProxySettingsRepository)
+	serviceSet    = wire.NewSet(monitoring2.NewService, provideProxyManager, provideProxyService, provideLinuxDoService, providergroup.NewService, wire.Bind(new(apikey.GroupAuthorizer), new(providergroup.Service)), apikey.NewService, modelrate.NewServiceWithProxy, wallet.NewService, user.NewService, usage.NewPricedService, usage.NewSnapshotService, billing.NewService, wire.Bind(new(chat.Recorder), new(billing.Service)), provideroauth.NewServiceWithProxy, provider.NewServiceWithProxy, routingrule.NewService, loadbalance.NewService, gateway.NewMonitoredGateway, wire.Bind(new(gateway.GatewayService), new(gateway.ManagedGateway)), wire.Bind(new(gateway.QuotaManager), new(gateway.ManagedGateway)), provideResponsesConfig, chat.NewPersistentService, provideChatService, catalog.NewService)
+	jobSet        = wire.NewSet(job.NewResponsePollJob, job.NewResponseCleanupJob, job.NewProviderOAuthRefreshJob, job.NewUsageSnapshotJob, job.NewSubscriptionQuotaJob, job.NewBillingJob, provideJobs, dao.NewBacklogDAO, repository.NewBacklogRepository, billing.NewBacklogService, job.NewBacklogJob, job.NewScheduler)
+	handlerSet    = wire.NewSet(handler.NewOpenAIHandler, handler.NewAnthropicHandler, handler.NewAuthHandler, handler.NewUserHandler, provideAdminHandler, handler.NewHealthHandler, provideOAuthHandler)
+	serverSet     = wire.NewSet(http.NewServer, wire.Struct(new(App), "*"))
 )
 
-func provideLogger(cfg *config.Config) logger.Logger {
-	return ioc.InitLogger(cfg)
+func provideLogs(cfg *config.Config, m *metrics.Meter) (*logexport.Provider, error) {
+	return logexport.New(cfg.Log.Endpoint, m.LogsExported)
 }
 
-func provideDB(cfg *config.Config, l logger.Logger) (*gorm.DB, error) {
-	return ioc.InitDB(cfg, l)
+func provideLogger(cfg *config.Config, logs *logexport.Provider) logger.Logger {
+	return ioc.InitLogger(cfg, logs)
 }
 
-func provideRedis(cfg *config.Config, l logger.Logger) (redis.Cmdable, error) {
-	return ioc.InitRedis(cfg, l)
+func provideTracing(cfg *config.Config, m *metrics.Meter) (*tracing.Provider, error) {
+	return tracing.New(cfg.Tracing, m.TraceExported)
+}
+
+func provideDB(cfg *config.Config, l logger.Logger, m *metrics.Meter) (*gorm.DB, error) {
+	return ioc.InitDB(cfg, l, m)
+}
+
+func provideRedis(cfg *config.Config, l logger.Logger, m *metrics.Meter) (redis.Cmdable, error) {
+	return ioc.InitRedis(cfg, l, m)
 }
 
 func provideLimiter(cfg *config.Config, rdb redis.Cmdable) ratelimit.Limiter {
@@ -274,6 +307,7 @@ func provideProxyService(
 }
 
 func provideAdminHandler(
+	monitor *monitoring2.Service,
 	billingSvc billing.Service,
 	directory catalog.Service,
 	groups providergroup.Service,
@@ -304,7 +338,7 @@ func provideAdminHandler(
 		walletSvc,
 		authService,
 		l,
-	).WithProxy(proxyService).WithProviderGroups(groups, directory).WithBilling(billingSvc)
+	).WithMonitoring(monitor).WithProxy(proxyService).WithProviderGroups(groups, directory).WithBilling(billingSvc)
 }
 
 func provideOAuthHandler(
