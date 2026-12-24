@@ -1,9 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
-import { Activity, Globe, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from 'lucide-react'
+import { Activity, Gauge, Globe, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { useMonitoring } from '@/api/monitoring'
+import type { Overview } from '@/api/monitoring'
+import { cacheRate, sampledCacheRate } from '@/lib/cacheUsage'
+import { firstRate, percent, sampleLabel } from '@/lib/monitoring'
 import { AnthropicOAuthPanel } from '@/components/AnthropicOAuthPanel'
 import { ModelSelector } from '@/components/ModelSelector'
 import { OpenAIOAuthPanel } from '@/components/OpenAIOAuthPanel'
@@ -15,6 +20,7 @@ import type {
     CreateProviderRequest,
     Provider,
     ProviderAuthType,
+    ProviderGroup,
     ProviderOAuthStatus,
     ProviderProxyMode,
     ProxyProbeResult,
@@ -24,8 +30,9 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
 import { Input, SearchInput, Select } from '@/components/ui/input'
+import { FormSection } from '@/components/ui/form-section'
 import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
@@ -83,6 +90,9 @@ function isOAuthProvider(p: { type: string; authType?: ProviderAuthType }): bool
 
 export function Providers() {
     const queryClient = useQueryClient()
+    const [params, setParams] = useSearchParams()
+    const creating = params.get('create') === '1'
+    const [status, setStatus] = useState('all')
     const [search, setSearch] = useState('')
     const [typeFilter, setTypeFilter] = useState<'all' | 'openai' | 'anthropic'>('all')
 
@@ -97,14 +107,27 @@ export function Providers() {
     const [proxyProbe, setProxyProbe] = useState<ProxyProbeResult | null>(null)
     const [formData, setFormData] = useState<CreateProviderRequest>(emptyForm)
 
-    const { data: providers = [], isLoading } = useQuery({
+    const { data: providers = [], isLoading, isError, refetch } = useQuery({
         queryKey: ['providers'],
         queryFn: providerApi.list,
     })
 
+    const quality = useMonitoring<Overview>('channels', '1h')
+    const channels = new Map(quality.data?.channels.map(row => [row.id, row]))
     const accessGroups = useQuery({ queryKey: ['provider-groups'], queryFn: providerGroupApi.list, staleTime: 0 })
-    const groupsFor = (id: number) => accessGroups.data?.filter(g => g.providerIds?.includes(id)) ?? []
-    const memberships = formData.providerGroupIds ?? (editingId ? groupsFor(editingId).map(g => g.id) : [])
+    const groupsByProvider = useMemo(() => {
+        const byProvider = new Map<number, ProviderGroup[]>()
+        for (const group of accessGroups.data ?? []) {
+            for (const id of group.providerIds ?? []) {
+                const entries = byProvider.get(id) ?? []
+                entries.push(group)
+                byProvider.set(id, entries)
+            }
+        }
+        return byProvider
+    }, [accessGroups.data])
+    const currentGroups = editingId ? groupsByProvider.get(editingId) : undefined
+    const memberships = formData.providerGroupIds ?? currentGroups?.map(g => g.id) ?? []
 
     const loads = useQuery({
         queryKey: ['channel-loads'],
@@ -118,6 +141,7 @@ export function Providers() {
     })
 
     const closeModal = () => {
+        if (creating) setParams({}, { replace: true })
         setModalOpen(false)
         setEditingId(null)
         setEditingOAuth(undefined)
@@ -128,7 +152,7 @@ export function Providers() {
     }
 
     const refreshProviders = () => {
-        for (const key of ['providers', 'provider-groups', 'channel-loads', 'key-editor-models', 'available-models']) {
+        for (const key of ['providers', 'provider-groups', 'monitoring', 'channel-loads', 'key-editor-models', 'available-models']) {
             queryClient.invalidateQueries({ queryKey: [key] })
         }
     }
@@ -138,6 +162,8 @@ export function Providers() {
         onSuccess: (created) => {
             refreshProviders()
             if (isOAuthProvider(created)) {
+                if (creating) setParams({}, { replace: true })
+                setModalOpen(true)
                 const isClaude = isAnthropicOAuthProvider(created)
                 setEditingId(created.id)
                 setEditingOAuth(created.oauth ?? { connected: false })
@@ -355,12 +381,17 @@ export function Providers() {
         const q = search.trim().toLowerCase()
         return providers.filter((p) => {
             if (typeFilter !== 'all' && p.type !== typeFilter) return false
+            if (status === 'enabled' && !p.enabled) return false
+            if (status === 'disabled' && p.enabled) return false
+            if (status === 'oauth' && !isOAuthProvider(p)) return false
+            const memberships = groupsByProvider.get(p.id)
+            if (status === 'ungrouped' && (!accessGroups.isSuccess || memberships)) return false
             if (!q) return true
-            return `${p.name} ${p.type} ${p.baseURL} ${p.oauth?.email || ''}`
+            return [p.name, p.type, p.baseURL, p.oauth?.email, ...(p.models ?? []), ...(memberships?.map(g => g.name) ?? [])].join(' ')
                 .toLowerCase()
                 .includes(q)
         })
-    }, [providers, search, typeFilter])
+    }, [providers, search, typeFilter, status, groupsByProvider, accessGroups.isSuccess])
 
     const openaiCount = providers.filter((p) => p.type === 'openai').length
     const anthropicCount = providers.filter((p) => p.type === 'anthropic').length
@@ -389,10 +420,10 @@ export function Providers() {
     }
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="提供商管理"
-                description="配置上游 LLM 服务渠道、兼容协议与支持的模型集合。"
+                description="管理上游渠道、认证方式和可用模型。"
                 actions={
                     <Button onClick={openCreate}>
                         <Plus />
@@ -407,7 +438,7 @@ export function Providers() {
                 </div>
             )}
             <Card className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按协议类型筛选"
                         value={typeFilter}
@@ -418,18 +449,26 @@ export function Providers() {
                             { value: 'anthropic', label: 'Anthropic', badge: anthropicCount },
                         ]}
                     />
-                    <SearchInput
-                        compact
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onClear={() => setSearch('')}
-                        placeholder="搜索名称、邮箱或 Base URL…"
-                        wrapperClassName="w-full sm:w-64"
-                    />
+                    <div className="flex min-w-0 flex-[1_1_20rem] items-center gap-2 sm:max-w-[420px]">
+                        <div className="w-28 shrink-0">
+                            <Select compact aria-label="渠道筛选" value={status} onChange={e => setStatus(e.target.value)}>
+                                <option value="all">全部渠道</option>
+                                <option value="enabled">已启用</option>
+                                <option value="disabled">已禁用</option>
+                                <option value="oauth">OAuth 订阅</option>
+                                <option value="ungrouped" disabled={!accessGroups.isSuccess}>未分组</option>
+                            </Select>
+                        </div>
+                        <SearchInput compact value={search} onChange={e => setSearch(e.target.value)}
+                            onClear={() => setSearch('')} placeholder="搜索名称、分组或模型…"
+                            wrapperClassName="min-w-0 flex-1" />
+                    </div>
                 </div>
 
                 {isLoading ? (
                     <LoadingState />
+                ) : isError ? (
+                    <LoadError label="提供商" retry={() => refetch()} />
                 ) : filtered.length === 0 ? (
                     <EmptyState
                         icon={<Server className="h-5 w-5" />}
@@ -440,7 +479,9 @@ export function Providers() {
                                 : '添加第一个 OpenAI 或 Anthropic 上游渠道以开始转发请求。'
                         }
                         action={
-                            !providers.length && (
+                            providers.length ? (
+                                <Button variant="light" onClick={() => { setSearch(''); setTypeFilter('all'); setStatus('all') }}>清除筛选</Button>
+                            ) : (
                                 <Button onClick={openCreate}>
                                     <Plus />
                                     添加提供商
@@ -449,13 +490,12 @@ export function Providers() {
                         }
                     />
                 ) : (
-                    <Table>
+                    <Table className="responsive-table provider-table">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>名称</TableHead>
                                 <TableHead>协议与认证</TableHead>
                                 <TableHead>Base URL / 账号</TableHead>
-                                <TableHead>模型数</TableHead>
                                 <TableHead>并发与会话</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
@@ -477,6 +517,13 @@ export function Providers() {
                                       : provider.oauth?.status === 'expired'
                                         ? 'warn'
                                         : 'ok'
+                                const channel = channels.get(provider.id)
+                                const rate = sampledCacheRate(channel?.stats) ?? cacheRate(loads.data?.[provider.id]?.recent?.hour)
+                                const summary = channel && quality.data
+                                    ? sampleLabel(channel, quality.data.metricsAvailable) || (channel.stats?.initial
+                                        ? '首试成功率 ' + percent(firstRate(channel.stats))
+                                        : '仅承接切换')
+                                    : quality.isError ? '监控不可用' : '查看质量'
                                 const oauthBadgeText = !oauthConnected
                                     ? '待授权'
                                     : provider.oauth?.status === 'error'
@@ -487,7 +534,7 @@ export function Providers() {
 
                                 return (
                                     <TableRow key={provider.id}>
-                                        <TableCell>
+                                        <TableCell className="row-title">
                                             <div className="flex items-center gap-3">
                                                 <Monogram
                                                     text={provider.name}
@@ -508,9 +555,12 @@ export function Providers() {
                                                         )}
                                                     </div>
                                                     <div className="text-[11.5px] text-tx-3 tabular-nums">
-                                                        {accessGroups.isSuccess && (groupsFor(provider.id).map(g => g.name).join('、') || '未分组')}
-                                                        {' · '}超时 {(provider.timeoutMs / 1000).toFixed(0)}s
+                                                        {accessGroups.isSuccess && (groupsByProvider.get(provider.id)?.map(g => g.name).join('、') || '未分组')}
+                                                        {accessGroups.isSuccess && ' · '}{provider.timeoutMs / 1000}s 超时
                                                     </div>
+                                                    <Link className="text-[12px] text-acc hover:underline" to={'/admin/monitoring?channel=' + provider.id}>
+                                                        1h · {summary}{rate != null && ' · 缓存 ' + percent(rate)}
+                                                    </Link>
                                                 </div>
                                             </div>
                                         </TableCell>
@@ -551,12 +601,15 @@ export function Providers() {
                                                         </span>
                                                     )
                                                 )}
+                                                <span className="text-xs text-tx-2">
+                                                    {provider.models?.length ? provider.models.length + ' 个模型' : '动态获取模型'}
+                                                </span>
                                             </div>
                                         </TableCell>
                                         <TableCell>
                                             <div className="space-y-0.5">
                                                 <span
-                                                    className="block max-w-xs truncate font-mono text-[12.5px] text-tx-2"
+                                                    className="block max-w-[min(19vw,288px)] truncate font-mono text-[12.5px] text-tx-2"
                                                     title={provider.baseURL}
                                                 >
                                                     {provider.baseURL}
@@ -594,23 +647,14 @@ export function Providers() {
                                                 )}
                                             </div>
                                         </TableCell>
-                                        <TableCell className="tabular-nums text-tx-2">
-                                            {provider.models?.length ? (
-                                                <Badge variant="neutral">
-                                                    {provider.models.length} 个模型
-                                                </Badge>
-                                            ) : (
-                                                <Badge variant="secondary">动态获取</Badge>
-                                            )}
-                                        </TableCell>
-                                        <TableCell>
+                                        <TableCell data-label="并发与会话">
                                             <ChannelCapacity
                                                 provider={provider}
                                                 load={loads.isError ? undefined : loads.data?.[provider.id]}
                                                 group={groups.data?.find((g) => g.id === provider.concurrencyGroupId)}
                                             />
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="row-status">
                                             <div className="flex flex-col items-start gap-1">
                                                 <Badge
                                                     variant={provider.enabled ? 'ok' : 'err'}
@@ -625,7 +669,7 @@ export function Providers() {
                                                 )}
                                             </div>
                                         </TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="row-actions text-right">
                                             <div className="inline-flex items-center gap-1.5">
                                                 {canQuickRefresh && (
                                                     <Button
@@ -683,14 +727,15 @@ export function Providers() {
 
             {/* Create / Edit Dialog */}
             <Dialog
-                open={modalOpen}
+                open={modalOpen || creating}
                 onClose={closeModal}
                 closeDisabled={saving}
                 size="lg"
                 title={editingId ? '编辑提供商' : '添加提供商'}
-                description="配置上游接口凭据与可用模型，支持 OpenAI / Anthropic API Key 及 ChatGPT / Claude 订阅 OAuth 登录。"
+                description={isOAuthForm ? '订阅渠道需完成账号授权后才能调用。' : '填入上游地址和 API Key 后自动探测模型。'}
                 footer={
                     <>
+                        {!canSave && <span className="mr-auto text-xs text-tx-2">选择模型或动态获取</span>}
                         <Button type="button" variant="plain" onClick={closeModal} disabled={saving}>
                             {editingId && isOAuthForm ? '完成关闭' : '取消'}
                         </Button>
@@ -711,51 +756,54 @@ export function Providers() {
                 }
             >
                 <form id="provider-editor-form" onSubmit={handleSubmit} className="space-y-3.5 pb-2">
-                    <div className="space-y-1.5">
-                        <Label>服务类型</Label>
-                        <SegmentedControl
-                            equal
-                            size="form"
-                            ariaLabel="服务类型"
-                            value={formData.type}
-                            onChange={(val) => changeConnection('type', val)}
-                            options={[
-                                { value: 'openai', label: 'OpenAI 兼容' },
-                                { value: 'anthropic', label: 'Anthropic' },
-                            ]}
-                        />
-                    </div>
+                    <div className="grid gap-3 sm:grid-cols-[0.9fr_1.1fr]">
+                        <div className="min-w-0 space-y-1.5">
+                            <Label>服务类型</Label>
+                            <SegmentedControl
+                                equal
+                                size="form"
+                                ariaLabel="服务类型"
+                                value={formData.type}
+                                onChange={(val) => changeConnection('type', val)}
+                                options={[
+                                    { value: 'openai', label: 'OpenAI 兼容' },
+                                    { value: 'anthropic', label: 'Anthropic' },
+                                ]}
+                            />
+                        </div>
 
-                    <div className="space-y-1.5">
-                        <Label>认证方式</Label>
-                        <SegmentedControl
-                            equal
-                            size="form"
-                            ariaLabel="渠道认证方式"
-                            value={formData.authType || 'api_key'}
-                            onChange={(val) => changeAuthType(val as ProviderAuthType)}
-                            options={
-                                formData.type === 'anthropic'
-                                    ? [
-                                          { value: 'api_key', label: 'API Key（平台接口）' },
-                                          {
-                                              value: 'anthropic_oauth',
-                                              label: 'Claude 订阅登录（OAuth）',
-                                          },
-                                      ]
-                                    : [
-                                          { value: 'api_key', label: 'API Key（平台接口）' },
-                                          {
-                                              value: 'openai_oauth',
-                                              label: 'ChatGPT 订阅登录（OAuth）',
-                                          },
-                                      ]
-                            }
-                        />
+                        <div className="min-w-0 space-y-1.5">
+                            <Label>认证方式</Label>
+                            <SegmentedControl
+                                equal
+                                size="form"
+                                ariaLabel="渠道认证方式"
+                                value={formData.authType || 'api_key'}
+                                onChange={(val) => changeAuthType(val as ProviderAuthType)}
+                                options={
+                                    formData.type === 'anthropic'
+                                        ? [
+                                              { value: 'api_key', label: 'API Key' },
+                                              {
+                                                  value: 'anthropic_oauth',
+                                                  label: 'Claude 订阅',
+                                              },
+                                          ]
+                                        : [
+                                              { value: 'api_key', label: 'API Key' },
+                                              {
+                                                  value: 'openai_oauth',
+                                                  label: 'ChatGPT 订阅',
+                                              },
+                                          ]
+                                }
+                            />
+                        </div>
+
                     </div>
 
                     <div className="grid gap-3.5 sm:grid-cols-2">
-                        <div className="space-y-1.5">
+                        <div className="space-y-1.5 sm:col-span-2">
                             <Label htmlFor="provider-name" required>
                                 名称
                             </Label>
@@ -775,56 +823,6 @@ export function Providers() {
                                 required
                             />
                         </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="provider-timeout">超时时间 (ms)</Label>
-                            <Input
-                                id="provider-timeout"
-                                type="number"
-                                min={1000}
-                                step={1000}
-                                value={formData.timeoutMs}
-                                onChange={(e) =>
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        timeoutMs: parseInt(e.target.value, 10) || 60000,
-                                    }))
-                                }
-                            />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="channel-limit">渠道并发上限</Label>
-                            <Input id="channel-limit" type="number" min={0} max={1000000} required
-                                value={formData.maxConcurrency ?? 0}
-                                onChange={(e) => setFormData({ ...formData, maxConcurrency: Number(e.target.value) })} />
-                            <p className="text-[12px] text-tx-2">0 表示渠道自身不限。启用限制需要 Redis。</p>
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="capacity-group">共享并发组</Label>
-                            <Select id="capacity-group" value={String(formData.concurrencyGroupId ?? 0)}
-                                onChange={(e) => setFormData({ ...formData, concurrencyGroupId: Number(e.target.value) })}>
-                                <option value="0">{isOAuthForm ? '自动按订阅账号共享' : '独立渠道'}</option>
-                                {groups.data?.map((group) => (
-                                    <option key={group.id} value={String(group.id)}>{group.name} · 上限 {group.maxConcurrency}</option>
-                                ))}
-                            </Select>
-                            <p className="text-[12px] text-tx-2">
-                                {groups.isError ? '并发组读取失败，请重试。' : '在「负载均衡」管理共享组。渠道和共享组同时生效。'}
-                            </p>
-                        </div>
-                        <div className="space-y-1.5 sm:col-span-2">
-                            {accessGroups.isSuccess ? <>
-                                <GroupPicker title="所属供应商分组"
-                                    items={accessGroups.data.map(g => ({ id: g.id, label: g.name + (g.enabled ? '' : '（已停用）') }))}
-                                    selected={memberships}
-                                    onChange={providerGroupIds => setFormData({ ...formData, providerGroupIds })} />
-                                {!memberships.length && <p className="text-[12px] text-warn">未分组的渠道无法被网关密钥使用。</p>}
-                            </> : <p className="text-[12px] text-tx-2">{accessGroups.isError ? '分组加载失败，保存时将保留原有分组。' : '正在加载分组…'}</p>}
-                        </div>
-                        {isOAuthForm && !formData.concurrencyGroupId && (
-                            <p className="text-[12px] text-tx-2 sm:col-span-2">
-                                同厂商同账号的自动分组渠道共享最小的非零上限。无账号 ID 时仅限制单个渠道，可手动选组。
-                            </p>
-                        )}
                         <div className={isOAuthForm ? 'space-y-1.5 sm:col-span-2' : 'space-y-1.5'}>
                             <Label htmlFor="provider-url" required={!isOAuthForm}>
                                 Base URL
@@ -884,6 +882,21 @@ export function Providers() {
                         )}
                     </div>
 
+                    {isOpenAIOAuthForm && editingId && (
+                        <OpenAIOAuthPanel
+                            providerId={editingId}
+                            status={editingOAuth}
+                            onStatusChange={handleOAuthStatusChange}
+                        />
+                    )}
+                    {isAnthropicOAuthForm && editingId && (
+                        <AnthropicOAuthPanel
+                            providerId={editingId}
+                            status={editingOAuth}
+                            onStatusChange={handleOAuthStatusChange}
+                        />
+                    )}
+
                     {formData.type === 'openai' && !isOAuthForm && (
                         <div className="space-y-1.5">
                             <Label htmlFor="upstream-protocol">上游接口协议</Label>
@@ -912,11 +925,122 @@ export function Providers() {
                         </div>
                     )}
 
-                    <div className="space-y-2.5 rounded-[14px] bg-surface-2 p-4">
+                    <ModelSelector
+                        key={`${connectionVersion}-${editingURL}-${editingId ?? 'new'}-${Boolean(editingOAuth?.connected)}`}
+                        provider={editingURL ? { ...formData, baseURL: '' } : formData}
+                        providerId={editingId}
+                        oauthConnected={Boolean(editingOAuth?.connected)}
+                        onChange={(models) => {
+                            setUseDynamicModels(false)
+                            setFormData((prev) => ({ ...prev, models }))
+                        }}
+                    />
+
+                    {!hasModels && (
+                        <Checkbox
+                            checked={useDynamicModels}
+                            onCheckedChange={setUseDynamicModels}
+                            label={
+                                <span className="text-[12.5px] text-tx-2">
+                                    不指定固定模型，查询时动态获取上游全部模型
+                                </span>
+                            }
+                        />
+                    )}
+
+                    <div className="space-y-1.5">
+                        {accessGroups.isSuccess ? <>
+                            <GroupPicker title="所属供应商分组"
+                                items={accessGroups.data.map(g => ({ id: g.id, label: g.name + (g.enabled ? '' : '（已停用）') }))}
+                                selected={memberships}
+                                onChange={providerGroupIds => setFormData({ ...formData, providerGroupIds })} />
+                            {!memberships.length && <p className="text-[12px] text-warn">未分组的渠道无法被网关密钥使用。</p>}
+                        </> : <p className="text-[12px] text-tx-2">{accessGroups.isError ? '分组加载失败，保存时将保留原有分组。' : '正在加载分组…'}</p>}
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="flex items-center justify-between rounded-[14px] bg-surface-2 px-4 py-3">
+                            <div>
+                                <div className="text-[13px] font-semibold text-tx">启用渠道</div>
+                                <div className="text-[11.5px] text-tx-2">允许网关转发至该渠道</div>
+                            </div>
+                            <Switch
+                                checked={formData.enabled}
+                                onCheckedChange={(enabled) =>
+                                    setFormData((prev) => ({ ...prev, enabled }))
+                                }
+                                ariaLabel="启用渠道"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between rounded-[14px] bg-surface-2 px-4 py-3">
+                            <div>
+                                <div className="text-[13px] font-semibold text-tx">设为默认</div>
+                                <div className="text-[11.5px] text-tx-2">未命中路由规则时兜底</div>
+                            </div>
+                            <Switch
+                                tone="accent"
+                                checked={formData.isDefault}
+                                onCheckedChange={(isDefault) =>
+                                    setFormData((prev) => ({ ...prev, isDefault }))
+                                }
+                                ariaLabel="设为默认"
+                            />
+                        </div>
+                    </div>
+
+                    <h3 className="border-t border-line pt-4 text-sm font-semibold">高级设置</h3>
+                    <FormSection icon={Gauge} title="超时与并发"
+                        summary={[(formData.timeoutMs / 1000) + 's', formData.maxConcurrency ? '并发 ' + formData.maxConcurrency : '不限并发', formData.concurrencyGroupId ? '共享组' : ''].filter(Boolean).join(' · ')}>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="provider-timeout">超时时间 (ms)</Label>
+                                <Input surface="window"
+                                    id="provider-timeout"
+                                    type="number"
+                                    min={1000}
+                                    step={1000}
+                                    value={formData.timeoutMs}
+                                    onChange={(e) =>
+                                        setFormData((prev) => ({
+                                            ...prev,
+                                            timeoutMs: parseInt(e.target.value, 10) || 60000,
+                                        }))
+                                    }
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="channel-limit">渠道并发上限</Label>
+                                <Input surface="window" id="channel-limit" type="number" min={0} max={1000000} required
+                                    value={formData.maxConcurrency ?? 0}
+                                    onChange={(e) => setFormData({ ...formData, maxConcurrency: Number(e.target.value) })} />
+                                <p className="text-[12px] text-tx-2">0 表示渠道自身不限。启用限制需要 Redis。</p>
+                            </div>
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="capacity-group">共享并发组</Label>
+                                <Select surface="window" id="capacity-group" value={String(formData.concurrencyGroupId ?? 0)}
+                                    onChange={(e) => setFormData({ ...formData, concurrencyGroupId: Number(e.target.value) })}>
+                                    <option value="0">{isOAuthForm ? '自动按订阅账号共享' : '独立渠道'}</option>
+                                    {groups.data?.map((group) => (
+                                        <option key={group.id} value={String(group.id)}>{group.name} · 上限 {group.maxConcurrency}</option>
+                                    ))}
+                                </Select>
+                                <p className="text-[12px] text-tx-2">
+                                    {groups.isError ? '并发组读取失败，请重试。' : '在「负载均衡」管理共享组。渠道和共享组同时生效。'}
+                                </p>
+                            </div>
+                            {isOAuthForm && !formData.concurrencyGroupId && (
+                                <p className="text-[12px] text-tx-2 sm:col-span-2">
+                                    同厂商同账号的自动分组渠道共享最小的非零上限。无账号 ID 时仅限制单个渠道，可手动选组。
+                                </p>
+                            )}
+                        </div>
+                    </FormSection>
+
+                    <FormSection icon={Globe} title="出站网络代理"
+                        summary={formData.proxyMode === 'custom' ? '渠道独立代理' : formData.proxyMode === 'direct' ? '强制直连' : '跟随全局代理'}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 text-[13px] font-semibold text-tx">
-                                <Globe className="h-3.5 w-3.5 text-acc" />
-                                <span>出站网络代理</span>
+                                <span>代理模式</span>
                             </div>
                             <Button
                                 type="button"
@@ -964,9 +1088,9 @@ export function Providers() {
                                 }))
                             }}
                             options={[
-                                { value: 'global', label: '跟随全局代理' },
-                                { value: 'custom', label: '渠道独立代理' },
-                                { value: 'direct', label: '强制直连' },
+                                { value: 'global', label: '跟随全局' },
+                                { value: 'custom', label: '独立代理' },
+                                { value: 'direct', label: '直连' },
                             ]}
                         />
                         {formData.proxyMode === 'custom' && (
@@ -1009,7 +1133,7 @@ export function Providers() {
                                 {proxyProbe.message}（出口：{proxyProbe.effectiveProxy}）
                             </div>
                         )}
-                    </div>
+                    </FormSection>
 
                     <ProviderHeaders
                         policy={formData.headerPolicy ?? { mode: 'minimal' }}
@@ -1019,73 +1143,6 @@ export function Providers() {
                         onChange={(headerPolicy) => setFormData((prev) => ({ ...prev, headerPolicy }))}
                     />
 
-                    {isOpenAIOAuthForm && editingId && (
-                        <OpenAIOAuthPanel
-                            providerId={editingId}
-                            status={editingOAuth}
-                            onStatusChange={handleOAuthStatusChange}
-                        />
-                    )}
-                    {isAnthropicOAuthForm && editingId && (
-                        <AnthropicOAuthPanel
-                            providerId={editingId}
-                            status={editingOAuth}
-                            onStatusChange={handleOAuthStatusChange}
-                        />
-                    )}
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex items-center justify-between rounded-[14px] bg-surface-2 px-4 py-3">
-                            <div>
-                                <div className="text-[13px] font-semibold text-tx">启用渠道</div>
-                                <div className="text-[11.5px] text-tx-2">允许网关转发至该渠道</div>
-                            </div>
-                            <Switch
-                                checked={formData.enabled}
-                                onCheckedChange={(enabled) =>
-                                    setFormData((prev) => ({ ...prev, enabled }))
-                                }
-                                ariaLabel="启用渠道"
-                            />
-                        </div>
-                        <div className="flex items-center justify-between rounded-[14px] bg-surface-2 px-4 py-3">
-                            <div>
-                                <div className="text-[13px] font-semibold text-tx">设为默认</div>
-                                <div className="text-[11.5px] text-tx-2">未命中路由规则时兜底</div>
-                            </div>
-                            <Switch
-                                tone="accent"
-                                checked={formData.isDefault}
-                                onCheckedChange={(isDefault) =>
-                                    setFormData((prev) => ({ ...prev, isDefault }))
-                                }
-                                ariaLabel="设为默认"
-                            />
-                        </div>
-                    </div>
-
-                    <ModelSelector
-                        key={`${connectionVersion}-${editingURL}-${editingId ?? 'new'}-${Boolean(editingOAuth?.connected)}`}
-                        provider={editingURL ? { ...formData, baseURL: '' } : formData}
-                        providerId={editingId}
-                        oauthConnected={Boolean(editingOAuth?.connected)}
-                        onChange={(models) => {
-                            setUseDynamicModels(false)
-                            setFormData((prev) => ({ ...prev, models }))
-                        }}
-                    />
-
-                    {!hasModels && (
-                        <Checkbox
-                            checked={useDynamicModels}
-                            onCheckedChange={setUseDynamicModels}
-                            label={
-                                <span className="text-[12.5px] text-tx-2">
-                                    不指定固定模型，查询时动态获取上游全部模型
-                                </span>
-                            }
-                        />
-                    )}
                 </form>
             </Dialog>
 

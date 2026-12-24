@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom'
 
 import { Badge } from '@/components/ui/badge'
+import { cacheRate } from '@/lib/cacheUsage'
+import { percent } from '@/lib/monitoring'
 import type { ChannelLoad, ConcurrencyGroup, Provider } from '@/types'
 
 interface Props {
@@ -82,6 +84,7 @@ export function ChannelCapacity({ provider, load, group }: Props) {
                                 <div key={key}>
                                     {label} · {usage.requests} 次 ·{' '}
                                     {(usage.input + usage.cached + usage.output).toLocaleString()} Token
+                                    <div className="text-tx-3">缓存命中率 {percent(cacheRate(usage))}</div>
                                 </div>
                             )
                         })}

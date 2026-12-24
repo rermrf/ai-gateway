@@ -7,6 +7,8 @@ import { toast } from 'sonner'
 
 import { providerApi, providerGroupApi, schedulingApi } from '@/api'
 import { GroupPriceEditor, MultiplierBadge } from '@/components/GroupPricing'
+import { cacheRate } from '@/lib/cacheUsage'
+import { percent } from '@/lib/monitoring'
 import { billedUSD } from '@/lib/pricing'
 import { GroupUsersDialog } from '@/components/GroupAccess'
 import { GroupPicker } from '@/components/GroupPicker'
@@ -112,7 +114,7 @@ export function ProviderGroups() {
     )
     const ready = providers.isSuccess && groups.isSuccess
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="供应商分组"
                 description="公开组自动开放给未受限用户，专属组按用户授权。每把密钥使用一个分组。"
@@ -235,8 +237,9 @@ export function ProviderGroups() {
                                                     {[
                                                         '时段',
                                                         '请求',
-                                                        '输入',
+                                                        '总输入',
                                                         '缓存读取',
+                                                        '命中率',
                                                         '输出',
                                                         '实际消费',
                                                     ].map((v) => (
@@ -258,8 +261,9 @@ export function ProviderGroups() {
                                                         <td className="p-1">{period}</td>
                                                         {[
                                                             totals.requests,
-                                                            totals.input,
+                                                            totals.input + totals.cached,
                                                             totals.cached,
+                                                            percent(cacheRate(totals)),
                                                             totals.output,
                                                         ].map((v, i) => (
                                                             <td className="p-1" key={i}>
