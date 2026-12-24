@@ -1,31 +1,34 @@
 import React from 'react'
-import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, Link } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ShieldAlert } from 'lucide-react'
 import { Toaster } from 'sonner'
 
 import { Layout } from '@/components/Layout'
-import { Dashboard } from '@/pages/Dashboard'
-import { Providers } from '@/pages/Providers'
-import { ProviderGroups } from '@/pages/ProviderGroups'
-import { OAuthCredentials } from '@/pages/OAuthCredentials'
-import { RoutingRules } from '@/pages/RoutingRules'
-import { LoadBalance } from '@/pages/LoadBalance'
-import { ModelRates } from '@/pages/ModelRates'
-import { ApiKeys } from '@/pages/ApiKeys'
-import { Settings } from '@/pages/Settings'
 import { Login } from '@/pages/Login'
 import { Register } from '@/pages/Register'
 import { OAuthCallback } from '@/pages/OAuthCallback'
-import { Users } from '@/pages/Users'
-import { AuditLogs } from '@/pages/AuditLogs'
-import { UsageLeaderboard } from '@/pages/UsageLeaderboard'
 import { useAuth } from '@/contexts/AuthContext'
 import { AuthProvider } from '@/contexts/AuthProvider'
 import { ThemeProvider } from '@/contexts/ThemeContext'
 import { useTheme } from '@/contexts/theme'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { LoadingState } from '@/components/ui/empty-state'
+
+const Dashboard = React.lazy(() => import('@/pages/Dashboard').then(m => ({ default: m.Dashboard })))
+const Monitoring = React.lazy(() => import('@/pages/Monitoring').then(m => ({ default: m.Monitoring })))
+const Providers = React.lazy(() => import('@/pages/Providers').then(m => ({ default: m.Providers })))
+const ProviderGroups = React.lazy(() => import('@/pages/ProviderGroups').then(m => ({ default: m.ProviderGroups })))
+const OAuthCredentials = React.lazy(() => import('@/pages/OAuthCredentials').then(m => ({ default: m.OAuthCredentials })))
+const RoutingRules = React.lazy(() => import('@/pages/RoutingRules').then(m => ({ default: m.RoutingRules })))
+const LoadBalance = React.lazy(() => import('@/pages/LoadBalance').then(m => ({ default: m.LoadBalance })))
+const ModelRates = React.lazy(() => import('@/pages/ModelRates').then(m => ({ default: m.ModelRates })))
+const ApiKeys = React.lazy(() => import('@/pages/ApiKeys').then(m => ({ default: m.ApiKeys })))
+const Settings = React.lazy(() => import('@/pages/Settings').then(m => ({ default: m.Settings })))
+const Users = React.lazy(() => import('@/pages/Users').then(m => ({ default: m.Users })))
+const AuditLogs = React.lazy(() => import('@/pages/AuditLogs').then(m => ({ default: m.AuditLogs })))
+const UsageLeaderboard = React.lazy(() => import('@/pages/UsageLeaderboard').then(m => ({ default: m.UsageLeaderboard })))
 
 const queryClient = new QueryClient({
     defaultOptions: {
@@ -46,7 +49,7 @@ function RequireAuth({ children, roles }: { children: React.ReactNode; roles?: s
 
     if (roles && user && !roles.includes(user.role)) {
         return (
-            <div className="flex min-h-screen items-center justify-center bg-win p-4">
+            <div className="flex min-h-[60vh] items-center justify-center p-4">
                 <Card className="w-full max-w-sm">
                     <CardContent className="flex flex-col items-center py-8 text-center">
                         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-[14px] bg-err-soft text-err">
@@ -87,6 +90,41 @@ function ThemedToaster() {
     )
 }
 
+class PageBoundary extends React.Component<React.PropsWithChildren> {
+    state = { failed: false }
+
+    static getDerivedStateFromError() {
+        return { failed: true }
+    }
+
+    render() {
+        if (this.state.failed) {
+            return (
+                <Card className="flex flex-wrap items-center justify-center gap-3 p-6" role="alert">
+                    页面加载失败，请刷新后重试。
+                    <Button onClick={() => window.location.reload()}>刷新页面</Button>
+                </Card>
+            )
+        }
+        return this.props.children
+    }
+}
+
+function Workspace() {
+    const { pathname } = useLocation()
+    return (
+        <RequireAuth>
+            <Layout>
+                <PageBoundary key={pathname}>
+                    <React.Suspense fallback={<LoadingState label="正在加载页面…" />}>
+                        <Outlet />
+                    </React.Suspense>
+                </PageBoundary>
+            </Layout>
+        </RequireAuth>
+    )
+}
+
 function App() {
     return (
         <QueryClientProvider client={queryClient}>
@@ -98,159 +136,26 @@ function App() {
                             <Route path="/register" element={<Register />} />
                             <Route path="/oauth/callback" element={<OAuthCallback />} />
 
-                            <Route
-                                path="/"
-                                element={
-                                    <RequireAuth>
-                                        <Layout>
-                                            <Dashboard />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
+                            <Route element={<Workspace />}>
+                                <Route index element={<Dashboard />} />
+                                <Route path="/api-keys" element={<ApiKeys />} />
+                                <Route path="/usage-logs" element={<AuditLogs scope="user" />} />
+                                <Route path="/settings" element={<Settings />} />
 
-                            <Route
-                                path="/providers"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <Providers />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/provider-groups"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <ProviderGroups />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/oauth-credentials"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <OAuthCredentials />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/routing-rules"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <RoutingRules />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/load-balance"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <LoadBalance />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/model-rates"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <ModelRates />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/api-keys"
-                                element={
-                                    <RequireAuth>
-                                        <Layout>
-                                            <ApiKeys />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/usage-logs"
-                                element={
-                                    <RequireAuth>
-                                        <Layout>
-                                            <AuditLogs key="user" scope="user" />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/admin/api-keys"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <ApiKeys mode="admin" />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/admin/users"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <Users />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/admin/audit-logs"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <AuditLogs key="admin" scope="admin" />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/admin/leaderboard"
-                                element={
-                                    <RequireAuth roles={['admin']}>
-                                        <Layout>
-                                            <UsageLeaderboard />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
-
-                            <Route
-                                path="/settings"
-                                element={
-                                    <RequireAuth>
-                                        <Layout>
-                                            <Settings />
-                                        </Layout>
-                                    </RequireAuth>
-                                }
-                            />
+                                <Route element={<RequireAuth roles={['admin']}><Outlet /></RequireAuth>}>
+                                    <Route path="/admin/monitoring" element={<Monitoring />} />
+                                    <Route path="/admin/audit-logs" element={<AuditLogs scope="admin" />} />
+                                    <Route path="/admin/leaderboard" element={<UsageLeaderboard />} />
+                                    <Route path="/providers" element={<Providers />} />
+                                    <Route path="/provider-groups" element={<ProviderGroups />} />
+                                    <Route path="/oauth-credentials" element={<OAuthCredentials />} />
+                                    <Route path="/routing-rules" element={<RoutingRules />} />
+                                    <Route path="/load-balance" element={<LoadBalance />} />
+                                    <Route path="/model-rates" element={<ModelRates />} />
+                                    <Route path="/admin/api-keys" element={<ApiKeys mode="admin" />} />
+                                    <Route path="/admin/users" element={<Users />} />
+                                </Route>
+                            </Route>
                         </Routes>
                     </BrowserRouter>
                     <ThemedToaster />
