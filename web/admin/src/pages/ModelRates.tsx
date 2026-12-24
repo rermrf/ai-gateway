@@ -114,7 +114,7 @@ export function ModelRates() {
         setEditor({ initialModel: model, useCatalog, rate })
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="模型费率"
                 description="按实际计费模型匹配全局费率。精确规则优先，其次匹配最长前缀。价格单位为美元 / 百万 Token。"

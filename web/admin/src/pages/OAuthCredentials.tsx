@@ -306,7 +306,7 @@ export function OAuthCredentials() {
     return (
         <div className="space-y-2.5 sm:space-y-4">
             <PageHeader
-                className="max-lg:[&_h1]:sr-only [&_h1]:tracking-normal"
+                className="[&_h1]:tracking-normal"
                 title="OAuth 凭据"
                 description={data && (
                     <>

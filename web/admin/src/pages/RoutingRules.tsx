@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { Input, SearchInput, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented'
@@ -43,7 +43,7 @@ export function RoutingRules() {
     const [search, setSearch] = useState('')
     const [formData, setFormData] = useState<CreateRoutingRuleRequest>(initialForm)
 
-    const { data: rules = [], isLoading } = useQuery({
+    const { data: rules = [], isLoading, isError, refetch } = useQuery({
         queryKey: ['routing-rules'],
         queryFn: routingRuleApi.list,
     })
@@ -160,7 +160,7 @@ export function RoutingRules() {
     }
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="路由规则"
                 description="按模型名称匹配模式将请求定向路由到指定上游渠道，支持模型别名改写。"
@@ -173,7 +173,7 @@ export function RoutingRules() {
             />
 
             <Card className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按匹配类型筛选"
                         value={typeFilter}
@@ -209,6 +209,8 @@ export function RoutingRules() {
 
                 {isLoading ? (
                     <LoadingState />
+                ) : isError ? (
+                    <LoadError label="路由规则" retry={() => refetch()} />
                 ) : filtered.length === 0 ? (
                     <EmptyState
                         icon={<GitBranch className="h-5 w-5" />}
@@ -228,7 +230,7 @@ export function RoutingRules() {
                         }
                     />
                 ) : (
-                    <Table className="whitespace-nowrap">
+                    <Table className="responsive-table routingrules-table whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>规则类型</TableHead>
@@ -251,28 +253,28 @@ export function RoutingRules() {
                                         <TableCell>
                                             <Badge variant={meta.variant}>{meta.label}</Badge>
                                         </TableCell>
-                                        <TableCell className="font-mono text-[13px] font-semibold text-tx">
+                                        <TableCell className="row-title font-mono text-[13px] font-semibold text-tx">
                                             {rule.pattern}
                                         <div className="text-[12px] font-normal text-tx-2">
                                             {rule.providerGroupId ? scopes.data?.find(g => g.id === rule.providerGroupId)?.name ?? '分组不可用' : '全局'}
                                         </div>
                                         </TableCell>
-                                        <TableCell className="font-medium text-tx">
+                                        <TableCell className="font-medium text-tx" data-label="目标提供商">
                                             {rule.providerName}
                                         </TableCell>
-                                        <TableCell className="font-mono text-[12.5px] text-tx-2">
+                                        <TableCell className="font-mono text-[12.5px] text-tx-2" data-label="映射实际模型">
                                             {rule.actualModel || '保持原模型名'}
                                         </TableCell>
-                                        <TableCell className="text-right font-mono tabular-nums text-tx-2">
+                                        <TableCell className="text-right font-mono tabular-nums text-tx-2" data-label="优先级">
                                             {rule.priority}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="row-status">
                                             <Badge variant={rule.enabled ? 'ok' : 'err'} dot>
                                                 {rule.enabled ? '启用' : '禁用'}
                                             </Badge>
                                         </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1.5">
+                                        <TableCell className="row-actions text-right">
+                                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                                 <Button
                                                     size="sm"
                                                     variant="light"

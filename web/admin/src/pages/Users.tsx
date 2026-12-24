@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
 import { Input, SearchInput } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented'
@@ -54,7 +54,7 @@ export function Users() {
     const [topUpAmount, setTopUpAmount] = useState('10.0')
     const [deletingUser, setDeletingUser] = useState<User | null>(null)
 
-    const { data: users = [], isLoading } = useQuery({
+    const { data: users = [], isLoading, isError, refetch } = useQuery({
         queryKey: ['users'],
         queryFn: adminUserApi.list,
     })
@@ -175,15 +175,15 @@ export function Users() {
     const validTopUp = Number.isFinite(parsedTopUp) && parsedTopUp > 0
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="用户管理"
-                description="设置用户权限、总并发上限和余额。实时占用与 RPM 每 5 秒刷新。"
+                description="管理用户权限与余额。并发和 RPM 每 5 秒刷新。"
             />
 
             <ConcurrencyNotice loads={loads.data} failed={loads.isError} />
             <Card className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按用户状态筛选"
                         value={statusFilter}
@@ -212,13 +212,15 @@ export function Users() {
 
                 {isLoading ? (
                     <LoadingState />
+                ) : isError ? (
+                    <LoadError label="用户" retry={() => refetch()} />
                 ) : filtered.length === 0 ? (
                     <EmptyState
                         icon={<UsersIcon className="h-5 w-5" />}
                         title={users.length ? '没有匹配的用户' : '暂无平台用户'}
                     />
                 ) : (
-                    <Table className="whitespace-nowrap">
+                    <Table className="responsive-table users-table whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>用户</TableHead>
@@ -240,7 +242,7 @@ export function Users() {
                                 const userLoad = loads.data?.users[u.id]
                                 return (
                                     <TableRow key={u.id}>
-                                        <TableCell>
+                                        <TableCell className="row-title">
                                             <div className="flex items-center gap-3">
                                                 <Monogram
                                                     text={u.username}
@@ -269,7 +271,7 @@ export function Users() {
                                                 </div>
                                             </div>
                                         </TableCell>
-                                        <TableCell className="text-tx-2">
+                                        <TableCell className="user-email text-tx-2">
                                             {u.email || '—'}
                                         </TableCell>
                                         <TableCell>
@@ -278,25 +280,25 @@ export function Users() {
                                             </Badge>
                                             {u.restrictPublicGroups && <div className="mt-1 text-[11.5px] text-tx-3">仅指定分组</div>}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="row-status">
                                             <Badge variant={st.variant} dot>
                                                 {st.label}
                                             </Badge>
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell data-label="总并发">
                                             <ConcurrencyMeter load={loads.isError ? undefined : loads.data?.users[u.id]}
                                                 configured={u.maxConcurrency ?? 0} enabled={loads.data?.enabled} />
                                         </TableCell>
-                                        <TableCell className="font-mono text-[12.5px] text-tx-2 tabular-nums">
+                                        <TableCell className="font-mono text-[12.5px] text-tx-2 tabular-nums" data-label="RPM">
                                             {loads.isError || userLoad?.rpm == null
                                                 ? '—'
                                                 : userLoad.rpm.toLocaleString()}
                                         </TableCell>
-                                        <TableCell className="font-mono text-[12.5px] text-tx-3 tabular-nums">
+                                        <TableCell className="font-mono text-[12.5px] text-tx-3 tabular-nums" data-label="注册日期">
                                             {new Date(u.createdAt).toLocaleDateString()}
                                         </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1.5">
+                                        <TableCell className="row-actions text-right">
+                                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                                 <Button
                                                     size="sm"
                                                     variant="plain"

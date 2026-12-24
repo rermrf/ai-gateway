@@ -121,7 +121,7 @@ export function UsageLeaderboard() {
     }
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="使用量排行榜"
                 description="按用户、API 密钥或客户端 IP 洞察周期内的请求频次与 Token 消耗占比。"
@@ -188,7 +188,7 @@ export function UsageLeaderboard() {
                         description="尝试切换更长的时间周期或更换统计维度。"
                     />
                 ) : (
-                    <Table className="tabular-nums">
+                    <Table className="responsive-table usageleaderboard-table tabular-nums">
                         <TableHeader>
                             <TableRow>
                                 <TableHead className="w-20">排名</TableHead>
@@ -229,19 +229,19 @@ export function UsageLeaderboard() {
                                                 </span>
                                             )}
                                         </TableCell>
-                                        <TableCell>{renderIdentity(entry)}</TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="row-title">{renderIdentity(entry)}</TableCell>
+                                        <TableCell className="text-right" data-label="请求数">
                                             <Badge variant="neutral" className="font-mono">
                                                 {entry.requestCount.toLocaleString()}
                                             </Badge>
                                         </TableCell>
-                                        <TableCell className="text-right font-mono text-tx-2">
+                                        <TableCell className="text-right font-mono text-tx-2" data-label="输入 Token">
                                             {entry.inputTokens.toLocaleString()}
                                         </TableCell>
-                                        <TableCell className="text-right font-mono text-tx-2">
+                                        <TableCell className="text-right font-mono text-tx-2" data-label="输出 Token">
                                             {entry.outputTokens.toLocaleString()}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell data-label="总 Token 与占比">
                                             <div className="flex items-center justify-end gap-3">
                                                 <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-surface-3 sm:block">
                                                     <div

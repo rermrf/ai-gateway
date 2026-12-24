@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { Input, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -92,7 +92,7 @@ export function LoadBalance() {
     const [formData, setFormData] = useState<CreateLoadBalanceGroupRequest>(initialForm)
     const [deletingGroup, setDeletingGroup] = useState<LoadBalanceGroup | null>(null)
 
-    const { data: groups = [], isLoading } = useQuery({
+    const { data: groups = [], isLoading, isError, refetch } = useQuery({
         queryKey: ['load-balance-groups'],
         queryFn: loadBalanceApi.listGroups,
     })
@@ -205,7 +205,7 @@ export function LoadBalance() {
     }
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
             <PageHeader
                 title="负载均衡"
                 description="管理多渠道流量分发与高可用故障转移策略组。"
@@ -243,6 +243,8 @@ export function LoadBalance() {
 
                 {isLoading ? (
                     <LoadingState />
+                ) : isError ? (
+                    <LoadError label="负载均衡组" retry={() => refetch()} />
                 ) : groups.length === 0 ? (
                     <EmptyState
                         icon={<Scale className="h-5 w-5" />}
@@ -256,7 +258,7 @@ export function LoadBalance() {
                         }
                     />
                 ) : (
-                    <Table className="whitespace-nowrap">
+                    <Table className="responsive-table loadbalance-table whitespace-nowrap">
                         <TableHeader>
                             <TableRow>
                                 <TableHead>名称</TableHead>
@@ -270,21 +272,21 @@ export function LoadBalance() {
                         <TableBody>
                             {groups.map((group) => (
                                 <TableRow key={group.id}>
-                                    <TableCell className="font-semibold text-tx">
+                                    <TableCell className="row-title font-semibold text-tx">
                                         {group.name}
                                         <div className="text-[12px] font-normal text-tx-2">
                                             {group.providerGroupId ? scopes.data?.find(g => g.id === group.providerGroupId)?.name ?? '分组不可用' : '全局'}
                                         </div>
                                     </TableCell>
-                                    <TableCell className="font-mono text-[13px] text-tx-2">
+                                    <TableCell className="font-mono text-[13px] text-tx-2" data-label="模型模式">
                                         {group.modelPattern}
                                     </TableCell>
-                                    <TableCell>
+                                    <TableCell data-label="调度策略">
                                         <Badge variant="accent" className="font-mono">
                                             {STRATEGIES.find(s => s.key === group.strategy)?.name ?? group.strategy}
                                         </Badge>
                                     </TableCell>
-                                    <TableCell>
+                                    <TableCell data-label="成员与会话">
                                         <div className="max-w-[200px] truncate" title={group.members?.map(m => m.providerName).join('、')}>
                                             {group.inheritProviders ? '自动继承组内渠道' : (group.members?.length ?? 0) + ' 个渠道'}
                                         </div>
@@ -294,12 +296,12 @@ export function LoadBalance() {
                                                 : '未启用粘性'}
                                         </div>
                                     </TableCell>
-                                    <TableCell>
+                                    <TableCell className="row-status">
                                         <Badge variant={group.enabled ? 'ok' : 'err'} dot>
                                             {group.enabled ? '启用' : '禁用'}
                                         </Badge>
                                     </TableCell>
-                                    <TableCell className="text-right">
+                                    <TableCell className="row-actions text-right">
                                         <div className="inline-flex items-center gap-1.5">
                                             <Button
                                                 size="sm"
