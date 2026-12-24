@@ -41,26 +41,32 @@ func (s SchedulingSettings) Valid() bool {
 
 // UsageBucket 汇总用量和实付金额，不存储会话、账号明文或推理内容。
 type UsageBucket struct {
-	Cost            float64
-	ProviderGroupID int64
-	Start           int64
-	ChannelID       int64
-	SharedKey       string
-	Requests        int64
-	Input           int64
-	Cached          int64
-	Output          int64
+	CacheInputTokens int64
+	CacheReadTokens  int64
+	Cost             float64
+	ProviderGroupID  int64
+	Start            int64
+	ChannelID        int64
+	SharedKey        string
+	Requests         int64
+	Input            int64
+	Cached           int64
+	Output           int64
 }
 
 type UsageTotals struct {
-	Cost     float64 `json:"cost"`
-	Input    int64   `json:"input"`
-	Cached   int64   `json:"cached"`
-	Output   int64   `json:"output"`
-	Requests int64   `json:"requests"`
+	CacheInputTokens int64   `json:"cacheInputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	Cost             float64 `json:"cost"`
+	Input            int64   `json:"input"`
+	Cached           int64   `json:"cached"`
+	Output           int64   `json:"output"`
+	Requests         int64   `json:"requests"`
 }
 
 func (t *UsageTotals) Add(row UsageBucket) {
+	t.CacheInputTokens += row.CacheInputTokens
+	t.CacheReadTokens += row.CacheReadTokens
 	t.Input += row.Input
 	t.Output += row.Output
 	t.Cached += row.Cached

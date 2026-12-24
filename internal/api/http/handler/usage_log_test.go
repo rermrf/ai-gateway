@@ -26,6 +26,7 @@ func TestPersonalUsageScope(t *testing.T) {
 	}{
 		{"no identity", 0, "?userId=99", 401},
 		{"invalid page", 7, "?page=-1", 400},
+		{"invalid cache status", 7, "?cache=invalid", 400},
 		{"override ignored", 7, "?userId=99&apiKeyId=3&effort=high&pageSize=200", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,4 +45,32 @@ func TestPersonalUsageScope(t *testing.T) {
 			require.Equal(t, tc.status, rec.Code)
 		})
 	}
+}
+
+func TestPersonalCacheSummaryAndLog(t *testing.T) {
+	svc := usagemocks.NewMockService(gomock.NewController(t))
+	h := UserHandler{usageSvc: svc, logger: logger.NewNopLogger()}
+	read := func(query string) string {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/usage-logs?userId=99&apiKeyId=3&page=2"+query, nil)
+		c.Set(string(middleware.UserIDKey), int64(7))
+		h.ListMyUsageLogs(c)
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	filters := map[string]any{"user_id": int64(7), "api_key_id": int64(3)}
+	svc.EXPECT().GetFilteredStats(gomock.Any(), filters).Return(&domain.UsageStats{
+		CacheStats: domain.CacheStats{CacheInputTokens: 400, CacheReadTokens: 300},
+	}, nil)
+	require.Contains(t, read("&summary=1"), `"cacheInputTokens":400`)
+	zero, write := 0, 80
+	svc.EXPECT().ListLogs(gomock.Any(), 2, 20, filters).Return([]*domain.UsageLog{
+		{Provider: "anthropic", InputTokens: 20, CachedTokens: &zero, CacheWriteTokens: &write},
+		{Provider: "openai", InputTokens: 20},
+	}, int64(22), nil)
+	body := read("")
+	require.Contains(t, body, `"cacheInputTokens":100`)
+	require.Contains(t, body, `"cacheInputTokens":0`)
+	require.Contains(t, body, `"cachedTokens":0`)
 }

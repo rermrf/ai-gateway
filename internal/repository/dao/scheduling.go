@@ -17,15 +17,17 @@ type GormSchedulingDAO struct{ db *gorm.DB }
 func NewSchedulingDAO(db *gorm.DB) SchedulingDAO { return &GormSchedulingDAO{db: db} }
 
 type UsageBucket struct {
-	Cost            float64
-	ProviderGroupID int64
-	Start           int64
-	ChannelID       int64
-	SharedKey       string
-	Requests        int64
-	Input           int64
-	Cached          int64
-	Output          int64
+	CacheInputTokens int64
+	CacheReadTokens  int64
+	Cost             float64
+	ProviderGroupID  int64
+	Start            int64
+	ChannelID        int64
+	SharedKey        string
+	Requests         int64
+	Input            int64
+	Cached           int64
+	Output           int64
 }
 
 // UsageBuckets 按入账时间聚合已提交的使用记录。旧记录回退到请求时间。
@@ -42,7 +44,7 @@ func (d *GormSchedulingDAO) UsageBuckets(ctx context.Context, from, to time.Time
 				ELSE GREATEST(CAST(input_tokens AS SIGNED)-COALESCE(cached_tokens,0),0) END) AS input,
 			SUM(CASE WHEN provider='anthropic' THEN COALESCE(cached_tokens,0)
 				ELSE LEAST(input_tokens,COALESCE(cached_tokens,0)) END) AS cached,
-			SUM(output_tokens) AS output, COALESCE(SUM(cost),0) AS cost`, from.Unix(), from).
+			SUM(output_tokens) AS output, COALESCE(SUM(cost),0) AS cost, `+cacheRatioSQL, from.Unix(), from).
 		Group("1,2,3,4").Scan(&rows).Error
 	return rows, err
 }

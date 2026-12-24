@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"ai-gateway/internal/domain"
 )
 
 // UsageLog 是使用记录的数据库模型。
@@ -65,16 +67,20 @@ func (UsageLog) TableName() string {
 
 // UsageStats 使用统计汇总。
 type UsageStats struct {
-	TotalRequests int64 `json:"totalRequests"`
-	TotalInputs   int64 `json:"totalInputTokens"`
-	TotalOutputs  int64 `json:"totalOutputTokens"`
-	AvgLatencyMs  int64 `json:"avgLatencyMs"`
-	SuccessCount  int64 `json:"successCount"`
-	ErrorCount    int64 `json:"errorCount"`
+	domain.CacheStats
+	CacheHitFirstMs  *float64 `json:"cacheHitFirstMs"`
+	CacheMissFirstMs *float64 `json:"cacheMissFirstMs"`
+	TotalRequests    int64    `json:"totalRequests"`
+	TotalInputs      int64    `json:"totalInputTokens"`
+	TotalOutputs     int64    `json:"totalOutputTokens"`
+	AvgLatencyMs     int64    `json:"avgLatencyMs"`
+	SuccessCount     int64    `json:"successCount"`
+	ErrorCount       int64    `json:"errorCount"`
 }
 
 // DailyUsage 每日使用统计。
 type DailyUsage struct {
+	domain.CacheStats
 	Date         string `json:"date"`
 	Requests     int64  `json:"requests"`
 	InputTokens  int64  `json:"inputTokens"`
@@ -97,6 +103,7 @@ type UsageLogDAO interface {
 	GetDailyUsageByUserID(ctx context.Context, userID int64, days int) ([]DailyUsage, error)
 
 	GetGlobalStats(ctx context.Context) (*UsageStats, error)
+	GetFilteredStats(ctx context.Context, filters map[string]any) (*UsageStats, error)
 	List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*UsageLog, int64, error)
 	GetTopUsers(ctx context.Context, limit, days int) ([]LeaderboardEntry, error)
 	GetTopAPIKeys(ctx context.Context, limit, days int) ([]LeaderboardEntry, error)
@@ -135,18 +142,42 @@ func (d *GormUsageLogDAO) Create(ctx context.Context, log *UsageLog) error {
 	return settlementDB(ctx, d.db).Create(log).Error
 }
 
+// 与 domain.UsageLog.CacheStats 保持一致。未上报缓存的请求仍计入总输入，不参与命中率。
+const contextTokensSQL = `(GREATEST(input_tokens, 0) + CASE WHEN provider = 'anthropic'
+	THEN GREATEST(COALESCE(cached_tokens, 0), 0) + GREATEST(COALESCE(cache_write_tokens, 0), 0) ELSE 0 END)`
+
+const validCacheSQL = `(input_tokens >= 0 AND cached_tokens >= 0 AND COALESCE(cache_write_tokens, 0) >= 0 AND (
+	(provider = 'anthropic' AND (input_tokens > 0 OR cached_tokens > 0 OR cache_write_tokens > 0))
+	OR (provider IN ('openai','chat_completions','responses') AND input_tokens > 0 AND cached_tokens <= input_tokens)))`
+
+const cacheRatioSQL = `COALESCE(SUM(CASE WHEN ` + validCacheSQL + ` THEN ` + contextTokensSQL + ` ELSE 0 END), 0) AS cache_input_tokens,
+	COALESCE(SUM(CASE WHEN ` + validCacheSQL + ` THEN cached_tokens ELSE 0 END), 0) AS cache_read_tokens`
+
+const cacheStatsSQL = `COALESCE(SUM(` + contextTokensSQL + `), 0) AS context_tokens,
+	` + cacheRatioSQL + `,
+	COALESCE(SUM(GREATEST(cache_write_tokens, 0)), 0) AS cache_write_tokens,
+	COUNT(CASE WHEN ` + validCacheSQL + ` THEN 1 END) AS cache_samples,
+	COUNT(CASE WHEN ` + validCacheSQL + ` AND cached_tokens > 0 THEN 1 END) AS cache_hits`
+
 func (d *GormUsageLogDAO) GetStatsByUserID(ctx context.Context, userID int64) (*UsageStats, error) {
+	return d.GetFilteredStats(ctx, map[string]any{"user_id": userID})
+}
+
+func (d *GormUsageLogDAO) GetGlobalStats(ctx context.Context) (*UsageStats, error) {
+	return d.GetFilteredStats(ctx, nil)
+}
+
+func (d *GormUsageLogDAO) GetFilteredStats(ctx context.Context, filters map[string]any) (*UsageStats, error) {
 	var stats UsageStats
-	err := d.db.WithContext(ctx).Model(&UsageLog{}).
-		Select(`
-			COUNT(*) as total_requests,
-			CAST(COALESCE(SUM(input_tokens), 0) AS UNSIGNED) as total_inputs,
-			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as total_outputs,
-			CAST(COALESCE(AVG(latency_ms), 0) AS UNSIGNED) as avg_latency_ms,
-			CAST(SUM(CASE WHEN status_code >= 200 AND status_code < 300 THEN 1 ELSE 0 END) AS UNSIGNED) as success_count,
-			CAST(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS UNSIGNED) as error_count
-		`).
-		Where("user_id = ?", userID).
+	err := d.filteredLogs(ctx, filters).
+		Select(`COUNT(*) AS total_requests,
+			COALESCE(SUM(input_tokens), 0) AS total_inputs,
+			COALESCE(SUM(output_tokens), 0) AS total_outputs,
+			CAST(COALESCE(AVG(latency_ms), 0) AS UNSIGNED) AS avg_latency_ms,
+			COUNT(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 END) AS success_count,
+			AVG(CASE WHEN ` + validCacheSQL + ` AND cached_tokens > 0 THEN first_token_ms END) AS cache_hit_first_ms,
+			AVG(CASE WHEN ` + validCacheSQL + ` AND cached_tokens = 0 THEN first_token_ms END) AS cache_miss_first_ms,
+			COUNT(CASE WHEN status_code >= 400 THEN 1 END) AS error_count, ` + cacheStatsSQL).
 		Scan(&stats).Error
 	return &stats, err
 }
@@ -158,8 +189,7 @@ func (d *GormUsageLogDAO) GetDailyUsageByUserID(ctx context.Context, userID int6
 			DATE(created_at) as date,
 			COUNT(*) as requests,
 			CAST(COALESCE(SUM(input_tokens), 0) AS UNSIGNED) as input_tokens,
-			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as output_tokens
-		`).
+			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as output_tokens, `+cacheStatsSQL).
 		Where("user_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)", userID, days).
 		Group("DATE(created_at)").
 		Order("date DESC").
@@ -167,27 +197,16 @@ func (d *GormUsageLogDAO) GetDailyUsageByUserID(ctx context.Context, userID int6
 	return usage, err
 }
 
-func (d *GormUsageLogDAO) GetGlobalStats(ctx context.Context) (*UsageStats, error) {
-	var stats UsageStats
-	err := d.db.WithContext(ctx).Model(&UsageLog{}).
-		Select(`
-			COUNT(*) as total_requests,
-			CAST(COALESCE(SUM(input_tokens), 0) AS UNSIGNED) as total_inputs,
-			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as total_outputs,
-			CAST(COALESCE(AVG(latency_ms), 0) AS UNSIGNED) as avg_latency_ms,
-			CAST(SUM(CASE WHEN status_code >= 200 AND status_code < 300 THEN 1 ELSE 0 END) AS UNSIGNED) as success_count,
-			CAST(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS UNSIGNED) as error_count
-		`).
-		Scan(&stats).Error
-	return &stats, err
-}
-
-func (d *GormUsageLogDAO) List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*UsageLog, int64, error) {
-	var logs []*UsageLog
-	var total int64
-
+func (d *GormUsageLogDAO) filteredLogs(ctx context.Context, filters map[string]any) *gorm.DB {
 	query := d.db.WithContext(ctx).Model(&UsageLog{})
-
+	switch filters["cache"] {
+	case "hit":
+		query = query.Where(validCacheSQL + " AND cached_tokens > 0")
+	case "miss":
+		query = query.Where(validCacheSQL + " AND cached_tokens = 0")
+	case "unknown":
+		query = query.Where(validCacheSQL + " IS NOT TRUE")
+	}
 	if userID, ok := filters["user_id"]; ok && userID != nil {
 		query = query.Where("user_id = ?", userID)
 	}
@@ -209,6 +228,13 @@ func (d *GormUsageLogDAO) List(ctx context.Context, page, pageSize int, filters 
 	if to, ok := filters["to"]; ok {
 		query = query.Where("created_at < ?", to)
 	}
+	return query
+}
+
+func (d *GormUsageLogDAO) List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*UsageLog, int64, error) {
+	var logs []*UsageLog
+	var total int64
+	query := d.filteredLogs(ctx, filters)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}

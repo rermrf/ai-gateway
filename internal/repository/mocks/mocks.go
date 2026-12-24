@@ -204,6 +204,21 @@ func (mr *MockUsageLogRepositoryMockRecorder) GetDailyUsageByUserID(arg0, arg1, 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDailyUsageByUserID", reflect.TypeOf((*MockUsageLogRepository)(nil).GetDailyUsageByUserID), arg0, arg1, arg2)
 }
 
+// GetFilteredStats mocks base method.
+func (m *MockUsageLogRepository) GetFilteredStats(arg0 context.Context, arg1 map[string]interface{}) (*domain.UsageStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetFilteredStats", arg0, arg1)
+	ret0, _ := ret[0].(*domain.UsageStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetFilteredStats indicates an expected call of GetFilteredStats.
+func (mr *MockUsageLogRepositoryMockRecorder) GetFilteredStats(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFilteredStats", reflect.TypeOf((*MockUsageLogRepository)(nil).GetFilteredStats), arg0, arg1)
+}
+
 // GetGlobalStats mocks base method.
 func (m *MockUsageLogRepository) GetGlobalStats(arg0 context.Context) (*domain.UsageStats, error) {
 	m.ctrl.T.Helper()

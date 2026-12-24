@@ -72,12 +72,15 @@ func (u *UsageLog) IsSuccess() bool {
 
 // UsageStats 使用统计汇总。
 type UsageStats struct {
-	TotalRequests int64 `json:"totalRequests"`
-	TotalInputs   int64 `json:"totalInputTokens"`
-	TotalOutputs  int64 `json:"totalOutputTokens"`
-	AvgLatencyMs  int64 `json:"avgLatencyMs"`
-	SuccessCount  int64 `json:"successCount"`
-	ErrorCount    int64 `json:"errorCount"`
+	CacheStats
+	CacheHitFirstMs  *float64 `json:"cacheHitFirstMs"`
+	CacheMissFirstMs *float64 `json:"cacheMissFirstMs"`
+	TotalRequests    int64    `json:"totalRequests"`
+	TotalInputs      int64    `json:"totalInputTokens"`
+	TotalOutputs     int64    `json:"totalOutputTokens"`
+	AvgLatencyMs     int64    `json:"avgLatencyMs"`
+	SuccessCount     int64    `json:"successCount"`
+	ErrorCount       int64    `json:"errorCount"`
 }
 
 // TotalTokens 返回总 Token 数。
@@ -95,6 +98,7 @@ func (s *UsageStats) SuccessRate() float64 {
 
 // DailyUsage 每日使用统计。
 type DailyUsage struct {
+	CacheStats
 	Date         string `json:"date"`
 	Requests     int64  `json:"requests"`
 	InputTokens  int64  `json:"inputTokens"`

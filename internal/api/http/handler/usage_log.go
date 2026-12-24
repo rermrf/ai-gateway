@@ -9,6 +9,7 @@ import (
 
 	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/api/http/middleware"
+	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/usage"
@@ -39,6 +40,14 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 	if owner != nil {
 		filters["user_id"] = *owner
 	}
+	switch state := c.Query("cache"); state {
+	case "":
+	case "hit", "miss", "unknown":
+		filters["cache"] = state
+	default:
+		ginx.Fail(c, errs.CodeInvalidParameter, "缓存状态无效")
+		return
+	}
 	for key, column := range map[string]string{"providerGroupId": "provider_group_id", "apiKeyId": "api_key_id", "statusCode": "status_code", "userId": "user_id"} {
 		if key == "userId" && owner != nil {
 			continue
@@ -67,11 +76,32 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 			filters[key] = timestamp
 		}
 	}
+	// 汇总和分页共用权限与筛选，翻页和仪表盘最近调用不触发全量聚合。
+	if c.Query("summary") == "1" {
+		stats, err := svc.GetFilteredStats(c.Request.Context(), filters)
+		if err != nil {
+			l.Error("failed to summarize usage logs", logger.Error(err))
+			ginx.FromErr(c, err)
+			return
+		}
+		ginx.OK(c, stats)
+		return
+	}
 	logs, total, err := svc.ListLogs(c.Request.Context(), page, size, filters)
 	if err != nil {
 		l.Error("failed to list usage logs", logger.Error(err))
 		ginx.FromErr(c, err)
 		return
 	}
-	ginx.OK(c, gin.H{"data": logs, "total": total, "page": page, "size": size})
+	type logRow struct {
+		*domain.UsageLog
+		ContextTokens    int64 `json:"contextTokens"`
+		CacheInputTokens int64 `json:"cacheInputTokens"`
+	}
+	rows := make([]logRow, len(logs))
+	for i, row := range logs {
+		tokens := row.CacheStats()
+		rows[i] = logRow{row, tokens.ContextTokens, tokens.CacheInputTokens}
+	}
+	ginx.OK(c, gin.H{"data": rows, "total": total, "page": page, "size": size})
 }

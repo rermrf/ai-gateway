@@ -15,6 +15,7 @@ type UsageLogRepository interface {
 	GetStatsByUserID(ctx context.Context, userID int64) (*domain.UsageStats, error)
 	GetDailyUsageByUserID(ctx context.Context, userID int64, days int) ([]domain.DailyUsage, error)
 	GetGlobalStats(ctx context.Context) (*domain.UsageStats, error)
+	GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error)
 	List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error)
 	GetTopUsers(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error)
 	GetTopAPIKeys(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error)
@@ -146,17 +147,23 @@ func (r *usageLogRepository) Create(ctx context.Context, log *domain.UsageLog) e
 }
 
 func (r *usageLogRepository) GetStatsByUserID(ctx context.Context, userID int64) (*domain.UsageStats, error) {
-	daoStats, err := r.dao.GetStatsByUserID(ctx, userID)
+	return usageStats(r.dao.GetStatsByUserID(ctx, userID))
+}
+
+func usageStats(daoStats *dao.UsageStats, err error) (*domain.UsageStats, error) {
 	if err != nil {
 		return nil, err
 	}
 	return &domain.UsageStats{
-		TotalRequests: daoStats.TotalRequests,
-		TotalInputs:   daoStats.TotalInputs,
-		TotalOutputs:  daoStats.TotalOutputs,
-		AvgLatencyMs:  daoStats.AvgLatencyMs,
-		SuccessCount:  daoStats.SuccessCount,
-		ErrorCount:    daoStats.ErrorCount,
+		CacheStats:       daoStats.CacheStats,
+		CacheHitFirstMs:  daoStats.CacheHitFirstMs,
+		CacheMissFirstMs: daoStats.CacheMissFirstMs,
+		TotalRequests:    daoStats.TotalRequests,
+		TotalInputs:      daoStats.TotalInputs,
+		TotalOutputs:     daoStats.TotalOutputs,
+		AvgLatencyMs:     daoStats.AvgLatencyMs,
+		SuccessCount:     daoStats.SuccessCount,
+		ErrorCount:       daoStats.ErrorCount,
 	}, nil
 }
 
@@ -168,6 +175,7 @@ func (r *usageLogRepository) GetDailyUsageByUserID(ctx context.Context, userID i
 	usage := make([]domain.DailyUsage, len(daoUsage))
 	for i, u := range daoUsage {
 		usage[i] = domain.DailyUsage{
+			CacheStats:   u.CacheStats,
 			Date:         u.Date,
 			Requests:     u.Requests,
 			InputTokens:  u.InputTokens,
@@ -178,18 +186,11 @@ func (r *usageLogRepository) GetDailyUsageByUserID(ctx context.Context, userID i
 }
 
 func (r *usageLogRepository) GetGlobalStats(ctx context.Context) (*domain.UsageStats, error) {
-	daoStats, err := r.dao.GetGlobalStats(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &domain.UsageStats{
-		TotalRequests: daoStats.TotalRequests,
-		TotalInputs:   daoStats.TotalInputs,
-		TotalOutputs:  daoStats.TotalOutputs,
-		AvgLatencyMs:  daoStats.AvgLatencyMs,
-		SuccessCount:  daoStats.SuccessCount,
-		ErrorCount:    daoStats.ErrorCount,
-	}, nil
+	return usageStats(r.dao.GetGlobalStats(ctx))
+}
+
+func (r *usageLogRepository) GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error) {
+	return usageStats(r.dao.GetFilteredStats(ctx, filters))
 }
 
 func (r *usageLogRepository) List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error) {

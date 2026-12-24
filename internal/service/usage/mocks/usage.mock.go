@@ -35,6 +35,21 @@ func (m *MockService) EXPECT() *MockServiceMockRecorder {
 	return m.recorder
 }
 
+// GetFilteredStats mocks base method.
+func (m *MockService) GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetFilteredStats", ctx, filters)
+	ret0, _ := ret[0].(*domain.UsageStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetFilteredStats indicates an expected call of GetFilteredStats.
+func (mr *MockServiceMockRecorder) GetFilteredStats(ctx, filters interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFilteredStats", reflect.TypeOf((*MockService)(nil).GetFilteredStats), ctx, filters)
+}
+
 // GetGlobalDailyUsage mocks base method.
 func (m *MockService) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.DailyUsage, error) {
 	m.ctrl.T.Helper()

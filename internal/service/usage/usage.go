@@ -24,6 +24,8 @@ type Service interface {
 	GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.DailyUsage, error)
 	// LogRequest 记录请求使用情况
 	LogRequest(ctx context.Context, log *domain.UsageLog) error
+	// GetFilteredStats 按日志列表的完整筛选范围汇总用量。
+	GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error)
 	// ListLogs 获取日志列表
 	ListLogs(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error)
 	// GetLeaderboard 获取使用量排行榜
@@ -134,6 +136,10 @@ func contextLength(log *domain.UsageLog) int {
 		}
 	}
 	return n
+}
+
+func (s *service) GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error) {
+	return s.usageLogRepo.GetFilteredStats(ctx, filters)
 }
 
 // ListLogs 获取日志列表。
