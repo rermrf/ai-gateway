@@ -19,6 +19,7 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/dao"
 	"ai-gateway/internal/service/auth"
@@ -116,7 +117,8 @@ func billingFixture(t *testing.T) (*gorm.DB, *config.Config, func() billing.Serv
 
 func TestBillingRecoveryAndConcurrentReplay(t *testing.T) {
 	db, cfg, instance, log := billingFixture(t)
-	ctx := t.Context()
+	m := metrics.New(nil)
+	ctx := metrics.WithMeter(t.Context(), m)
 	repo := repository.NewBillingRepository(dao.NewBillingDAO(db), cfg)
 	id := uuid.NewString()
 	ready, err := repo.Enqueue(ctx, id, log)
@@ -176,6 +178,10 @@ func TestBillingRecoveryAndConcurrentReplay(t *testing.T) {
 	require.NoError(t, restarted.Recover(ctx))
 	check(9.39, 0.61, 1)
 	require.ErrorIs(t, restarted.Retry(ctx, uuid.NewString()), errs.ErrNotFound)
+	body := billingMetrics(m)
+	require.Contains(t, body, `aigw_billing_settlement_total{path="ordinary",result="committed"} 1`+"\n")
+	require.Contains(t, body, `aigw_billing_settlement_total{path="ordinary",result="failed"} 8`+"\n")
+	require.Contains(t, body, `aigw_billing_settlement_total{path="ordinary",result="skipped"} 12`+"\n")
 }
 
 func TestBillingDiskRecoveryAndRepeatedRequestID(t *testing.T) {
@@ -213,4 +219,61 @@ func TestBillingDiskRecoveryAndRepeatedRequestID(t *testing.T) {
 	var wallet dao.Wallet
 	require.NoError(t, db.Where("user_id=8").First(&wallet).Error)
 	require.Equal(t, 8.78, wallet.Balance)
+}
+
+func billingMetrics(m *metrics.Meter) string {
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	return rec.Body.String()
+}
+
+func TestBillingBacklogSnapshots(t *testing.T) {
+	db, cfg, _, _ := billingFixture(t)
+	require.NoError(t, db.AutoMigrate(&dao.ResponseRef{}))
+	now := time.Now()
+	past, future := now.Add(-10*time.Minute), now.Add(time.Hour)
+	for _, task := range []dao.BillingTask{
+		{NextAttemptAt: &past},
+		{Attempts: 1, NextAttemptAt: &past},
+		{Attempts: 1, NextAttemptAt: &future},
+		{Attempts: 8},
+	} {
+		task.ID, task.CreatedAt, task.Payload = uuid.NewString(), past, "{}"
+		require.NoError(t, db.Create(&task).Error)
+	}
+	for _, ref := range []dao.ResponseRef{
+		{ResponseID: "overdue", Pending: true, NextPoll: past},
+		{ResponseID: "leased", Pending: true, NextPoll: future},
+		{ResponseID: "finished", NextPoll: past},
+	} {
+		ref.CreatedAt = past
+		require.NoError(t, db.Create(&ref).Error)
+	}
+	for _, file := range []string{uuid.NewString() + ".json", ".pending-1", "foreign.json"} {
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.BillingSpoolDir, file), []byte("{}"), 0600))
+	}
+	m := metrics.New(nil)
+	ctx := metrics.WithMeter(t.Context(), m)
+	s := billing.NewBacklogService(repository.NewBacklogRepository(dao.NewBacklogDAO(db), cfg))
+	require.NoError(t, s.Refresh(ctx))
+	body := billingMetrics(m)
+	for _, state := range []string{"new", "retry_due", "backoff", "manual", "spool"} {
+		require.Contains(t, body, `aigw_billing_tasks{state="`+state+`"} 1`+"\n")
+	}
+	require.Contains(t, body, `aigw_billing_tasks{state="due"} 2`)
+	require.Contains(t, body, `aigw_responses_pending{state="overdue"} 1`)
+	require.Contains(t, body, `aigw_responses_pending{state="pending"} 2`)
+	require.Regexp(t, `aigw_billing_oldest_age_seconds\{state="due"\} 60[0-9]`, body)
+	// 单个数据源失败不能显示为队列清空，也不能影响其他快照。
+	require.NoError(t, db.Migrator().DropTable(&dao.BillingTask{}))
+	require.Error(t, s.Refresh(ctx))
+	body = billingMetrics(m)
+	require.Contains(t, body, `aigw_snapshot_available{source="billing"} 0`)
+	require.Contains(t, body, `aigw_snapshot_timestamp_seconds{source="billing"}`)
+	require.NotContains(t, body, `aigw_billing_tasks{state="due"}`)
+	require.Contains(t, body, `aigw_billing_tasks{state="spool"} 1`)
+	require.Contains(t, body, `aigw_responses_pending{state="pending"} 2`)
+	require.NoError(t, db.AutoMigrate(&dao.BillingTask{}))
+	require.NoError(t, s.Refresh(ctx))
+	require.Contains(t, billingMetrics(m), `aigw_billing_tasks{state="due"} 0`)
 }

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 )
 
 // Scheduler 为每个启用的任务启动独立循环，同一实例内的同名任务串行执行。
@@ -74,6 +76,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		if !entry.Options.Enabled {
 			continue
 		}
+		metrics.From(ctx).EnableJob(entry.Job.Name(), entry.Options.Interval)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -116,10 +119,20 @@ func (s *Scheduler) execute(parent context.Context, entry Entry) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, entry.Options.Timeout)
 	defer cancel()
+	ctx, span := tracing.Start(ctx, "job."+entry.Job.Name())
 	var err error
 	defer func() {
+		result := "success"
+		defer func() {
+			metrics.From(parent).Job(entry.Job.Name(), result, time.Since(started))
+			tracing.End(span, result, result != "success" && result != "cancelled")
+		}()
 		fields := []logger.Field{logger.String("job", entry.Job.Name()), logger.Duration("duration", time.Since(started))}
+		if id := tracing.ID(ctx); id != "" {
+			fields = append(fields, logger.String("trace_id", id))
+		}
 		if recovered := recover(); recovered != nil {
+			result = "panic"
 			s.logger.Error("job panicked", append(fields, logger.String("panic_type", fmt.Sprintf("%T", recovered)), logger.String("stack", string(debug.Stack())))...)
 			return
 		}
@@ -128,10 +141,13 @@ func (s *Scheduler) execute(parent context.Context, entry Entry) {
 		}
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
+			result = "timeout"
 			s.logger.Warn("job timed out", append(fields, logger.Error(err))...)
 		case parent.Err() != nil && errors.Is(err, context.Canceled):
+			result = "cancelled"
 			s.logger.Debug("job cancelled", fields...)
 		case err != nil:
+			result = "failed"
 			s.logger.Error("job failed", append(fields, logger.Error(err))...)
 		default:
 			s.logger.Debug("job completed", fields...)

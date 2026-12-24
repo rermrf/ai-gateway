@@ -11,6 +11,8 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/pkg/tracing"
 	"ai-gateway/internal/repository"
 	"ai-gateway/internal/service/usage"
 )
@@ -41,21 +43,30 @@ func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
 	id := uuid.NewString()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	ready, err := s.repo.Enqueue(ctx, id, log)
+	m := metrics.From(ctx)
+	l := s.logger.With(logger.String("execution_id", log.ExecutionID), logger.String("request_id", log.RequestID), logger.String("billing_task_id", id))
+	l = tracing.Logger(ctx, l)
+	enqueueCtx, span := tracing.Start(ctx, "billing.enqueue")
+	ready, err := s.repo.Enqueue(enqueueCtx, id, log)
+	tracing.Finish(span, err)
 	if err != nil {
-		s.logger.Error("cannot persist billing task", logger.String("id", id), logger.Error(err))
+		m.Persist("failed")
+		l.Error("cannot persist billing task", logger.Error(err))
 		return errs.New(errs.CodeInternalError, "无法保存计费任务")
 	}
 	if !ready {
-		s.logger.Warn("billing task saved to local spool", logger.String("id", id))
+		m.Persist("spooled")
+		l.Warn("billing task saved to local spool")
 		return nil
 	}
+	m.Persist("database")
+	l.Info("billing task persisted")
 	// 只加速首次结算。名额不足或进程退出时，任务仍可由任意实例接手。
 	select {
 	case s.slots <- struct{}{}:
 		go func() {
 			defer func() { <-s.slots }()
-			_ = s.attempt(context.Background(), id, false)
+			_ = s.attempt(context.WithoutCancel(ctx), id, false)
 		}()
 	default:
 	}
@@ -67,14 +78,30 @@ const maxAttempts = 8
 func (s *service) attempt(ctx context.Context, id string, manual bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	attempts, err := s.repo.Settle(ctx, id, manual, s.usage.LogRequest)
+	m := metrics.From(ctx)
+	ctx, span := tracing.Start(ctx, "billing.settle")
+	l := s.logger.With(logger.String("billing_task_id", id))
+	l = tracing.Logger(ctx, l)
+	recorded := false
+	attempts, err := s.repo.Settle(ctx, id, manual, func(tx context.Context, log *domain.UsageLog) error {
+		recorded = true
+		return s.usage.LogRequest(tx, log)
+	})
+	tracing.Finish(span, err)
 	if err == nil {
+		result := "skipped"
+		if recorded {
+			result = "committed"
+		}
+		m.Settled("ordinary", result)
+		l.Debug("settlement finished", logger.String("result", result))
 		return nil
 	}
 	if attempts < 0 && errors.Is(err, errs.ErrNotFound) {
 		return errs.ErrNotFound
 	}
-	s.logger.Error("billing settlement failed", logger.String("id", id), logger.Int("attempt", attempts+1), logger.Error(err))
+	m.Settled("ordinary", "failed")
+	l.Error("billing settlement failed", logger.Int("attempt", attempts+1), logger.Error(err))
 	if attempts < 0 {
 		return errs.New(errs.CodeInternalError, "无法读取计费任务")
 	}
@@ -95,7 +122,7 @@ func (s *service) attempt(ctx context.Context, id string, manual bool) error {
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer stop()
 	if saveErr := s.repo.Failed(saveCtx, id, attempts, next, reason); saveErr != nil {
-		s.logger.Error("cannot schedule billing retry", logger.String("id", id), logger.Error(saveErr))
+		l.Error("cannot schedule billing retry", logger.Error(saveErr))
 	}
 	return errs.New(errs.CodeInternalError, reason)
 }
@@ -111,7 +138,11 @@ func (s *service) Recover(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(restoreErr, err)
 		}
-		_ = s.attempt(ctx, id, false)
+		result := "success"
+		if err := s.attempt(ctx, id, false); err != nil {
+			result = "failed"
+		}
+		metrics.From(ctx).Item("billing_recovery", result)
 	}
 	return restoreErr
 }
