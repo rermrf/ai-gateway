@@ -403,6 +403,14 @@ MySQL 无法接收入队写入时，网关会在 `billingSpoolDir` 指定的目�
 
 RPM 每 5 秒刷新。Redis 不可用时返回 `available=false` 且 `rpm=null`，不会显示成 0 或中断推理请求。RPM 与历史 Usage 统计和当前在途并发分别表示请求速率、累计用量和正在执行的请求数。
 
+### 平台用量趋势
+
+管理员在「仪表盘 → 平台概览」查看已入库的请求量、Token 用量和缓存命中率。顶部累计指标覆盖全部历史记录，时间选择器只影响趋势图。点击「查看时段明细」可按相同的起止时间打开审计日志。
+
+`GET /api/admin/dashboard/trend?period=24h` 按请求时间从 MySQL 的 `usage_logs` 聚合。可选时段为 `1h`、`24h`（默认）和 `7d`，分别每 3 分钟、1 小时和 6 小时统计一次。返回的 `points` 按时间升序覆盖 `[from, to)`，每段长度为 `stepSeconds` 秒。延迟结算的请求入库后，刷新即可在原请求时段看到。
+
+时段缓存命中率用各段的 `cacheReadTokens` 总和除以 `cacheInputTokens` 总和。未报告缓存读取量的请求仍计入总用量，无有效输入的时段在缓存率图中留空。平台趋势可独立于 Prometheus 使用。「运行监控」沿用采样数据，适合排查实时故障。
+
 ### 服务重启
 
 停机时 `/health/ready` 和新的 `/v1/` 请求返回 503，已有 Responses WebSocket 收到 `1012 Service Restart`。Codex 是否自动重试取决于客户端策略。SSE 和 WebSocket 断线后不能从中断处续传。
