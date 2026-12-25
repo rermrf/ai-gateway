@@ -8,6 +8,7 @@ import (
 	domain "ai-gateway/internal/domain"
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	gomock "github.com/golang/mock/gomock"
 )
@@ -232,6 +233,21 @@ func (m *MockUsageLogRepository) GetGlobalStats(arg0 context.Context) (*domain.U
 func (mr *MockUsageLogRepositoryMockRecorder) GetGlobalStats(arg0 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGlobalStats", reflect.TypeOf((*MockUsageLogRepository)(nil).GetGlobalStats), arg0)
+}
+
+// GetGlobalTrend mocks base method.
+func (m *MockUsageLogRepository) GetGlobalTrend(arg0 context.Context, arg1, arg2 time.Time, arg3 time.Duration) ([]domain.UsageTrendPoint, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetGlobalTrend", arg0, arg1, arg2, arg3)
+	ret0, _ := ret[0].([]domain.UsageTrendPoint)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetGlobalTrend indicates an expected call of GetGlobalTrend.
+func (mr *MockUsageLogRepositoryMockRecorder) GetGlobalTrend(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGlobalTrend", reflect.TypeOf((*MockUsageLogRepository)(nil).GetGlobalTrend), arg0, arg1, arg2, arg3)
 }
 
 // GetStatsByUserID mocks base method.

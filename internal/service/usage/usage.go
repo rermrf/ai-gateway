@@ -3,6 +3,7 @@ package usage
 
 import (
 	"context"
+	"time"
 
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
@@ -20,8 +21,8 @@ import (
 type Service interface {
 	// GetGlobalStats 获取全局使用统计（管理员）
 	GetGlobalStats(ctx context.Context) (*domain.UsageStats, error)
-	// GetDailyUsage 获取全局每日使用统计（管理员）
-	GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.DailyUsage, error)
+	// GetGlobalTrend 获取平台已入库请求的分时用量（管理员）。
+	GetGlobalTrend(ctx context.Context, period string) (*domain.UsageTrend, error)
 	// LogRequest 记录请求使用情况
 	LogRequest(ctx context.Context, log *domain.UsageLog) error
 	// GetFilteredStats 按日志列表的完整筛选范围汇总用量。
@@ -77,13 +78,26 @@ func (s *service) GetGlobalStats(ctx context.Context) (*domain.UsageStats, error
 	return stats, nil
 }
 
-// GetGlobalDailyUsage 获取全局每日使用统计。
-func (s *service) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.DailyUsage, error) {
-	s.logger.Debug("getting global daily usage", logger.Int("days", days))
-
-	// TODO: 需要在 repository 层添加 GetGlobalDailyUsage 方法
-	// 目前可以返回空切片或实现一个聚合逻辑
-	return []domain.DailyUsage{}, nil
+func (s *service) GetGlobalTrend(ctx context.Context, period string) (*domain.UsageTrend, error) {
+	var span, step time.Duration
+	switch period {
+	case "1h":
+		span, step = time.Hour, 3*time.Minute
+	case "24h":
+		span, step = 24*time.Hour, time.Hour
+	case "7d":
+		span, step = 7*24*time.Hour, 6*time.Hour
+	default:
+		return nil, errs.ErrInvalidParameter
+	}
+	to := time.Now().Truncate(time.Second)
+	from := to.Add(-span)
+	points, err := s.usageLogRepo.GetGlobalTrend(ctx, from, to, step)
+	if err != nil {
+		s.logger.Error("failed to get global usage trend", logger.Error(err))
+		return nil, err
+	}
+	return &domain.UsageTrend{From: from, To: to, StepSeconds: int(step / time.Second), Points: points}, nil
 }
 
 // LogRequest 在同一事务中扣减钱包、记录流水、增加密钥用量并写入审计。

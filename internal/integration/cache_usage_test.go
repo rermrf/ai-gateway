@@ -77,3 +77,46 @@ func TestCacheUsageAggregates(t *testing.T) {
 	require.Len(t, models, 1)
 	require.Equal(t, global.CacheStats, models[0].CacheStats)
 }
+
+func TestGlobalTrendMatchesAuditWindow(t *testing.T) {
+	db := repositorytest.NewMySQL(t)
+	require.NoError(t, db.AutoMigrate(&dao.UsageLog{}))
+	repo := repository.NewUsageLogRepository(dao.NewGormUsageLogDAO(db))
+	ctx := t.Context()
+	start := time.Date(2026, 11, 16, 23, 58, 15, 0, time.Local)
+	step := 3 * time.Minute
+	end := start.Add(4 * step)
+	zero, read, write := 0, 80, 5
+	for _, log := range []domain.UsageLog{
+		{CreatedAt: start.Add(-time.Second), InputTokens: 999},
+		{CreatedAt: start, UserID: 1, Provider: "anthropic", InputTokens: 15, CachedTokens: &read, CacheWriteTokens: &write, OutputTokens: 7},
+		{CreatedAt: start.Add(step - time.Millisecond), UserID: 2, Provider: "openai", InputTokens: 100, CachedTokens: &read, OutputTokens: 4},
+		{CreatedAt: start.Add(step), Provider: "responses", InputTokens: 800, CachedTokens: &zero},
+		{CreatedAt: end.Add(-time.Second), Provider: "openai", StatusCode: 502, InputTokens: 10},
+		{CreatedAt: end, InputTokens: 999},
+	} {
+		require.NoError(t, repo.Create(ctx, &log))
+	}
+	points, err := repo.GetGlobalTrend(ctx, start, end, step)
+	require.NoError(t, err)
+	require.Len(t, points, 4)
+	require.EqualValues(t, 2, points[0].Requests)
+	require.EqualValues(t, 11, points[0].OutputTokens)
+	require.EqualValues(t, 160, points[0].CacheReadTokens)
+	require.EqualValues(t, 200, points[0].CacheInputTokens)
+	require.EqualValues(t, 5, points[0].CacheWriteTokens)
+	require.EqualValues(t, 800, points[1].CacheInputTokens)
+	require.Zero(t, points[1].CacheReadTokens)
+	require.Zero(t, points[2])
+	require.EqualValues(t, 1, points[3].Requests)
+	require.EqualValues(t, 10, points[3].ContextTokens)
+	require.Zero(t, points[3].CacheInputTokens)
+	for i, point := range points {
+		from := start.Add(time.Duration(i) * step)
+		stats, err := repo.GetFilteredStats(ctx, map[string]any{"from": from, "to": from.Add(step)})
+		require.NoError(t, err)
+		require.Equal(t, stats.TotalRequests, point.Requests)
+		require.Equal(t, stats.TotalOutputs, point.OutputTokens)
+		require.Equal(t, stats.CacheStats, point.CacheStats)
+	}
+}

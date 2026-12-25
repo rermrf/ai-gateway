@@ -3,6 +3,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/repository/dao"
@@ -15,6 +16,7 @@ type UsageLogRepository interface {
 	GetStatsByUserID(ctx context.Context, userID int64) (*domain.UsageStats, error)
 	GetDailyUsageByUserID(ctx context.Context, userID int64, days int) ([]domain.DailyUsage, error)
 	GetGlobalStats(ctx context.Context) (*domain.UsageStats, error)
+	GetGlobalTrend(ctx context.Context, from, to time.Time, step time.Duration) ([]domain.UsageTrendPoint, error)
 	GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error)
 	List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error)
 	GetTopUsers(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error)
@@ -191,6 +193,20 @@ func (r *usageLogRepository) GetDailyUsageByUserID(ctx context.Context, userID i
 
 func (r *usageLogRepository) GetGlobalStats(ctx context.Context) (*domain.UsageStats, error) {
 	return usageStats(r.dao.GetGlobalStats(ctx))
+}
+
+func (r *usageLogRepository) GetGlobalTrend(ctx context.Context, from, to time.Time, step time.Duration) ([]domain.UsageTrendPoint, error) {
+	rows, err := r.dao.GetGlobalTrend(ctx, from, to, step)
+	if err != nil {
+		return nil, err
+	}
+	points := make([]domain.UsageTrendPoint, to.Sub(from)/step)
+	for _, row := range rows {
+		if row.Bucket >= 0 && row.Bucket < len(points) {
+			points[row.Bucket] = row.UsageTrendPoint
+		}
+	}
+	return points, nil
 }
 
 func (r *usageLogRepository) GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error) {

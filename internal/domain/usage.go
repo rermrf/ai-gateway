@@ -107,6 +107,20 @@ type DailyUsage struct {
 	OutputTokens int64  `json:"outputTokens"`
 }
 
+// UsageTrend 按请求时间覆盖 [From, To)，Points 从最早的时间段开始，包含空时段。
+type UsageTrend struct {
+	From        time.Time         `json:"from"`
+	To          time.Time         `json:"to"`
+	StepSeconds int               `json:"stepSeconds"`
+	Points      []UsageTrendPoint `json:"points"`
+}
+
+type UsageTrendPoint struct {
+	CacheStats
+	Requests     int64 `json:"requests"`
+	OutputTokens int64 `json:"outputTokens"`
+}
+
 // UsageLeaderboardEntry 排行榜条目。
 type UsageLeaderboardEntry struct {
 	Dimension    string `json:"dimension"` // user_id, api_key_id, client_ip

@@ -50,21 +50,6 @@ func (mr *MockServiceMockRecorder) GetFilteredStats(ctx, filters interface{}) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFilteredStats", reflect.TypeOf((*MockService)(nil).GetFilteredStats), ctx, filters)
 }
 
-// GetGlobalDailyUsage mocks base method.
-func (m *MockService) GetGlobalDailyUsage(ctx context.Context, days int) ([]domain.DailyUsage, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetGlobalDailyUsage", ctx, days)
-	ret0, _ := ret[0].([]domain.DailyUsage)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetGlobalDailyUsage indicates an expected call of GetGlobalDailyUsage.
-func (mr *MockServiceMockRecorder) GetGlobalDailyUsage(ctx, days interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGlobalDailyUsage", reflect.TypeOf((*MockService)(nil).GetGlobalDailyUsage), ctx, days)
-}
-
 // GetGlobalStats mocks base method.
 func (m *MockService) GetGlobalStats(ctx context.Context) (*domain.UsageStats, error) {
 	m.ctrl.T.Helper()
@@ -78,6 +63,21 @@ func (m *MockService) GetGlobalStats(ctx context.Context) (*domain.UsageStats, e
 func (mr *MockServiceMockRecorder) GetGlobalStats(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGlobalStats", reflect.TypeOf((*MockService)(nil).GetGlobalStats), ctx)
+}
+
+// GetGlobalTrend mocks base method.
+func (m *MockService) GetGlobalTrend(ctx context.Context, period string) (*domain.UsageTrend, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetGlobalTrend", ctx, period)
+	ret0, _ := ret[0].(*domain.UsageTrend)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetGlobalTrend indicates an expected call of GetGlobalTrend.
+func (mr *MockServiceMockRecorder) GetGlobalTrend(ctx, period interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGlobalTrend", reflect.TypeOf((*MockService)(nil).GetGlobalTrend), ctx, period)
 }
 
 // GetLeaderboard mocks base method.

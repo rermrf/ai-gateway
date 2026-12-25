@@ -181,6 +181,7 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 
 	// 仪表盘统计
 	g.GET("/dashboard/stats", h.DashboardStats)
+	g.GET("/dashboard/trend", h.DashboardTrend)
 	g.GET("/traffic", h.globalTraffic)
 
 	// 全局使用统计
@@ -1035,6 +1036,16 @@ func (h *AdminHandler) DeleteUser(c *gin.Context) {
 }
 
 // --- 仪表盘统计 API ---
+
+func (h *AdminHandler) DashboardTrend(c *gin.Context) {
+	trend, err := h.usageSvc.GetGlobalTrend(c.Request.Context(), c.DefaultQuery("period", "24h"))
+	if err != nil {
+		ginx.FromErr(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	ginx.OK(c, trend)
+}
 
 // DashboardStats 获取仪表盘统计数据。
 func (h *AdminHandler) DashboardStats(c *gin.Context) {

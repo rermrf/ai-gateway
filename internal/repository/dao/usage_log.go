@@ -105,6 +105,7 @@ type UsageLogDAO interface {
 	GetDailyUsageByUserID(ctx context.Context, userID int64, days int) ([]DailyUsage, error)
 
 	GetGlobalStats(ctx context.Context) (*UsageStats, error)
+	GetGlobalTrend(ctx context.Context, from, to time.Time, step time.Duration) ([]UsageTrendBucket, error)
 	GetFilteredStats(ctx context.Context, filters map[string]any) (*UsageStats, error)
 	List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*UsageLog, int64, error)
 	GetTopUsers(ctx context.Context, limit, days int) ([]LeaderboardEntry, error)
@@ -167,6 +168,23 @@ func (d *GormUsageLogDAO) GetStatsByUserID(ctx context.Context, userID int64) (*
 
 func (d *GormUsageLogDAO) GetGlobalStats(ctx context.Context) (*UsageStats, error) {
 	return d.GetFilteredStats(ctx, nil)
+}
+
+type UsageTrendBucket struct {
+	Bucket                 int
+	domain.UsageTrendPoint `gorm:"embedded"`
+}
+
+// 按与审计列表相同的 created_at 范围一次聚合，避免按时间段反复扫描。
+// 以查询起点计算时间差，避免 UNIX_TIMESTAMP 受 MySQL 会话时区影响。
+func (d *GormUsageLogDAO) GetGlobalTrend(ctx context.Context, from, to time.Time, step time.Duration) ([]UsageTrendBucket, error) {
+	var rows []UsageTrendBucket
+	err := d.filteredLogs(ctx, map[string]any{"from": from, "to": to}).
+		Select(`TIMESTAMPDIFF(SECOND, ?, created_at) DIV ? AS bucket,
+			COUNT(*) AS requests, COALESCE(SUM(output_tokens), 0) AS output_tokens, `+cacheStatsSQL,
+			from, int64(step/time.Second)).
+		Group("bucket").Scan(&rows).Error
+	return rows, err
 }
 
 func (d *GormUsageLogDAO) GetFilteredStats(ctx context.Context, filters map[string]any) (*UsageStats, error) {
