@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ChartSpline } from 'lucide-react'
+import { format } from 'date-fns'
+import { ArrowRight, ChartSpline } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
@@ -8,7 +9,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { cacheRate } from '@/lib/cacheUsage'
 import { count, percent } from '@/lib/monitoring'
-import type { CacheStats, UsageStats } from '@/types'
+import type { CacheStats, DashboardTrend, UsageStats } from '@/types'
 
 interface TrendPoint extends CacheStats {
     outputTokens?: number
@@ -21,7 +22,7 @@ interface UsageTrendProps {
     period: string
     onPeriodChange: (period: string) => void
     rows: TrendPoint[]
-    totals?: Omit<TrendPoint, 'label'>
+    range?: Pick<DashboardTrend, 'from' | 'to'>
     usage?: UsageStats
     loading: boolean
     failed: boolean
@@ -46,9 +47,9 @@ export function TrendSwitch({ value, onChange }: { value: Metric; onChange: (val
     )
 }
 
-export function UsageTrend({ platform, period, onPeriodChange, rows, totals, usage, loading, failed }: UsageTrendProps) {
+export function UsageTrend({ platform, period, onPeriodChange, rows, range, usage, loading, failed }: UsageTrendProps) {
     const [metric, setMetric] = useState<Metric>('requests')
-    const fallback = metric === 'requests' && !loading && !rows.some(row => row.requests != null) && usage && usage.totalRequests > 0
+    const fallback = !platform && metric === 'requests' && !loading && !rows.length && usage && usage.totalRequests > 0
     return (
         <Card className="flex min-w-0 flex-col">
             <CardHeader className="trend-header flex-row flex-wrap items-center justify-between gap-2 space-y-0">
@@ -74,21 +75,31 @@ export function UsageTrend({ platform, period, onPeriodChange, rows, totals, usa
                             </div>
                         </div>
                     ))}
-                    <Link className="self-start text-acc hover:underline"
-                        to={platform ? '/admin/monitoring?period=' + period : '/usage-logs'}>
-                        {platform ? '查看运行监控' : '查看使用记录'}
-                    </Link>
+                    <Link className="self-start text-acc hover:underline" to="/usage-logs">查看使用记录</Link>
                 </div>
             ) : (
-                <UsageSeries rows={rows} totals={totals} platform={platform} period={period} metric={metric} failed={failed} />
+                <UsageSeries rows={rows} source={platform ? 'platform' : 'personal'} period={period} metric={metric} failed={failed} />
+            )}
+            {range && (
+                <div className="mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-line py-3 text-xs text-tx-2">
+                    <span>已入库 · {format(range.from, 'MM-dd HH:mm')} 至 {format(range.to, 'MM-dd HH:mm')}</span>
+                    <Link className="inline-flex items-center gap-1 text-acc hover:underline"
+                        to={'/admin/audit-logs?' + new URLSearchParams({ from: range.from, to: range.to })}>
+                        查看时段明细 <ArrowRight className="size-3.5" />
+                    </Link>
+                </div>
             )}
         </Card>
     )
 }
 
-type SeriesProps = Pick<UsageTrendProps, 'platform' | 'period' | 'rows' | 'totals' | 'failed'> & { metric: Metric }
+type SeriesProps = Pick<UsageTrendProps, 'period' | 'rows' | 'failed'> & {
+    metric: Metric
+    source: 'platform' | 'personal' | 'monitoring'
+    totals?: Omit<TrendPoint, 'label'>
+}
 
-export function UsageSeries({ rows, totals, platform, period, metric, failed }: SeriesProps) {
+export function UsageSeries({ rows, totals, source, period, metric, failed }: SeriesProps) {
     const isCache = metric === 'cache'
     const name = isCache ? '缓存命中率' : metric === 'tokens' ? 'Token 用量' : '请求量'
     const points = rows.map(row => {
@@ -96,10 +107,11 @@ export function UsageSeries({ rows, totals, platform, period, metric, failed }: 
         return { label: row.label, value: isCache ? cacheRate(row) : metric === 'tokens' ? tokens : row.requests }
     })
     const samples = points.filter(point => point.value != null).length
-    if (!samples) return (
+    const empty = source === 'platform' && !rows.some(row => row.requests)
+    if (!samples || empty) return (
         <EmptyState className="flex-1 py-6" icon={<ChartSpline className="size-5" />}
-            title={failed ? '趋势加载失败，请刷新重试' : '此时段暂无' + name + '样本'}
-            description={isCache ? '仅统计上游明确报告缓存读取量且总输入有效的请求。' : undefined} />
+            title={failed ? '趋势加载失败，请刷新重试' : empty ? '此时段暂无调用记录' : '此时段暂无' + name + '样本'}
+            description={isCache && !empty && !failed ? '仅统计上游明确报告缓存读取量且总输入有效的请求。' : undefined} />
     )
     const sum = (key: keyof Omit<TrendPoint, 'label'>) => {
         if (totals?.[key] != null) return totals[key]
@@ -114,13 +126,13 @@ export function UsageSeries({ rows, totals, platform, period, metric, failed }: 
         : count(metric === 'requests' ? sum('requests') : (input ?? 0) + (output ?? 0))
     const note = isCache ? '读取 ' + count(read) + ' / 有效输入 ' + count(eligible) + ' · 写入 ' + count(sum('cacheWriteTokens'))
         : metric === 'tokens' ? '总输入 ' + count(input) + ' · 输出 ' + count(output)
-        : platform ? '次在线请求 · 按监控采样估算' : '次请求 · 按有调用的日期统计'
+        : source === 'personal' ? '次请求 · 按有调用的日期统计' : '次请求'
     return (
         <>
             <div className="mb-3 flex flex-wrap items-baseline gap-x-2 px-5 text-xs text-tx-2">
                 <span className="text-[20px] font-semibold tabular-nums text-tx">{total}</span>
                 <span>{note}</span>
-                {platform && metric !== 'requests' && <span>按监控采样估算</span>}
+                {source === 'monitoring' && <span>按监控采样估算</span>}
                 {failed && <span className="text-warn">刷新失败，显示上次结果</span>}
             </div>
             <div className="min-h-40 flex-1 px-3 pb-3">
@@ -135,7 +147,7 @@ export function UsageSeries({ rows, totals, platform, period, metric, failed }: 
                         <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="4 4" />
                         <XAxis dataKey="label" fontSize={11} tickMargin={9} minTickGap={22}
                             tickLine={false} axisLine={false} stroke="rgb(var(--tx3))"
-                            tickFormatter={label => platform && period !== '7d' ? label.slice(-5) : label} />
+                            tickFormatter={label => source !== 'personal' && period !== '7d' ? label.slice(-5) : label} />
                         <YAxis fontSize={11} width={46} tickLine={false} axisLine={false} allowDecimals={false}
                             domain={isCache ? [0, 100] : [0, 'auto']} stroke="rgb(var(--tx3))"
                             tickFormatter={n => isCache ? n + '%' : n.toLocaleString('zh-CN', { notation: 'compact' })} />

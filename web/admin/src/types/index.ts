@@ -346,6 +346,13 @@ export interface DashboardStats {
     platformWallet: WalletSummary
 }
 
+export interface DashboardTrend {
+    from: string
+    to: string
+    stepSeconds: number
+    points: Array<CacheStats & { requests: number; outputTokens: number }>
+}
+
 // API 响应类型
 export interface ApiResponse<T> {
     data: T

@@ -9,8 +9,6 @@ import {
 
 import { dashboardApi, trafficApi, userApi } from '@/api'
 import apiClient from '@/api/client'
-import { useMonitoring } from '@/api/monitoring'
-import type { RuntimeSummary } from '@/api/monitoring'
 import { CatalogEmpty, CatalogSearch, ModelGroupFilter, ModelMemberships, ModelName } from '@/components/ModelGroups'
 import { UsageTrend } from '@/components/UsageTrend'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -20,9 +18,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { useAuth } from '@/contexts/AuthContext'
-import { cacheRate, logTokens, sampledTokens } from '@/lib/cacheUsage'
+import { cacheRate, logTokens } from '@/lib/cacheUsage'
 import { useModelCatalog, type CatalogView } from '@/lib/modelCatalog'
-import { count, duration, percent, ratio, requestTotals } from '@/lib/monitoring'
+import { count, duration, percent, ratio } from '@/lib/monitoring'
 import type { ApiResponse, DashboardStats, PaginatedResponse, UsageLog, WalletSummary } from '@/types'
 
 const shortCount = (value?: number) => value != null && value >= 10000
@@ -69,7 +67,14 @@ export function Dashboard() {
         staleTime: 0,
         retry: false,
     })
-    const runtime = useMonitoring<RuntimeSummary>('summary', platformPeriod, platform)
+    const platformTrend = useQuery({
+        queryKey: ['admin-dashboard-trend', user?.id, platformPeriod],
+        queryFn: ({ signal }) => dashboardApi.getTrend(platformPeriod, signal),
+        enabled: platform,
+        staleTime: 10000,
+        refetchInterval: platformPeriod === '7d' ? 120000 : 30000,
+        retry: false,
+    })
     const daily = useQuery({
         queryKey: ['daily-usage', user?.id, personalPeriod],
         queryFn: () => userApi.getDailyUsage(Number(personalPeriod)),
@@ -89,10 +94,12 @@ export function Dashboard() {
 
     const stats = platform ? adminStats : userStats
     const usage = platform ? adminStats.data?.usage : userStats.data
-    const trend = platform ? runtime : daily
+    const trend = platform ? platformTrend : daily
+    const range = platform ? platformTrend.data : undefined
     const rows = platform
-        ? runtime.data?.trend?.map(({ at, stats }) => ({
-            label: format(at, 'MM-dd HH:mm'), requests: requestTotals(stats).total, ...sampledTokens(stats),
+        ? range?.points.map((point, index) => ({
+            ...point,
+            label: format(Date.parse(range.from) + (index + 1) * range.stepSeconds * 1000, 'MM-dd HH:mm'),
         })) ?? []
         : [...(daily.data ?? [])].sort((a, b) => a.date.localeCompare(b.date))
             .map(row => ({ ...row, label: row.date.slice(5, 10), contextTokens: row.contextTokens ?? row.inputTokens }))
@@ -117,16 +124,16 @@ export function Dashboard() {
             icon: ChartNoAxesCombined, tone: 'bg-acc-soft text-acc',
         },
         {
-            title: '请求成功率',
+            title: '累计成功率',
             value: percent(ratio(usage?.successCount, usage?.totalRequests)),
             sub: '成功 ' + shortCount(usage?.successCount) + ' · 异常 ' + shortCount(usage?.errorCount),
             loading: stats.isLoading,
             icon: CheckCircle2, tone: 'bg-ok-soft text-ok',
         },
         {
-            title: '缓存命中率',
+            title: '累计缓存命中率',
             value: percent(rate),
-            sub: rate == null ? '暂无有效缓存样本' : '累计读取 ' + shortCount(usage?.cacheReadTokens) + ' Token',
+            sub: rate == null ? '暂无有效缓存样本' : '读取 ' + shortCount(usage?.cacheReadTokens) + ' Token',
             loading: stats.isLoading,
             icon: HardDrive, tone: 'bg-acc-soft text-acc',
         },
@@ -172,9 +179,9 @@ export function Dashboard() {
             <section aria-label={platform ? '平台运行指标' : '我的使用统计'} className="dashboard-metrics grid grid-cols-2 gap-3 sm:gap-4">
                 {cards.map(({ title, value, sub, icon: Icon, tone, loading }) => (
                     <Card key={title} className="min-w-0 p-3.5 sm:p-4">
-                        <div className="flex items-center justify-between gap-1 text-[13px] font-medium text-tx-2">
+                        <div className="flex items-center justify-between gap-1 text-[13px] font-medium text-tx-2 max-[360px]:text-xs">
                             {title}
-                            <span className={'flex size-7 shrink-0 items-center justify-center rounded-[9px] ' + tone}>
+                            <span className={'flex size-7 shrink-0 items-center justify-center rounded-[9px] max-[360px]:size-5 ' + tone}>
                                 <Icon className="size-4" />
                             </span>
                         </div>
@@ -190,7 +197,7 @@ export function Dashboard() {
             <div className="dashboard-grid grid gap-4">
                 <UsageTrend platform={platform} period={platform ? platformPeriod : personalPeriod}
                     onPeriodChange={platform ? setPlatformPeriod : setPersonalPeriod}
-                    rows={rows} totals={platform ? { requests: requestTotals(runtime.data?.totals).total, ...sampledTokens(runtime.data?.totals) } : undefined}
+                    rows={rows} range={range}
                     usage={usage} loading={trend.isLoading} failed={trend.isError} />
                 <AccountOverview platform={platform} stats={adminStats.data}
                     summary={platform ? adminStats.data?.platformWallet : wallet.data}

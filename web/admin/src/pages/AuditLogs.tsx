@@ -190,6 +190,10 @@ function linkedFilters(params: URLSearchParams) {
     if (executionId) filters.executionId = executionId
     if (requestId) filters.requestId = requestId
     if (keyId && /^\d+$/.test(keyId)) filters.apiKeyId = keyId
+    for (const key of ['from', 'to']) {
+        const value = params.get(key)
+        if (value && Number.isFinite(Date.parse(value))) filters[key] = new Date(value).toISOString()
+    }
     return filters
 }
 
@@ -201,7 +205,7 @@ function LogFilters({ admin, applied, onApply }: {
     const [edits, setEdits] = useState<Filters>({})
     const draft = { ...applied, ...edits }
     for (const key of ['from', 'to']) {
-        if (applied[key] && !(key in edits)) draft[key] = format(new Date(applied[key]), "yyyy-MM-dd'T'HH:mm")
+        if (applied[key] && !(key in edits)) draft[key] = format(new Date(applied[key]), "yyyy-MM-dd'T'HH:mm:ss")
     }
     const [expanded, setExpanded] = useState(false)
     const field = (name: string) => ({
@@ -273,7 +277,7 @@ function LogFilters({ admin, applied, onApply }: {
                     {['from', 'to'].map(key => (
                         <label key={key} className="flex items-center gap-2 text-[13px] text-tx-2">
                             {filterLabels[key]}
-                            <Input compact {...field(key)} className="min-w-0 flex-1" type="datetime-local" />
+                            <Input compact {...field(key)} className="min-w-0 flex-1" type="datetime-local" step={1} />
                         </label>
                     ))}
                 </div>
@@ -285,7 +289,7 @@ function LogFilters({ admin, applied, onApply }: {
                         <button type="button" key={key} aria-label={'移除' + filterLabels[key]} onClick={() => remove(key)}
                             className="inline-flex max-w-full items-center gap-1 rounded-md bg-acc-soft px-2 py-1 text-acc hover:bg-acc/20">
                             <span className="truncate" title={value}>{filterLabels[key]} · {key === 'from' || key === 'to'
-                                ? format(new Date(value), 'yyyy-MM-dd HH:mm') : key === 'cache' ? cacheStates[value] : value}</span>
+                                ? format(new Date(value), 'yyyy-MM-dd HH:mm:ss') : key === 'cache' ? cacheStates[value] : value}</span>
                             <X className="size-3 shrink-0" />
                         </button>
                     ))}

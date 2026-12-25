@@ -28,6 +28,7 @@ import type {
     APIKey,
     CreateAPIKeyRequest,
     DashboardStats,
+    DashboardTrend,
     Traffic,
     ApiResponse,
     User,
@@ -508,6 +509,12 @@ export const adminUserApi = {
 export const dashboardApi = {
     getStats: async (): Promise<DashboardStats> => {
         const res = await apiClient.get<ApiResponse<DashboardStats>>('/admin/dashboard/stats')
+        return res.data.data
+    },
+    getTrend: async (period: string, signal: AbortSignal): Promise<DashboardTrend> => {
+        const res = await apiClient.get<ApiResponse<DashboardTrend>>('/admin/dashboard/trend', {
+            params: { period }, signal,
+        })
         return res.data.data
     },
 }

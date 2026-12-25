@@ -52,7 +52,7 @@ export function RuntimeOverview({ summary, live, period }: { summary?: RuntimeSu
                 <TrendSwitch value={metric} onChange={setMetric} />
                 {metric !== 'requests' ? (
                     <div className="-mx-3 flex h-72 flex-col">
-                        <UsageSeries metric={metric} period={period} platform failed={!summary}
+                        <UsageSeries metric={metric} period={period} source="monitoring" failed={!summary}
                             rows={summary?.trend?.map(({ at, stats }) => ({ label: format(at, 'MM-dd HH:mm'), ...sampledTokens(stats) })) ?? []}
                             totals={sampledTokens(summary?.totals)} />
                     </div>
