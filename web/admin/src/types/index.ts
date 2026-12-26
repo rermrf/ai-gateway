@@ -595,7 +595,10 @@ export interface UsageLog {
     cachedTokens?: number
     cacheWriteTokens?: number
     firstTokenMs?: number
+    reasoningTokens?: number
+    outputTokensReported?: boolean
     outputTokensPerSecond?: number
+    decodeTokensPerSecond?: number
     isStream?: boolean
     errorMessage?: string
     model: string

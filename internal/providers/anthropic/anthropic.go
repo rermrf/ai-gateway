@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -213,7 +214,12 @@ func (p *Provider) ChatStream(ctx context.Context, req *domain.ChatRequest) (<-c
 func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<- domain.StreamDelta) {
 	defer close(ch)
 	defer func() { _ = body.Close() }()
+	var observer messageObserver
 	send := func(d domain.StreamDelta) bool {
+		d.ObservedAt = time.Now()
+		if d.Content != nil || len(d.ToolCalls) > 0 {
+			observer.outputReported = false
+		}
 		select {
 		case ch <- d:
 			return true
@@ -225,7 +231,6 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	toolIndex := 0
 	var inTool, hasArgs bool
-	var initialUsage *claudeUsage
 	for scanner.Scan() {
 		data, ok := strings.CutPrefix(scanner.Text(), "data:")
 		if !ok {
@@ -239,7 +244,7 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 		switch event.Type {
 		case "message_start":
 			if event.Message != nil {
-				initialUsage = event.Message.Usage
+				observer.usage = event.Message.Usage
 			}
 		case "content_block_start":
 			if block := event.ContentBlock; block != nil && block.Type == "tool_use" {
@@ -282,18 +287,13 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 			send(domain.StreamDelta{Type: "error", FinishReason: domain.FinishReasonError})
 			return
 		case "message_delta":
-			if event.Usage != nil {
-				initialUsage = mergeUsage(initialUsage, event.Usage)
-			}
+			observer.update(event.Usage)
 			if event.Delta != nil && event.Delta.StopReason != "" {
 				delta := domain.StreamDelta{
 					Type:         "done",
 					FinishReason: mapStopReason(event.Delta.StopReason),
 				}
-				// 输入和缓存数据通常来自 message_start，输出来自最后的 message_delta。
-				if initialUsage != nil {
-					delta.Usage = initialUsage.tokens()
-				}
+				delta.Usage = observer.tokens()
 				send(delta)
 				return
 			}
@@ -304,9 +304,7 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 			if toolIndex > 0 {
 				done.FinishReason = domain.FinishReasonToolCalls
 			}
-			if initialUsage != nil {
-				done.Usage = initialUsage.tokens()
-			}
+			done.Usage = observer.tokens()
 			send(done)
 			return
 		}

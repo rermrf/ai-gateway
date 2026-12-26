@@ -72,7 +72,8 @@ func TestStreamUsageSnapshot(t *testing.T) {
 		require.NotNil(t, record.FirstTokenMs)
 		require.GreaterOrEqual(t, *record.FirstTokenMs, 1000)
 		require.GreaterOrEqual(t, record.LatencyMs, *record.FirstTokenMs)
-		require.Nil(t, record.OutputTokensPerSecond, "只有一次有效输出，不能用结束帧时间估算")
+		require.Nil(t, record.DecodeTokensPerSecond, "只有一次有效输出，不能用结束帧时间估算")
+		require.Positive(t, record.EndToEndTPS())
 		require.Equal(t, &cached, record.CachedTokens)
 		require.Nil(t, record.CacheWriteTokens)
 		require.Equal(t, 20, record.InputTokens)
@@ -83,21 +84,41 @@ func TestStreamUsageSnapshot(t *testing.T) {
 }
 
 func TestStreamOutputSpeed(t *testing.T) {
+	start := time.Now().Add(-100 * time.Second)
+	at := func(d domain.StreamDelta, offset time.Duration) domain.StreamDelta {
+		d.ObservedAt = start.Add(offset)
+		return d
+	}
 	usageFrame := domain.StreamDelta{Type: "event", Usage: &domain.TokenUsage{CompletionTokens: 111}}
 	text := domain.StreamDelta{Type: "content", Content: &domain.ContentPart{Text: "word"}}
 	native := domain.StreamDelta{Type: "event", HasOutput: true}
+	first, last := at(native, 10*time.Second), at(native, 12*time.Second)
 	done := domain.StreamDelta{Type: "done"}
+	reasoning, invalid := 4400, 112
+	withReasoning := domain.StreamDelta{Type: "done", Usage: &domain.TokenUsage{CompletionTokens: 5500, ReasoningTokens: &reasoning}}
+	thinking := at(domain.StreamDelta{Type: "thinking", Content: &domain.ContentPart{Thinking: "thought"}}, time.Second)
+	nativeThinking := at(domain.StreamDelta{Type: "event", HasOutput: true, ReasoningOnly: true}, time.Second)
 	for _, tc := range []struct {
 		name     string
 		deltas   []domain.StreamDelta
-		measured bool
+		decode   float64
+		endToEnd bool
 	}{
-		{"usage before done", []domain.StreamDelta{native, native, usageFrame, done}, true},
-		{"usage at done", []domain.StreamDelta{text, text, {Type: "done", Usage: usageFrame.Usage}}, true},
-		{"heartbeat", []domain.StreamDelta{native, {Type: "event", EventType: "ping"}, usageFrame, done}, false},
-		{"estimated only", []domain.StreamDelta{text, text, done}, false},
-		{"early usage only", []domain.StreamDelta{usageFrame, text, text, done}, false},
-		{"failed", []domain.StreamDelta{text, text, usageFrame, {Type: "error"}}, false},
+		{"usage before done", []domain.StreamDelta{first, last, usageFrame, done}, 55, true},
+		{"usage at done", []domain.StreamDelta{at(text, time.Second), at(text, 3*time.Second), {Type: "done", Usage: usageFrame.Usage}}, 55, true},
+		{"native reasoning", []domain.StreamDelta{nativeThinking, first, at(native, 30*time.Second), withReasoning}, 54.95, true},
+		{"converted reasoning", []domain.StreamDelta{thinking, at(text, 10*time.Second), at(text, 30*time.Second), withReasoning}, 54.95, true},
+		{"unsplit reasoning", []domain.StreamDelta{thinking, last, usageFrame, done}, 10, true},
+		{"only one visible frame", []domain.StreamDelta{thinking, last, withReasoning}, 0, true},
+		{"invalid reasoning", []domain.StreamDelta{first, last, {Type: "done", Usage: &domain.TokenUsage{CompletionTokens: 111, ReasoningTokens: &invalid}}}, 0, true},
+		{"buffered burst", []domain.StreamDelta{first, at(native, 10*time.Second+time.Microsecond), usageFrame, done}, 0, true},
+		{"heartbeat", []domain.StreamDelta{first, {Type: "event", EventType: "ping"}, usageFrame, done}, 0, true},
+		{"empty tool delta", []domain.StreamDelta{first, {Type: "tool_use", ToolCalls: []domain.ToolCallDelta{{}}}, usageFrame, done}, 0, true},
+		{"tool arguments", []domain.StreamDelta{first, at(domain.StreamDelta{Type: "tool_use", ToolCalls: []domain.ToolCallDelta{{Arguments: "{}"}}}, 12*time.Second), usageFrame, done}, 55, true},
+		{"estimated only", []domain.StreamDelta{text, text, done}, 0, false},
+		{"early usage only", []domain.StreamDelta{usageFrame, text, text, done}, 0, false},
+		{"partial snapshot", []domain.StreamDelta{first, last, {Type: "done", Usage: &domain.TokenUsage{CompletionTokens: 111, PartialOutput: true}}}, 0, false},
+		{"failed", []domain.StreamDelta{first, last, usageFrame, {Type: "error"}}, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -112,16 +133,23 @@ func TestStreamOutputSpeed(t *testing.T) {
 			gw.EXPECT().ChatStream(gomock.Any(), gomock.Any()).Return((<-chan domain.StreamDelta)(in), "openai", nil)
 			var recorded *domain.UsageLog
 			usage.EXPECT().LogRequest(gomock.Any(), gomock.Any()).Do(func(_ context.Context, log *domain.UsageLog) { recorded = log })
-			out, _, err := svc.ChatStream(t.Context(), &domain.ChatRequest{Model: "test", Stream: true}, RequestMeta{UserID: 5, StartedAt: time.Now().Add(-time.Hour)})
+			out, _, err := svc.ChatStream(t.Context(), &domain.ChatRequest{Model: "test", Stream: true}, RequestMeta{UserID: 5, StartedAt: start})
 			require.NoError(t, err)
 			for range out {
 			}
 			require.NotNil(t, recorded)
-			if tc.measured {
-				require.NotNil(t, recorded.OutputTokensPerSecond)
-				require.Greater(t, *recorded.OutputTokensPerSecond, 1.0, "不应计入请求开始到首字之间的等待")
+			require.Equal(t, tc.endToEnd, recorded.EndToEndTPS() > 0)
+			if tc.decode > 0 {
+				require.Equal(t, &tc.decode, recorded.DecodeTokensPerSecond)
 			} else {
-				require.Nil(t, recorded.OutputTokensPerSecond)
+				require.Nil(t, recorded.DecodeTokensPerSecond)
+			}
+			if recorded.OutputTokens == 5500 {
+				require.Equal(t, &reasoning, recorded.ReasoningTokens)
+				require.Equal(t, 1000, *recorded.FirstTokenMs, "首字仍包含思考进度")
+				require.Equal(t, 5500, recorded.TotalTokens(), "推理已包含在输出中")
+			} else {
+				require.Nil(t, recorded.ReasoningTokens)
 			}
 		})
 	}
@@ -150,7 +178,8 @@ func TestStreamCancellationPreservesBufferedUsage(t *testing.T) {
 	select {
 	case log := <-recorded:
 		require.Equal(t, httpStatusClientClosed, log.StatusCode)
-		require.Nil(t, log.OutputTokensPerSecond)
+		require.Nil(t, log.DecodeTokensPerSecond)
+		require.Zero(t, log.EndToEndTPS())
 		require.Equal(t, 20, log.InputTokens)
 		require.Equal(t, 3, log.OutputTokens)
 	case <-time.After(3 * time.Second):

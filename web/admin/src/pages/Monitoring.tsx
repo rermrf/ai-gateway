@@ -19,7 +19,7 @@ import { AlertCenter } from '@/components/monitoring/AlertCenter'
 import { RuntimeOverview } from '@/components/monitoring/RuntimeOverview'
 import { TraceExplorer } from '@/components/monitoring/TraceExplorer'
 import { ChannelDetails } from '@/components/monitoring/ChannelDetails'
-import { count, date, deliveredRate, duration, errors, firstRate, percent, quotaStates, ratio, sampleLabel, states } from '@/lib/monitoring'
+import { count, date, deliveredRate, duration, errors, firstRate, outputSpeed, percent, quotaStates, ratio, sampleLabel, states } from '@/lib/monitoring'
 import { cacheRate, sampledCacheRate } from '@/lib/cacheUsage'
 import { monitoringViews as views } from '@/lib/navigation'
 import type { AccountQuota } from '@/types'
@@ -64,7 +64,7 @@ function Capacity({ current, limit }: { current: number; limit: number }) {
 }
 
 const headings: Record<string, string[]> = {
-    quality: ['首试次数', '首试成功率', '最终成功率', '平均首字', '词元/秒', '限流', '切换', '并发', '缓存命中率'],
+    quality: ['首试次数', '首试成功率', '最终成功率', '平均首字', '生成速度', '限流', '切换', '并发', '缓存命中率'],
     errors: ['尝试次数', ...Object.values(errors), '取消', '未完成'],
     load: ['渠道并发', '共享并发', '粘性会话', '冷却截止', '重试次数', '承接切换'],
     accounts: ['额度状态', '5 小时已用', '7 天已用', '凭据到期', '最近刷新', '下次重试', '凭据管理'],
@@ -110,7 +110,7 @@ function Cells({ row, view, account }: { row: Channel; view: string; account?: A
             <TableCell data-label={headings.quality[1]} className="font-semibold">{percent(firstRate(stats))}</TableCell>
             <TableCell data-label={headings.quality[2]}>{percent(deliveredRate(stats))}</TableCell>
             <TableCell data-label={headings.quality[3]}>{duration(stats?.firstMs)}</TableCell>
-            <TableCell data-label={headings.quality[4]}>{stats?.speed?.toFixed(1) ?? '—'}</TableCell>
+            <TableCell data-label={headings.quality[4]} title="流式生成速度估算，不含首字等待">{outputSpeed(stats?.speed)}</TableCell>
             <TableCell data-label={headings.quality[5]} className={stats?.limited ? 'text-warn' : ''}>{count(stats?.limited)}</TableCell>
             <TableCell data-label={headings.quality[6]}>{count(stats?.switched)}</TableCell>
             <TableCell data-label={headings.quality[7]}>{load ? load.inFlight + ' / ' + (load.limit || '不限') : '—'}</TableCell>

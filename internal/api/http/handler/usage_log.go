@@ -123,10 +123,11 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 	}
 	type logRow struct {
 		*domain.UsageLog
-		BilledWrite5m    int   `json:"billedWrite5m,omitempty"`
-		BilledWrite1h    int   `json:"billedWrite1h,omitempty"`
-		ContextTokens    int64 `json:"contextTokens"`
-		CacheInputTokens int64 `json:"cacheInputTokens"`
+		OutputTokensPerSecond float64 `json:"outputTokensPerSecond,omitempty"`
+		BilledWrite5m         int     `json:"billedWrite5m,omitempty"`
+		BilledWrite1h         int     `json:"billedWrite1h,omitempty"`
+		ContextTokens         int64   `json:"contextTokens"`
+		CacheInputTokens      int64   `json:"cacheInputTokens"`
 	}
 	rows := make([]logRow, len(logs))
 	for i, row := range logs {
@@ -136,7 +137,10 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 			row = &safe
 		}
 		tokens := row.CacheStats()
-		item := logRow{UsageLog: row, ContextTokens: tokens.ContextTokens, CacheInputTokens: tokens.CacheInputTokens}
+		item := logRow{
+			UsageLog: row, ContextTokens: tokens.ContextTokens, CacheInputTokens: tokens.CacheInputTokens,
+			OutputTokensPerSecond: row.EndToEndTPS(),
+		}
 		short, long := row.ClaudeWriteSplit()
 		if row.CacheWrite5mUnitPrice != nil {
 			item.BilledWrite5m = short

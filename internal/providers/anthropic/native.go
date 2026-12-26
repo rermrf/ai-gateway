@@ -29,8 +29,30 @@ func (p *Provider) sendMessages(ctx context.Context, req *domain.ChatRequest) (i
 	return native.Post(ctx, p.client, p.baseURL+"/v1/messages", req, body, p.setRequestHeaders, p.logger)
 }
 
-// 每个请求独享用量快照。message_start 通常携带输入及缓存，message_delta 报告累计输出。
-type messageObserver struct{ usage *claudeUsage }
+// message_start 的输出只是初值；只有最后一次内容之后的 message_delta 才能确认输出总量。
+type messageObserver struct {
+	usage          *claudeUsage
+	outputReported bool
+}
+
+func (o *messageObserver) update(u *claudeUsage) {
+	if u == nil {
+		return
+	}
+	if u.OutputTokens > 0 {
+		o.outputReported = true
+	}
+	o.usage = mergeUsage(o.usage, u)
+}
+
+func (o *messageObserver) tokens() *domain.TokenUsage {
+	if o.usage == nil {
+		return nil
+	}
+	u := o.usage.tokens()
+	u.PartialOutput = !o.outputReported
+	return u
+}
 
 func (o *messageObserver) decode(data []byte) domain.StreamDelta {
 	var ev struct {
@@ -57,14 +79,15 @@ func (o *messageObserver) decode(data []byte) domain.StreamDelta {
 	case "content_block_delta":
 		d.HasOutput = true
 	case "message_delta":
-		if ev.Usage != nil {
-			o.usage = mergeUsage(o.usage, ev.Usage)
-		}
+		o.update(ev.Usage)
 	case "message_stop":
 		d.Type = "done"
 	}
-	if o.usage != nil && (ev.Type == "message_start" || ev.Type == "message_delta" || ev.Type == "message_stop") {
-		d.Usage = o.usage.tokens()
+	if d.HasOutput {
+		o.outputReported = false
+	}
+	if ev.Type == "message_start" || ev.Type == "message_delta" || ev.Type == "message_stop" {
+		d.Usage = o.tokens()
 	}
 	return d
 }

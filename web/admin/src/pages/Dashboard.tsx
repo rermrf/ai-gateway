@@ -21,7 +21,7 @@ import { SegmentedControl } from '@/components/ui/segmented'
 import { useAuth } from '@/contexts/AuthContext'
 import { cacheRate, logTokens } from '@/lib/cacheUsage'
 import { useModelCatalog, type CatalogView } from '@/lib/modelCatalog'
-import { count, duration, outputSpeed, percent, ratio } from '@/lib/monitoring'
+import { count, duration, endToEndHint, outputSpeed, percent, ratio } from '@/lib/monitoring'
 import type { ApiResponse, DashboardStats, PaginatedResponse, UsageLog, WalletSummary } from '@/types'
 
 const shortCount = (value?: number) => value != null && value >= 10000
@@ -289,7 +289,7 @@ function RecentActivityCard({ platform, logs, loading, failed, retry }: {
                                             </p>
                                         </div>
                                         <div className="shrink-0 text-right text-xs tabular-nums">
-                                            <p className="font-medium">{log.outputTokensPerSecond != null && <span className="mr-2 text-tx-2" title="输出速度">{outputSpeed(log.outputTokensPerSecond)}</span>}
+                                            <p className="font-medium">{log.outputTokensPerSecond != null && <span className="mr-2 text-tx-2" title={endToEndHint}>{outputSpeed(log.outputTokensPerSecond)}</span>}
                                                 {count(tokens.context + log.outputTokens)} tok</p>
                                             <p className="mt-0.5 text-[11.5px] text-tx-3">{tokens.rate != null && <span className="mr-2 text-acc">缓存 {percent(tokens.rate)}</span>}{duration(log.latencyMs)}</p>
                                         </div>

@@ -240,9 +240,13 @@ func (s *ResponsesStream) finish(reason domain.FinishReason, u *domain.TokenUsag
 		if u.CachedTokens != nil && *u.CachedTokens >= 0 && *u.CachedTokens <= u.ContextTokens() {
 			cached = *u.CachedTokens
 		}
+		reasoning := 0
+		if u.ReasoningTokens != nil {
+			reasoning = *u.ReasoningTokens
+		}
 		s.response["usage"] = map[string]any{
 			"input_tokens": u.ContextTokens(), "output_tokens": u.CompletionTokens, "total_tokens": u.ContextTokens() + u.CompletionTokens,
-			"input_tokens_details": map[string]int{"cached_tokens": cached}, "output_tokens_details": map[string]int{"reasoning_tokens": u.ReasoningTokens},
+			"input_tokens_details": map[string]int{"cached_tokens": cached}, "output_tokens_details": map[string]int{"reasoning_tokens": reasoning},
 		}
 	}
 	s.event("response."+status, map[string]any{"response": s.response})

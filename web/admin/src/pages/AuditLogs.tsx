@@ -24,7 +24,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { MultiplierBadge } from '@/components/GroupPricing'
 import { billedUSD, usd } from '@/lib/pricing'
 import { logTokens } from '@/lib/cacheUsage'
-import { outputSpeed, traceLink } from '@/lib/monitoring'
+import { count, endToEndHint, outputSpeed, traceLink } from '@/lib/monitoring'
 import { protocolRoute } from '@/lib/protocol'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -56,6 +56,38 @@ function statusVariant(code: number): 'ok' | 'warn' | 'err' {
     if (code >= 200 && code < 300) return 'ok'
     if (code >= 400 && code < 500) return 'warn'
     return 'err'
+}
+
+function OutputMetrics({ log }: { log: UsageLog }) {
+    const metrics = [
+        ['端到端 TPS', outputSpeed(log.outputTokensPerSecond, true)],
+        ['生成速度（估算）', outputSpeed(log.decodeTokensPerSecond, true)],
+        ['推理 Token', count(log.reasoningTokens)],
+    ]
+    return (
+        <section aria-label="输出速度" className="space-y-2 rounded-[14px] border border-line p-3.5">
+            <dl className="grid grid-cols-3 items-end gap-2 text-xs text-tx-2">
+                {metrics.map(([label, value]) => (
+                    <div key={label}>
+                        <dt>{label}</dt>
+                        <dd className="mt-1 break-words font-mono text-[13px] font-semibold text-tx">{value}</dd>
+                    </div>
+                ))}
+            </dl>
+            <div className="space-y-1 text-xs leading-relaxed text-tx-2">
+                <p>{endToEndHint}</p>
+                {log.outputTokensReported == null && log.outputTokensPerSecond != null && <p>历史记录按已保存的输出量估算，无法还原生成速度。</p>}
+                {log.outputTokensReported === false && log.outputTokens > 0 && <p>上游未报告最终输出量，不计算速度。</p>}
+                {log.outputTokensReported && log.outputTokensPerSecond != null && log.decodeTokensPerSecond == null && <p>
+                    {log.isStream ? '缺少有效的流式样本，无法估算生成速度。' : '非流式请求没有分段计时，无法估算生成速度。'}
+                </p>}
+                {log.decodeTokensPerSecond != null && <p>{log.reasoningTokens == null
+                    ? '上游未区分推理用量，生成速度按总输出和首末输出间隔估算。'
+                    : '生成速度按首末非推理输出间隔估算，已扣除推理 Token。'}</p>}
+                {log.reasoningTokens != null && <p>推理 Token 已计入总输出，不重复计费。</p>}
+            </div>
+        </section>
+    )
 }
 
 function LogRow({
@@ -157,7 +189,7 @@ function LogRow({
                 <div className={sub}>首字 {duration(log.firstTokenMs)}</div>
             </TableCell>
 
-            <TableCell className="log-speed text-right font-mono text-[12.5px]" data-label="输出速度">
+            <TableCell className="log-speed text-right font-mono text-[12.5px]" data-label="端到端 TPS" title={endToEndHint}>
                 {outputSpeed(log.outputTokensPerSecond)}
             </TableCell>
 
@@ -459,7 +491,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                 <TableHead className="text-right">缓存读取 / 命中率</TableHead>
                                 <TableHead className="text-right">费用</TableHead>
                                 <TableHead className="text-right">总用时 / 首字</TableHead>
-                                <TableHead className="text-right" title="首末有效输出之间每秒生成的 Token 数，不含首字等待">输出速度</TableHead>
+                                <TableHead className="text-right" title={endToEndHint}>端到端 TPS</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="w-8" />
                             </TableRow>
@@ -485,7 +517,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                     }} />}
             </Card>
             <p className="px-1 text-xs leading-relaxed text-tx-3">
-                总输入包含缓存读写，费用单位为美元。输出速度按流式请求首末有效输出计算，— 表示无有效样本。
+                总输入包含缓存读写，费用单位为美元。{endToEndHint}「—」表示无有效样本。
             </p>
 
             <Dialog
@@ -526,6 +558,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                         )}
 
                         <TokenBreakdown log={selectedLog} />
+                        <OutputMetrics log={selectedLog} />
                         {selectedLog.cost != null && selectedLog.baseCost != null && selectedLog.priceMultiplier != null && (
                             <section className="space-y-2.5 rounded-[14px] border border-line p-3.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -646,7 +679,6 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                     `${duration(selectedLog.firstTokenMs)} / ${duration(selectedLog.latencyMs)}`,
                                     true,
                                 ] as const,
-                                ['输出速度', outputSpeed(selectedLog.outputTokensPerSecond), true] as const,
                                 [
                                     '思考设置',
                                     [

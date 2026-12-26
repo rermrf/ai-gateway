@@ -20,7 +20,7 @@ const series = {
     cache: { name: '缓存命中率', keys: ['cacheRate'], labels: ['缓存命中率'], unit: '%' },
     attempts: { name: '尝试次数', keys: ['attempt', 'limited', 'switched'], labels: ['全部尝试', '限流', '切换请求'], unit: ' 次' },
     latency: { name: '首字延迟', keys: ['firstMs'], labels: ['平均首字延迟'], unit: ' 毫秒' },
-    speed: { name: '输出速度', keys: ['speed'], labels: ['输出速度'], unit: ' 词元/秒' },
+    speed: { name: '生成速度', keys: ['speed'], labels: ['流式生成速度（估算）'], unit: ' t/s' },
     quota: { name: '额度用量', keys: ['quota5h', 'quota7d'], labels: ['5 小时已用', '7 天已用'], unit: '%' },
 }
 
@@ -72,7 +72,7 @@ function Trend({ data, oauth, period }: { data: ChannelDetail; oauth: boolean; p
             <p className="text-xs text-tx-2">
                 {metric === 'cache' && '按最终上游渠道统计缓存读取占有效输入的比例，无有效样本的时间段留空。'}
                 {metric === 'latency' && '从发出本次上游请求到收到首段有效流式输出。'}
-                {metric === 'speed' && '只计算上游报告用量且至少有两次有效输出的流。按首末输出间隔估算每秒词元数。'}
+                {metric === 'speed' && '按流式请求的首末输出间隔汇总估算，不含首字等待。上游单独报告推理用量时，扣除推理 Token。'}
                 {metric === 'rates' && '最终成功率包含重试和切换后成功的请求，缺少样本的时段留空。'}
                 {metric === 'quota' && '展示该渠道采集到的有效额度快照，过期数据留空。'}
             </p>

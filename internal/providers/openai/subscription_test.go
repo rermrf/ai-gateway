@@ -121,7 +121,7 @@ func TestSubscriptionChatAggregationAnd401Retry(t *testing.T) {
 				"event: response.output_text.delta\n"+
 				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello!\"}\n\n"+
 				"event: response.completed\n"+
-				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_sub_1\",\"model\":\"gpt-5.3-codex\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello!\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"total_tokens\":16}}}\n\n",
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_sub_1\",\"model\":\"gpt-5.3-codex\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello!\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":2},\"total_tokens\":16}}}\n\n",
 		)
 	}))
 	defer upstream.Close()
@@ -148,6 +148,7 @@ func TestSubscriptionChatAggregationAnd401Retry(t *testing.T) {
 	require.Equal(t, domain.FinishReasonStop, resp.FinishReason)
 	require.Equal(t, 12, resp.Usage.PromptTokens)
 	require.Equal(t, 4, resp.Usage.CompletionTokens)
+	require.Equal(t, 2, *resp.Usage.ReasoningTokens)
 	require.Len(t, resp.Content, 2)
 	require.Equal(t, domain.ContentTypeThinking, resp.Content[0].Type)
 	require.Equal(t, "plan", resp.Content[0].Thinking)
@@ -163,6 +164,7 @@ func TestSubscriptionChatAggregationAnd401Retry(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(nativeResp.NativeBody), `"resp_sub_1"`)
 	require.Equal(t, 16, nativeResp.Usage.TotalTokens)
+	require.Equal(t, 2, *nativeResp.Usage.ReasoningTokens)
 }
 
 func TestSubscriptionRejectsStoredOperations(t *testing.T) {

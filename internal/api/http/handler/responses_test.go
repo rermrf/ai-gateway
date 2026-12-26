@@ -123,6 +123,8 @@ func TestResponsesNative(t *testing.T) {
 	require.Equal(t, "high", log.ReasoningEffort)
 	require.Equal(t, 23, log.InputTokens)
 	require.Equal(t, 8, log.OutputTokens)
+	require.Equal(t, 3, *log.ReasoningTokens)
+	require.Nil(t, log.DecodeTokensPerSecond)
 	require.Equal(t, 4, *log.CachedTokens)
 	require.Equal(t, int64(3), log.ChannelID)
 }
@@ -173,6 +175,7 @@ func TestResponsesStreamTerminal(t *testing.T) {
 				require.Contains(t, got, "extra_field")
 				require.Equal(t, 200, log.StatusCode)
 				require.Equal(t, 8, log.OutputTokens)
+				require.Equal(t, 3, *log.ReasoningTokens)
 			} else {
 				require.NotContains(t, got, "response.completed")
 				require.Contains(t, got, "error")

@@ -104,9 +104,10 @@ func (x *Execution) recordDelivery(m *Meter) {
 	}
 }
 
-// StreamSpeed 用同一段首末输出时间计算单次速度和渠道汇总。审计不依赖监控是否启用。
+// StreamSpeed 用匹配的输出量和首末输出间隔估算生成速度，审计不依赖监控是否启用。
+// 亚毫秒间隔难以区分真实生成和缓冲帧的集中到达，不计入单次或渠道样本。
 func (x *Execution) StreamSpeed(tokens int, elapsed time.Duration) *float64 {
-	if tokens < 2 || elapsed <= 0 {
+	if tokens < 2 || elapsed < time.Millisecond {
 		return nil
 	}
 	afterFirst, seconds := float64(tokens-1), elapsed.Seconds()

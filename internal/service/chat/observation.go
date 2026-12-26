@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -85,4 +86,51 @@ func observeUsage(ctx context.Context, log *domain.UsageLog, reported bool) {
 		source = "estimated"
 	}
 	metrics.From(ctx).Usage(log, source)
+}
+
+type outputWindow struct{ first, last time.Time }
+
+func (w *outputWindow) add(at time.Time) {
+	if w.first.IsZero() {
+		w.first = at
+	}
+	w.last = at
+}
+
+// 上游通常在流末才报告推理明细，因此先保留两组时间边界，不缓存输出内容。
+type streamOutput struct{ all, nonReasoning outputWindow }
+
+func (o *streamOutput) observe(d *domain.StreamDelta) bool {
+	visible := (d.HasOutput && !d.ReasoningOnly) || (d.Content != nil && d.Content.Text != "")
+	thinking := (d.HasOutput && d.ReasoningOnly) || (d.Content != nil && d.Content.Thinking != "")
+	for _, call := range d.ToolCalls {
+		if call.ID != "" || call.Name != "" || call.Arguments != "" {
+			visible = true
+			break
+		}
+	}
+	if !visible && !thinking {
+		return false
+	}
+	at := d.ObservedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	o.all.add(at)
+	if visible {
+		o.nonReasoning.add(at)
+	}
+	return true
+}
+
+func (o *streamOutput) speed(x *metrics.Execution, u *domain.TokenUsage) *float64 {
+	tokens, window := u.CompletionTokens, o.all
+	if n := u.ReasoningTokens; n != nil {
+		if *n < 0 || *n > tokens {
+			return nil
+		}
+		tokens -= *n
+		window = o.nonReasoning
+	}
+	return x.StreamSpeed(tokens, window.last.Sub(window.first))
 }

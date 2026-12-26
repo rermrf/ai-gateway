@@ -48,13 +48,17 @@ func TestPersonalUsageScope(t *testing.T) {
 }
 
 func TestUsageIDFiltersRespectVisibility(t *testing.T) {
-	speed := 55.0
+	speed, reasoning, reported := 54.95, 4400, true
+	row := &domain.UsageLog{
+		ExecutionID: "execution-id", UpstreamRequestID: "private-upstream-id", StatusCode: 200,
+		OutputTokens: 5500, LatencyMs: 100000, ReasoningTokens: &reasoning, OutputTokensReported: &reported, DecodeTokensPerSecond: &speed,
+	}
 	userSvc := usagemocks.NewMockService(gomock.NewController(t))
 	userHandler := UserHandler{usageSvc: userSvc, logger: logger.NewNopLogger()}
 	userID := int64(7)
 	userSvc.EXPECT().ListLogs(gomock.Any(), 1, 20, map[string]any{
 		"user_id": int64(7), "request_id": "client-request", "execution_id": "execution-id",
-	}).Return([]*domain.UsageLog{{ExecutionID: "execution-id", UpstreamRequestID: "private-upstream-id", OutputTokensPerSecond: &speed}}, int64(1), nil)
+	}).Return([]*domain.UsageLog{row}, int64(1), nil)
 	userRec := httptest.NewRecorder()
 	userCtx, _ := gin.CreateTestContext(userRec)
 	userCtx.Request = httptest.NewRequest(http.MethodGet,
@@ -64,21 +68,25 @@ func TestUsageIDFiltersRespectVisibility(t *testing.T) {
 	require.Equal(t, http.StatusOK, userRec.Code)
 	require.Contains(t, userRec.Body.String(), "execution-id")
 	require.Contains(t, userRec.Body.String(), `"outputTokensPerSecond":55`)
+	require.Contains(t, userRec.Body.String(), `"decodeTokensPerSecond":54.95`)
+	require.Contains(t, userRec.Body.String(), `"reasoningTokens":4400`)
 	require.NotContains(t, userRec.Body.String(), "private-upstream-id")
 
 	adminSvc := usagemocks.NewMockService(gomock.NewController(t))
 	adminHandler := AdminHandler{usageSvc: adminSvc, logger: logger.NewNopLogger()}
 	adminSvc.EXPECT().ListLogs(gomock.Any(), 1, 20, map[string]any{
 		"request_id": "client-request", "execution_id": "execution-id", "upstream_request_id": "upstream-id",
-	}).Return([]*domain.UsageLog{{UpstreamRequestID: "upstream-id", OutputTokensPerSecond: &speed}}, int64(1), nil)
+	}).Return([]*domain.UsageLog{row}, int64(1), nil)
 	adminRec := httptest.NewRecorder()
 	adminCtx, _ := gin.CreateTestContext(adminRec)
 	adminCtx.Request = httptest.NewRequest(http.MethodGet,
 		"/api/admin/usage-logs?requestId=client-request&executionId=execution-id&upstreamRequestId=upstream-id", nil)
 	adminHandler.ListUsageLogs(adminCtx)
 	require.Equal(t, http.StatusOK, adminRec.Code)
-	require.Contains(t, adminRec.Body.String(), "upstream-id")
+	require.Contains(t, adminRec.Body.String(), "private-upstream-id")
 	require.Contains(t, adminRec.Body.String(), `"outputTokensPerSecond":55`)
+	require.Contains(t, adminRec.Body.String(), `"decodeTokensPerSecond":54.95`)
+	require.Contains(t, adminRec.Body.String(), `"reasoningTokens":4400`)
 
 	deniedRec := httptest.NewRecorder()
 	deniedCtx, _ := gin.CreateTestContext(deniedRec)
@@ -109,11 +117,13 @@ func TestPersonalCacheSummaryAndLog(t *testing.T) {
 	zero, write := 0, 80
 	svc.EXPECT().ListLogs(gomock.Any(), 2, 20, filters).Return([]*domain.UsageLog{
 		{Provider: "anthropic", InputTokens: 20, CachedTokens: &zero, CacheWriteTokens: &write},
-		{Provider: "openai", InputTokens: 20},
+		{Provider: "openai", InputTokens: 20, ReasoningTokens: &zero},
 	}, int64(22), nil)
 	body := read("")
 	require.Contains(t, body, `"cacheInputTokens":100`)
 	require.Contains(t, body, `"cacheInputTokens":0`)
 	require.Contains(t, body, `"cachedTokens":0`)
 	require.NotContains(t, body, `"outputTokensPerSecond"`)
+	require.NotContains(t, body, `"decodeTokensPerSecond"`)
+	require.Contains(t, body, `"reasoningTokens":0`)
 }

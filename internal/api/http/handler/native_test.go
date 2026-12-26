@@ -19,7 +19,7 @@ func TestNativeJSONPreservesExtensions(t *testing.T) {
 	for _, tc := range []struct{ kind, path, input, output string }{
 		{"openai", "chat/completions",
 			`{"model":"example","messages":[{"role":"developer","content":"rules"},{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"YQ==","format":"wav"}}]}],"n":2,"logprobs":true,"max_completion_tokens":80,"reasoning_effort":"high","stop":"end","extra":9007199254740993}`,
-			`{ "id":"chatcmpl_up","choices":[{"index":0,"message":{"role":"assistant","content":"a","audio":{"id":"audio_1"}}},{"index":1,"message":{"refusal":"no"},"logprobs":{"content":[]}}],"system_fingerprint":"abc","usage":{"prompt_tokens":42,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":12}},"extra":9007199254740993 }`},
+			`{ "id":"chatcmpl_up","choices":[{"index":0,"message":{"role":"assistant","content":"a","audio":{"id":"audio_1"}}},{"index":1,"message":{"refusal":"no"},"logprobs":{"content":[]}}],"system_fingerprint":"abc","usage":{"prompt_tokens":42,"completion_tokens":7,"completion_tokens_details":{"reasoning_tokens":0},"prompt_tokens_details":{"cached_tokens":12}},"extra":9007199254740993 }`},
 		{"anthropic", "messages",
 			`{"model":"example","max_tokens":64,"system":[{"type":"text","text":"rules","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","data":"abc"}}]}],"thinking":{"type":"adaptive"},"output_config":{"effort":"high"},"extra":9007199254740993}`,
 			`{ "model":"upstream-model","type":"message","id":"msg_1","content":[{"type":"thinking","signature":"signed","thinking":"summary"},{"type":"text","text":"ok","citations":[{"type":"web_search_result_location"}]}],"usage":{"input_tokens":42,"output_tokens":7,"cache_read_input_tokens":12,"cache_creation_input_tokens":6},"extra":9007199254740993 }`},
@@ -68,10 +68,16 @@ func TestNativeJSONPreservesExtensions(t *testing.T) {
 			require.Equal(t, "high", log.ReasoningEffort)
 			require.Equal(t, 42, log.InputTokens)
 			require.Equal(t, 7, log.OutputTokens)
+			require.True(t, *log.OutputTokensReported)
+			require.Nil(t, log.DecodeTokensPerSecond)
 			require.Equal(t, 12, *log.CachedTokens)
 			if tc.kind == "anthropic" {
+				require.Nil(t, log.ReasoningTokens)
 				require.Equal(t, "adaptive", log.ThinkingMode)
 				require.Equal(t, 6, *log.CacheWriteTokens)
+			} else {
+				require.NotNil(t, log.ReasoningTokens)
+				require.Zero(t, *log.ReasoningTokens)
 			}
 		})
 	}
@@ -139,6 +145,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tok
 			require.NotNil(t, log.FirstTokenMs)
 			require.Equal(t, 33, log.InputTokens)
 			require.Equal(t, 5, log.OutputTokens)
+			require.True(t, *log.OutputTokensReported)
 			require.Equal(t, 4, *log.CachedTokens)
 			if tc.kind == "anthropic" {
 				require.Equal(t, 6, *log.CacheWriteTokens)

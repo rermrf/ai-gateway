@@ -34,7 +34,7 @@ func (p *Provider) sendResponses(ctx context.Context, req *domain.ChatRequest) (
 
 type responsesUsage struct {
 	OutputDetails struct {
-		Reasoning int `json:"reasoning_tokens"`
+		Reasoning *int `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
 	Input   int `json:"input_tokens"`
 	Output  int `json:"output_tokens"`

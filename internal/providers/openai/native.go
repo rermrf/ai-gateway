@@ -59,9 +59,13 @@ func observeChat(data []byte) domain.StreamDelta {
 	}
 	for _, choice := range chunk.Choices {
 		v := choice.Delta
-		if hasValue(v.Content) || hasValue(v.Reasoning) || v.Refusal != "" || len(v.ToolCalls) > 0 || hasValue(v.Audio) || hasValue(v.Function) {
+		if hasValue(v.Content) || v.Refusal != "" || len(v.ToolCalls) > 0 || hasValue(v.Audio) || hasValue(v.Function) {
 			d.HasOutput = true
+			d.ReasoningOnly = false
 			break
+		}
+		if hasValue(v.Reasoning) {
+			d.HasOutput, d.ReasoningOnly = true, true
 		}
 	}
 	return d
@@ -74,9 +78,10 @@ func hasValue(raw json.RawMessage) bool {
 // observeResponse 不重建工具调用或文本。HTTP 使用原生 SSE 帧，WebSocket 使用帧内的 JSON。
 func observeResponse(data []byte) domain.StreamDelta {
 	var e struct {
-		Type     string         `json:"type"`
-		Sequence int            `json:"sequence_number"`
-		Response responseObject `json:"response"`
+		Type     string          `json:"type"`
+		Delta    json.RawMessage `json:"delta"`
+		Sequence int             `json:"sequence_number"`
+		Response responseObject  `json:"response"`
 		Item     struct {
 			Type string `json:"type"`
 		} `json:"item"`
@@ -108,7 +113,8 @@ func observeResponse(data []byte) domain.StreamDelta {
 	case "response.output_item.added":
 		d.HasOutput = strings.HasSuffix(e.Item.Type, "_call")
 	default:
-		d.HasOutput = strings.HasSuffix(e.Type, ".delta") || strings.HasSuffix(e.Type, ".partial_image")
+		d.HasOutput = (strings.HasSuffix(e.Type, ".delta") && hasValue(e.Delta)) || strings.HasSuffix(e.Type, ".partial_image")
+		d.ReasoningOnly = d.HasOutput && strings.HasPrefix(e.Type, "response.reasoning")
 	}
 	return d
 }

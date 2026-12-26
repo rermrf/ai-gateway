@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -151,7 +152,7 @@ type choice struct {
 
 type usage struct {
 	CompletionTokensDetails struct {
-		ReasoningTokens int `json:"reasoning_tokens"`
+		ReasoningTokens *int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 	PromptTokensDetails struct {
 		CachedTokens *int `json:"cached_tokens"`
@@ -232,6 +233,7 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 			break
 		}
 
+		at := time.Now()
 		var chunk chatResponse
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			p.logger.Warn("failed to parse SSE chunk", logger.Error(err))
@@ -246,6 +248,10 @@ func (p *Provider) readStream(ctx context.Context, body io.ReadCloser, ch chan<-
 		choice := chunk.Choices[0]
 		// 一个分块可能同时包含文本、多个调用及结束标记，必须先转发所有内容。
 		for _, delta := range streamDeltas(choice.Delta) {
+			delta.ObservedAt = at
+			if chunk.Usage == nil && done.Usage != nil {
+				done.Usage.PartialOutput = true
+			}
 			hasTools = hasTools || len(delta.ToolCalls) > 0
 			select {
 			case ch <- delta:

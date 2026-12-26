@@ -72,8 +72,9 @@ func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.Usa
 		meta.StartedAt = time.Now()
 	}
 	log := &domain.UsageLog{
-		ClientProtocol: meta.ClientProtocol,
-		CreatedAt:      meta.StartedAt, UserID: meta.UserID, APIKeyID: meta.APIKeyID,
+		OutputTokensReported: new(bool),
+		ClientProtocol:       meta.ClientProtocol,
+		CreatedAt:            meta.StartedAt, UserID: meta.UserID, APIKeyID: meta.APIKeyID,
 		APIKeyName: meta.APIKeyName, APIKeyMasked: meta.APIKeyMasked,
 		ExecutionID: meta.ExecutionID, RequestID: meta.RequestID, ClientIP: meta.ClientIP, UserAgent: meta.UserAgent,
 		Model: req.Model, IsStream: &stream, StatusCode: http.StatusOK,
@@ -110,6 +111,12 @@ func setRoute(log *domain.UsageLog, req *domain.ChatRequest) {
 }
 
 func setUsage(log *domain.UsageLog, u *domain.TokenUsage) {
+	reported := !u.PartialOutput
+	log.OutputTokensReported = &reported
+	log.ReasoningTokens = nil
+	if n := u.ReasoningTokens; reported && n != nil && *n >= 0 && *n <= u.CompletionTokens {
+		log.ReasoningTokens = n
+	}
 	log.ToolCalls = u.ToolCalls
 	log.InputTokens, log.OutputTokens = u.PromptTokens, u.CompletionTokens
 	log.CachedTokens, log.CacheWriteTokens = u.CachedTokens, u.CacheWriteTokens
@@ -232,12 +239,11 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 		defer close(out)
 		var tracked *domain.ResponseRef
 		recorded := false
-		reported := false
-		var firstOutput, lastOutput time.Time
-		var reportedOutput int
+		var latestUsage *domain.TokenUsage
+		var output streamOutput
 		defer func() {
 			if x != nil && tracked == nil && !req.Background {
-				observeUsage(ctx, log, reported)
+				observeUsage(ctx, log, latestUsage != nil)
 			}
 		}()
 		defer func() {
@@ -246,7 +252,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				if log.StatusCode == httpStatusClientClosed {
 					for range len(in) {
 						if d := <-in; d.Usage != nil {
-							reported = true
+							latestUsage = d.Usage
 							setUsage(log, d.Usage)
 						}
 					}
@@ -270,13 +276,12 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					return
 				}
 				text := delta.Content != nil && (delta.Content.Text != "" || delta.Content.Thinking != "")
-				if delta.HasOutput || text || len(delta.ToolCalls) > 0 {
-					lastOutput = time.Now()
-					// 后续还有输出时，早期用量帧不能作为最终输出数。
-					reportedOutput = 0
-					if firstOutput.IsZero() {
-						firstOutput = lastOutput
-						first := int(firstOutput.Sub(log.CreatedAt).Milliseconds())
+				if output.observe(&delta) {
+					// 新输出使之前的累计用量失效。仍按原逻辑结算，但等待新的上报再计算速度。
+					*log.OutputTokensReported = false
+					log.ReasoningTokens = nil
+					if log.FirstTokenMs == nil {
+						first := int(output.all.first.Sub(log.CreatedAt).Milliseconds())
 						log.FirstTokenMs = &first
 						x.First()
 					}
@@ -289,8 +294,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					}
 				}
 				if delta.Usage != nil {
-					reported = true
-					reportedOutput = delta.Usage.CompletionTokens
+					latestUsage = delta.Usage
 					setUsage(log, delta.Usage)
 					if !req.Background {
 						tracing.Tokens(ctx, log.InputTokens, log.OutputTokens)
@@ -299,8 +303,8 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					log.OutputTokens++
 				}
 				// 普通流必须先持久化最终用量，再向下游交付结束事件。
-				if delta.Type == "done" && !req.Background {
-					log.OutputTokensPerSecond = x.StreamSpeed(reportedOutput, lastOutput.Sub(firstOutput))
+				if delta.Type == "done" && !req.Background && *log.OutputTokensReported {
+					log.DecodeTokensPerSecond = output.speed(x, latestUsage)
 				}
 				if delta.Type == "done" && tracked == nil {
 					recorded = true

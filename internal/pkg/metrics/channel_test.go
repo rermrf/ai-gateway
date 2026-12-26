@@ -71,6 +71,7 @@ func TestChannelRetryStreamAndDelivery(t *testing.T) {
 	x.First()
 	require.Nil(t, x.StreamSpeed(1, time.Second))
 	require.Nil(t, x.StreamSpeed(12, 0))
+	require.Nil(t, x.StreamSpeed(12, time.Millisecond-time.Nanosecond))
 	require.Nil(t, x.StreamSpeed(12, -time.Second))
 	require.Equal(t, 5.0, *x.StreamSpeed(11, 2*time.Second))
 	attempt.Finish("completed")

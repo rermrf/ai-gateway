@@ -1,7 +1,10 @@
 // Package domain 定义 AI 网关的核心领域模型。
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ToolChoiceType 表示工具选择的类型。
 type ToolChoiceType string
@@ -170,13 +173,15 @@ const (
 
 // TokenUsage 表示令牌消耗统计数据。
 type TokenUsage struct {
+	// 流式转换时沿用的早期用量仍参与原有结算，但不能当作最终输出数计算速度。
+	PartialOutput bool `json:"-"`
 	// Anthropic 的普通输入不含缓存读写。仅转换到 OpenAI 响应时合并。
 	SeparateCache      bool `json:"-"`
 	CacheWrite5mTokens *int `json:"cache_write_5m_tokens,omitempty"`
 	CacheWrite1hTokens *int `json:"cache_write_1h_tokens,omitempty"`
 
 	ToolCalls        map[string]int `json:"tool_calls,omitempty"`
-	ReasoningTokens  int            `json:"reasoning_tokens,omitempty"`
+	ReasoningTokens  *int           `json:"reasoning_tokens,omitempty"`
 	CachedTokens     *int           `json:"cached_tokens,omitempty"`
 	CacheWriteTokens *int           `json:"cache_write_tokens,omitempty"`
 	PromptTokens     int            `json:"prompt_tokens"`
@@ -218,9 +223,12 @@ type ToolCallDelta struct {
 
 // StreamDelta 表示流式响应中的单个分块。
 type StreamDelta struct {
+	// 上游事件进入网关缓冲队列前的时间，不用下游消费分块的间隔推算速度。
+	ObservedAt time.Time `json:"-"`
 	// 原生 SSE 事件直接写出，额外提取的元数据只用于统计和超时判断。
 	NativeFrame   []byte `json:"-"`
 	HasOutput     bool   `json:"-"`
+	ReasoningOnly bool   `json:"-"` // 原生流纯推理事件，不作为非推理输出的计时边界。
 	LeaseLost     bool   `json:"-"`
 	FailureReason string `json:"-"`
 	TimedOut      bool   `json:"-"`

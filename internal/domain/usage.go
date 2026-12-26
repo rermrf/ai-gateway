@@ -11,8 +11,10 @@ type UsageLog struct {
 	UpstreamCost    *float64 `json:"-"`
 	LocalReject     bool     `json:"localReject,omitempty"`
 
-	// 首末有效输出间的 Token 速率；没有有效流式样本时留空。
-	OutputTokensPerSecond *float64 `json:"outputTokensPerSecond,omitempty"`
+	// 推理 Token 已包含在 OutputTokens 中，不另外计价。nil 表示未上报或旧记录。
+	ReasoningTokens       *int     `json:"reasoningTokens,omitempty"`
+	OutputTokensReported  *bool    `json:"outputTokensReported,omitempty"`
+	DecodeTokensPerSecond *float64 `json:"decodeTokensPerSecond,omitempty"`
 
 	CacheWrite5mTokens    *int     `json:"cacheWrite5mTokens,omitempty"`
 	CacheWrite1hTokens    *int     `json:"cacheWrite1hTokens,omitempty"`
@@ -74,6 +76,16 @@ type UsageLog struct {
 	UpstreamRequestID string         `json:"upstreamRequestId,omitempty"`
 	RequestID         string         `json:"requestId,omitempty"`
 	CreatedAt         time.Time      `json:"createdAt"`
+}
+
+// EndToEndTPS 包含首字等待和推理时间。按记录现算，历史记录的首末输出速度不是端到端速度。
+// 旧记录没有用量来源标记，按已记录的输出量估算；明确为分块估算的用量不作为 Token 样本。
+func (u *UsageLog) EndToEndTPS() float64 {
+	if !u.IsSuccess() || u.ErrorMessage != "" || u.LocalReject || u.OutputTokens <= 0 || u.LatencyMs <= 0 ||
+		(u.OutputTokensReported != nil && !*u.OutputTokensReported) {
+		return 0
+	}
+	return float64(u.OutputTokens) * 1000 / float64(u.LatencyMs)
 }
 
 // Billable 表示需要根据报价核算的用量，单价为零的请求也会保留报价审计。

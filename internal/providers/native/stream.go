@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"time"
 
 	"ai-gateway/internal/domain"
 )
@@ -61,10 +62,12 @@ func Stream(ctx context.Context, body io.ReadCloser, passThrough bool, decode fu
 				event = ""
 				continue
 			}
+			at := time.Now()
 			d := domain.StreamDelta{Type: "error", FinishReason: domain.FinishReasonError}
 			if event != "error" {
 				d = decode(data)
 			}
+			d.ObservedAt = at
 			if passThrough && d.Type != "error" {
 				// 部分上游只写 data，仍需为按名称订阅的 Responses / Messages 客户端补充事件名。
 				if event == "" && d.EventType != "" && !strings.ContainsAny(d.EventType, "\r\n") {

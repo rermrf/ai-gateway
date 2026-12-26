@@ -471,9 +471,15 @@ RPM 每 5 秒刷新。Redis 不可用时返回 `available=false` 且 `rpm=null`�
 
 ### 单次请求输出速度
 
-「使用记录」和「审计日志」的列表与调用详情均显示输出速度（t/s，即 Token/秒）。与渠道监控使用相同口径：`(上游报告的输出 Token 数 − 1) ÷ 首末有效输出间隔（秒）`。例如输出 111 个 Token，首末有效输出相隔 2 秒，速度为 55 t/s。等待首字和最后一次输出后的收尾时间不计入，心跳不更新计时点。
+「使用记录」「审计日志」和仪表盘近期调用显示**端到端 TPS**（t/s，Token/秒）。`GET /api/user/usage-logs` 和 `GET /api/admin/usage-logs` 按单条记录返回以下指标：
 
-`GET /api/user/usage-logs` 和 `GET /api/admin/usage-logs` 的单条记录以 `outputTokensPerSecond` 返回该值。仅在线流式请求正常结束、有至少两次有效输出且上游报告至少两个输出 Token 时记录。没有有效样本时省略该字段，页面显示 `—`。旧记录缺少末次输出时间，不回填。手工迁移环境在 037 后执行 [038_usage_output_speed.sql](scripts/mysql/038_usage_output_speed.sql)，自动迁移环境由 GORM 添加字段。
+- `outputTokensPerSecond`：`输出 Token 总数 × 1000 ÷ 总耗时（毫秒）`，包含首字等待和推理时间，流式、非流式均可计算。后台任务按记录的耗时计算，可能包含排队、轮询等待。失败、取消、本地拒绝、无有效输出或耗时、仅有分块估算或早期用量（`outputTokensReported: false`）的请求不显示速度。
+- `reasoningTokens`：上游明确报告的推理 Token，已包含在总输出中，不重复计费。`0` 表示明确报告为零，未报告或数据异常时省略。
+- `decodeTokensPerSecond`：详情中的**流式生成速度（估算）**。有推理明细时，按 `(总输出 − 推理 Token − 1) ÷ 首末非推理输出间隔（秒）` 计算；未拆分时按全部输出和对应的首末间隔估算。首段输出到达时首个 Token 已生成，所以减一。仅使用正常结束的在线流；至少需要两个对应的 Token 和两次有效输出，首末间隔至少 1 毫秒。心跳和结束帧不延长间隔，缓冲等因素仍可能影响估算。
+
+例如，某请求总耗时 100 秒，输出 5,500 个 Token，其中 4,400 个为推理 Token，首末非推理输出相隔 20 秒。端到端 TPS 为 `5500 ÷ 100 = 55 t/s`，生成速度估算为 `(5500 − 4400 − 1) ÷ 20 = 54.95 t/s`。
+
+没有有效样本时接口省略对应字段，详情显示 `—`。历史记录没有 `outputTokensReported` 标记，按已存输出量和耗时估算端到端 TPS，不沿用旧流式速度，也不回填账单。手工迁移环境在 [038_usage_output_speed.sql](scripts/mysql/038_usage_output_speed.sql) 后执行 [039_usage_reasoning_tokens.sql](scripts/mysql/039_usage_reasoning_tokens.sql)；自动迁移环境由 GORM 添加字段。
 
 ### 平台用量趋势
 

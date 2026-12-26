@@ -17,8 +17,10 @@ type UsageLog struct {
 	UpstreamCost    *float64 `gorm:"type:decimal(24,8)" json:"-"`
 	LocalReject     bool     `gorm:"not null;default:false"`
 
-	// 首末有效输出间的 Token 速率；没有有效流式样本时留空。
-	OutputTokensPerSecond *float64 `gorm:"type:double" json:"outputTokensPerSecond,omitempty"`
+	ReasoningTokens      *int  `json:"reasoningTokens,omitempty"`
+	OutputTokensReported *bool `json:"outputTokensReported,omitempty"`
+	// 沿用 038 的流式速度列。端到端速度以输出量和总耗时现算。
+	DecodeTokensPerSecond *float64 `gorm:"column:output_tokens_per_second;type:double" json:"decodeTokensPerSecond,omitempty"`
 
 	CacheWrite5mTokens    *int     `gorm:"column:cache_write_5m_tokens;type:bigint" json:"cacheWrite5mTokens,omitempty"`
 	CacheWrite1hTokens    *int     `gorm:"column:cache_write_1h_tokens;type:bigint" json:"cacheWrite1hTokens,omitempty"`

@@ -66,7 +66,9 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 		Model:             log.Model,
 		PriceMultiplier:   log.PriceMultiplier,
 
-		OutputTokensPerSecond: log.OutputTokensPerSecond,
+		ReasoningTokens:       log.ReasoningTokens,
+		OutputTokensReported:  log.OutputTokensReported,
+		DecodeTokensPerSecond: log.DecodeTokensPerSecond,
 		ClaudePrefixStatus:    log.ClaudePrefixStatus,
 		CacheWrite5mTokens:    log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
 		CacheWrite5mUnitPrice: log.CacheWrite5mUnitPrice, CacheWrite1hUnitPrice: log.CacheWrite1hUnitPrice,
@@ -101,6 +103,11 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 
 // toDomain 将 dao.UsageLog 转换为 domain.UsageLog。
 func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
+	// 038 的存量样本未区分隐藏推理，不能作为新版生成速度展示。
+	var decode *float64
+	if log.OutputTokensReported != nil && *log.OutputTokensReported {
+		decode = log.DecodeTokensPerSecond
+	}
 	return &domain.UsageLog{
 		SettlementID:    log.SettlementID,
 		ID:              log.ID,
@@ -129,7 +136,9 @@ func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
 		Model:             log.Model,
 		PriceMultiplier:   log.PriceMultiplier,
 
-		OutputTokensPerSecond: log.OutputTokensPerSecond,
+		ReasoningTokens:       log.ReasoningTokens,
+		OutputTokensReported:  log.OutputTokensReported,
+		DecodeTokensPerSecond: decode,
 		ClaudePrefixStatus:    log.ClaudePrefixStatus,
 		CacheWrite5mTokens:    log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
 		CacheWrite5mUnitPrice: log.CacheWrite5mUnitPrice, CacheWrite1hUnitPrice: log.CacheWrite1hUnitPrice,

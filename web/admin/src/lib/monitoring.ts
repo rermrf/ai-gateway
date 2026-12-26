@@ -68,9 +68,12 @@ export function traceLink(executionId?: string, traceId?: string) {
     return '/admin/monitoring?' + params
 }
 
+export const endToEndHint = '端到端 TPS = 输出 Token 数 ÷ 请求总耗时（秒），包含首字等待和推理时间。'
 const speedFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+const detailSpeedFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
-export function outputSpeed(speed?: number) {
+export function outputSpeed(speed?: number, detail = false) {
     if (speed == null || !Number.isFinite(speed) || speed <= 0) return '—'
-    return speed < 0.1 ? '<0.1 t/s' : `${speedFormat.format(speed)} t/s`
+    if (speed < (detail ? 0.01 : 0.1)) return detail ? '<0.01 t/s' : '<0.1 t/s'
+    return `${(detail ? detailSpeedFormat : speedFormat).format(speed)} t/s`
 }
