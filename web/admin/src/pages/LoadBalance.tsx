@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { Pencil, Plus, Scale, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { loadBalanceApi, providerGroupApi, providerApi, schedulingApi } from '@/api'
 import { ConcurrencyGroups } from '@/components/ConcurrencyGroups'
 import { PoolSettings } from '@/components/PoolSettings'
@@ -12,10 +12,12 @@ import type { CreateLoadBalanceGroupRequest, LoadBalanceGroup } from '@/types'
 import { GroupScope } from '@/components/GroupPicker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadError, LoadingState, PageHeader } from '@/components/ui/empty-state'
-import { Input, Select } from '@/components/ui/input'
+import { Input, SearchInput, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -87,6 +89,8 @@ const initialForm: CreateLoadBalanceGroupRequest = {
 
 export function LoadBalance() {
     const queryClient = useQueryClient()
+    const [search, setSearch] = useState('')
+    const [strategy, setStrategy] = useState('')
     const [modalOpen, setModalOpen] = useState(false)
     const [editingId, setEditingId] = useState<number | null>(null)
     const [formData, setFormData] = useState<CreateLoadBalanceGroupRequest>(initialForm)
@@ -108,6 +112,13 @@ export function LoadBalance() {
         queryFn: schedulingApi.preferences,
     })
 
+    const query = search.trim().toLowerCase()
+    const filtered = groups.filter(group => {
+        if (strategy && group.strategy !== strategy) return false
+        const scope = group.providerGroupId ? scopes.data?.find(g => g.id === group.providerGroupId)?.name : '全局'
+        return !query || [group.name, group.modelPattern, scope, ...(group.members ?? []).map(m => m.providerName)]
+            .join(' ').toLowerCase().includes(query)
+    })
     const scope = scopes.data?.find(g => g.id === formData.providerGroupId)
     const scopedProviders = formData.providerGroupId ? providers.filter(p => scope?.providerIds?.includes(p.id)) : providers
     const scopeReady = scopes.isSuccess && (!formData.providerGroupId || !!scope)
@@ -132,10 +143,7 @@ export function LoadBalance() {
             closeModal()
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.error || err.response?.data?.msg
-                : undefined
-            toast.error(msg || '创建负载均衡组失败')
+            toast.error(apiErrorMessage(err, '创建负载均衡组失败'))
         },
     })
 
@@ -148,10 +156,7 @@ export function LoadBalance() {
             closeModal()
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.error || err.response?.data?.msg
-                : undefined
-            toast.error(msg || '更新负载均衡组失败')
+            toast.error(apiErrorMessage(err, '更新负载均衡组失败'))
         },
     })
 
@@ -204,6 +209,8 @@ export function LoadBalance() {
         }
     }
 
+    const { listRef, rows: pageRows, pagination } = useListPage(filtered, [search, strategy])
+
     return (
         <div className="space-y-4">
             <PageHeader
@@ -233,11 +240,21 @@ export function LoadBalance() {
                     <Link to="/settings?tab=scheduler">粘性会话设置</Link>
                 </Button>
             </Card>
-            <Card className="overflow-hidden">
-                <CardHeader className="flex-row items-center justify-between space-y-0 border-b border-line py-4">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
+                <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0 border-b border-line py-3.5">
                     <div className="flex items-center gap-2">
                         <CardTitle>负载均衡组</CardTitle>
-                        <Badge variant="neutral">{groups.length}</Badge>
+                        <Badge variant="neutral">{filtered.length} / {groups.length}</Badge>
+                    </div>
+                    <div className="flex min-w-0 flex-[1_1_21rem] gap-2 sm:max-w-md">
+                        <div className="w-32 shrink-0">
+                            <Select compact value={strategy} aria-label="按调度策略筛选" onChange={e => setStrategy(e.target.value)}>
+                                <option value="">全部策略</option>
+                                {STRATEGIES.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}
+                            </Select>
+                        </div>
+                        <SearchInput compact wrapperClassName="flex-1" value={search} onChange={e => setSearch(e.target.value)}
+                            onClear={() => setSearch('')} placeholder="搜索策略组、分组、模型或渠道…" />
                     </div>
                 </CardHeader>
 
@@ -245,6 +262,9 @@ export function LoadBalance() {
                     <LoadingState />
                 ) : isError ? (
                     <LoadError label="负载均衡组" retry={() => refetch()} />
+                ) : groups.length > 0 && !filtered.length ? (
+                    <EmptyState icon={<Scale />} title="没有匹配的策略组"
+                        action={<Button variant="light" onClick={() => { setSearch(''); setStrategy('') }}>清除筛选</Button>} />
                 ) : groups.length === 0 ? (
                     <EmptyState
                         icon={<Scale className="h-5 w-5" />}
@@ -270,7 +290,7 @@ export function LoadBalance() {
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {groups.map((group) => (
+                            {pageRows.map((group) => (
                                 <TableRow key={group.id}>
                                     <TableCell className="row-title font-semibold text-tx">
                                         {group.name}
@@ -327,31 +347,32 @@ export function LoadBalance() {
                         </TableBody>
                     </Table>
                 )}
+                <Pagination {...pagination} />
             </Card>
 
             <ConcurrencyGroups providers={providers} />
             <Card>
-                <CardHeader>
-                    <CardTitle>调度策略说明</CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-3 sm:grid-cols-2">
-                    {STRATEGIES.map((item) => (
-                        <div
-                            key={item.key}
-                            className="space-y-1.5 rounded-[14px] bg-surface-2 p-4"
-                        >
-                            <div className="flex items-center gap-2">
-                                <span className="text-[13.5px] font-semibold text-tx">
-                                    {item.name}
-                                </span>
-                                <Badge variant={item.tone} className="font-mono">
-                                    {item.key}
-                                </Badge>
+                <details>
+                    <summary className="cursor-pointer px-5 py-4 text-sm font-semibold hover:text-acc">调度策略说明</summary>
+                    <CardContent className="grid gap-3 sm:grid-cols-2">
+                        {STRATEGIES.map((item) => (
+                            <div
+                                key={item.key}
+                                className="space-y-1.5 rounded-[14px] bg-surface-2 p-4"
+                            >
+                                <div className="flex items-center gap-2">
+                                    <span className="text-[13.5px] font-semibold text-tx">
+                                        {item.name}
+                                    </span>
+                                    <Badge variant={item.tone} className="font-mono">
+                                        {item.key}
+                                    </Badge>
+                                </div>
+                                <p className="text-[12.5px] leading-relaxed text-tx-2">{item.desc}</p>
                             </div>
-                            <p className="text-[12.5px] leading-relaxed text-tx-2">{item.desc}</p>
-                        </div>
-                    ))}
-                </CardContent>
+                        ))}
+                    </CardContent>
+                </details>
             </Card>
 
             <Dialog

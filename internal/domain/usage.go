@@ -11,6 +11,9 @@ type UsageLog struct {
 	UpstreamCost    *float64 `json:"-"`
 	LocalReject     bool     `json:"localReject,omitempty"`
 
+	// 首末有效输出间的 Token 速率；没有有效流式样本时留空。
+	OutputTokensPerSecond *float64 `json:"outputTokensPerSecond,omitempty"`
+
 	CacheWrite5mTokens    *int     `json:"cacheWrite5mTokens,omitempty"`
 	CacheWrite1hTokens    *int     `json:"cacheWrite1hTokens,omitempty"`
 	CacheWrite5mUnitPrice *float64 `json:"cacheWrite5mUnitPrice,omitempty"`

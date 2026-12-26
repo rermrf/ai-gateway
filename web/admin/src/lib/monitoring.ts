@@ -67,3 +67,10 @@ export function traceLink(executionId?: string, traceId?: string) {
     if (traceId) params.set('traceId', traceId)
     return '/admin/monitoring?' + params
 }
+
+const speedFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+
+export function outputSpeed(speed?: number) {
+    if (speed == null || !Number.isFinite(speed) || speed <= 0) return '—'
+    return speed < 0.1 ? '<0.1 t/s' : `${speedFormat.format(speed)} t/s`
+}

@@ -66,8 +66,9 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 		Model:             log.Model,
 		PriceMultiplier:   log.PriceMultiplier,
 
-		ClaudePrefixStatus: log.ClaudePrefixStatus,
-		CacheWrite5mTokens: log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
+		OutputTokensPerSecond: log.OutputTokensPerSecond,
+		ClaudePrefixStatus:    log.ClaudePrefixStatus,
+		CacheWrite5mTokens:    log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
 		CacheWrite5mUnitPrice: log.CacheWrite5mUnitPrice, CacheWrite1hUnitPrice: log.CacheWrite1hUnitPrice,
 		CacheWrite5mCost: log.CacheWrite5mCost, CacheWrite1hCost: log.CacheWrite1hCost,
 
@@ -128,8 +129,9 @@ func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
 		Model:             log.Model,
 		PriceMultiplier:   log.PriceMultiplier,
 
-		ClaudePrefixStatus: log.ClaudePrefixStatus,
-		CacheWrite5mTokens: log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
+		OutputTokensPerSecond: log.OutputTokensPerSecond,
+		ClaudePrefixStatus:    log.ClaudePrefixStatus,
+		CacheWrite5mTokens:    log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
 		CacheWrite5mUnitPrice: log.CacheWrite5mUnitPrice, CacheWrite1hUnitPrice: log.CacheWrite1hUnitPrice,
 		CacheWrite5mCost: log.CacheWrite5mCost, CacheWrite1hCost: log.CacheWrite1hCost,
 

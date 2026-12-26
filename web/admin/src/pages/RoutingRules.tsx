@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { GitBranch, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { providerGroupApi, providerApi, routingRuleApi } from '@/api'
 import type { RoutingRule, CreateRoutingRuleRequest } from '@/types'
 import { GroupScope } from '@/components/GroupPicker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadError, LoadingState, PageHeader } from '@/components/ui/empty-state'
@@ -78,10 +80,7 @@ export function RoutingRules() {
             closeModal()
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.error || err.response?.data?.msg
-                : undefined
-            toast.error(msg || '添加路由规则失败')
+            toast.error(apiErrorMessage(err, '添加路由规则失败'))
         },
     })
 
@@ -94,10 +93,7 @@ export function RoutingRules() {
             closeModal()
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.error || err.response?.data?.msg
-                : undefined
-            toast.error(msg || '更新路由规则失败')
+            toast.error(apiErrorMessage(err, '更新路由规则失败'))
         },
     })
 
@@ -141,9 +137,10 @@ export function RoutingRules() {
         return rules.filter((r) => {
             if (typeFilter !== 'all' && r.ruleType !== typeFilter) return false
             if (!q) return true
-            return `${r.pattern} ${r.providerName} ${r.actualModel}`.toLowerCase().includes(q)
+            const group = r.providerGroupId ? scopes.data?.find(g => g.id === r.providerGroupId)?.name : '全局'
+            return [r.pattern, r.providerName, r.actualModel, group].join(' ').toLowerCase().includes(q)
         })
-    }, [rules, typeFilter, search])
+    }, [rules, scopes.data, typeFilter, search])
 
     const saving = createMutation.isPending || updateMutation.isPending
     const hasConfiguredProviders = !!formData.providerGroupId || providers.length > 0
@@ -159,6 +156,8 @@ export function RoutingRules() {
         }
     }
 
+    const { listRef, rows: pageRows, pagination } = useListPage(filtered, [search, typeFilter])
+
     return (
         <div className="space-y-4">
             <PageHeader
@@ -172,7 +171,7 @@ export function RoutingRules() {
                 }
             />
 
-            <Card className="overflow-hidden">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
                 <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按匹配类型筛选"
@@ -202,7 +201,7 @@ export function RoutingRules() {
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         onClear={() => setSearch('')}
-                        placeholder="搜索模式、提供商或目标模型…"
+                        placeholder="搜索模式、分组、渠道或模型…"
                         wrapperClassName="w-full sm:w-64"
                     />
                 </div>
@@ -221,7 +220,9 @@ export function RoutingRules() {
                                 : '创建规则将特定模型请求路由至指定上游渠道。'
                         }
                         action={
-                            !rules.length && (
+                            rules.length ? (
+                                <Button variant="light" onClick={() => { setSearch(''); setTypeFilter('all') }}>清除筛选</Button>
+                            ) : (
                                 <Button onClick={openCreate}>
                                     <Plus />
                                     添加规则
@@ -243,7 +244,7 @@ export function RoutingRules() {
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {filtered.map((rule) => {
+                            {pageRows.map((rule) => {
                                 const meta = ruleTypeMeta[rule.ruleType] ?? {
                                     label: rule.ruleType,
                                     variant: 'neutral' as const,
@@ -263,7 +264,7 @@ export function RoutingRules() {
                                             {rule.providerName}
                                         </TableCell>
                                         <TableCell className="font-mono text-[12.5px] text-tx-2" data-label="映射实际模型">
-                                            {rule.actualModel || '保持原模型名'}
+                                            {rule.ruleType === 'exact' && rule.actualModel ? rule.actualModel : '保持原模型名'}
                                         </TableCell>
                                         <TableCell className="text-right font-mono tabular-nums text-tx-2" data-label="优先级">
                                             {rule.priority}
@@ -300,6 +301,7 @@ export function RoutingRules() {
                         </TableBody>
                     </Table>
                 )}
+                <Pagination {...pagination} />
             </Card>
 
             <Dialog
@@ -358,6 +360,7 @@ export function RoutingRules() {
                             </Label>
                             <Input
                                 id="rule-pattern"
+                                data-initial-focus
                                 className="font-mono"
                                 value={formData.pattern}
                                 onChange={(e) =>
@@ -413,9 +416,10 @@ export function RoutingRules() {
                             )}
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="rule-model">实际模型（可选）</Label>
+                            <Label htmlFor="rule-model">实际模型（精确匹配时可改写）</Label>
                             <Input
                                 id="rule-model"
+                                disabled={formData.ruleType !== 'exact'}
                                 className="font-mono"
                                 value={formData.actualModel}
                                 onChange={(e) =>

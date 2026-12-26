@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -26,10 +27,9 @@ import (
 )
 
 const (
-	defaultCodexClientVersion = "0.104.0"
-	defaultCodexInstructions  = "You are a helpful assistant."
-	codexOriginator           = "codex_cli_rs"
-	maxSubscriptionSSEBytes   = 16 << 20
+	defaultCodexInstructions = "You are a helpful assistant."
+	codexOriginator          = "codex_cli_rs"
+	maxSubscriptionSSEBytes  = 16 << 20
 )
 
 // SubscriptionOptions 控制 ChatGPT 订阅 OAuth 渠道的 Codex 客户端画像参数。
@@ -82,7 +82,7 @@ func NewSubscriptionProviderWithOptions(
 	}
 	clientVersion := strings.TrimSpace(opts.ClientVersion)
 	if clientVersion == "" {
-		clientVersion = defaultCodexClientVersion
+		clientVersion = config.DefaultCodexClientVersion
 	}
 	originator := strings.TrimSpace(opts.Originator)
 	if originator == "" {
@@ -374,7 +374,7 @@ func (p *Provider) defaultSubscriptionHeaders() []domain.HeaderValue {
 	if ua == "" {
 		ver := p.clientVersion
 		if ver == "" {
-			ver = defaultCodexClientVersion
+			ver = config.DefaultCodexClientVersion
 		}
 		ua = defaultCodexUserAgent(originator, ver)
 	}
@@ -621,6 +621,7 @@ func (p *Provider) SubscriptionModels(ctx context.Context) ([]domain.Subscriptio
 	}
 	seen := make(map[string]bool)
 	models := make([]domain.SubscriptionModel, 0)
+	upstreamCount, hiddenCount := len(manifest.Data), 0
 	add := func(m domain.SubscriptionModel) {
 		m = m.Normalized()
 		if domain.ValidSubscriptionModelID(m.ID) && !seen[m.ID] {
@@ -629,6 +630,7 @@ func (p *Provider) SubscriptionModels(ctx context.Context) ([]domain.Subscriptio
 		}
 	}
 	if manifest.Models != nil {
+		upstreamCount = len(manifest.Models)
 		sort.SliceStable(manifest.Models, func(i, j int) bool {
 			a, b := manifest.Models[i], manifest.Models[j]
 			if a.Priority != b.Priority {
@@ -638,6 +640,7 @@ func (p *Provider) SubscriptionModels(ctx context.Context) ([]domain.Subscriptio
 		})
 		for _, entry := range manifest.Models {
 			if entry.Visibility != "" && entry.Visibility != "list" {
+				hiddenCount++
 				continue
 			}
 			m := domain.SubscriptionModel{
@@ -659,6 +662,19 @@ func (p *Provider) SubscriptionModels(ctx context.Context) ([]domain.Subscriptio
 	}
 	if len(models) > 2048 {
 		return nil, errs.ErrProviderError
+	}
+	if len(models) == 0 {
+		// 只记录目录统计，不输出原始响应、模型名、账号或令牌。
+		version := p.clientVersion
+		if len(version) > 32 || strings.Trim(version, "0123456789.") != "" {
+			version = "custom"
+		}
+		p.logger.Warn("empty codex model directory",
+			logger.String("client_version", version),
+			logger.Int("upstream_count", upstreamCount),
+			logger.Int("hidden_count", hiddenCount),
+			logger.Int("valid_count", len(models)),
+		)
 	}
 	return models, nil
 }

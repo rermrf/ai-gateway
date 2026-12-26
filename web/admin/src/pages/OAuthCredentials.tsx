@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import {
     Activity,
     Boxes,
@@ -16,8 +15,9 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { oauthProvidersApi, providerApi } from '@/api'
-import { subscriptionModelsApi } from '@/api/subscriptionModels'
+import { subscriptionModelsApi, type SubscriptionChannel } from '@/api/subscriptionModels'
 import { SubscriptionModelsDialog } from '@/components/SubscriptionModelsDialog'
 import { AnthropicOAuthPanel } from '@/components/AnthropicOAuthPanel'
 import { OpenAIOAuthPanel } from '@/components/OpenAIOAuthPanel'
@@ -29,7 +29,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog } from '@/components/ui/dialog'
+import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { SearchInput } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
@@ -50,13 +50,6 @@ type QuotaState = AccountQuota['state'] | 'history'
 
 function quotaStatus(account?: AccountQuota): QuotaState | undefined {
     return account?.state === 'unknown' && account.lastKnown ? 'history' : account?.state
-}
-
-function getErrorMessage(err: unknown, fallback: string): string {
-    if (isAxiosError<{ error?: string; msg?: string }>(err)) {
-        return err.response?.data?.msg || err.response?.data?.error || fallback
-    }
-    return fallback
 }
 
 function formatInterval(seconds?: number): string {
@@ -111,9 +104,10 @@ export function OAuthCredentials() {
     const [statusFilter, setStatusFilter] = useState<HealthCategory | null>(null)
     const [search, setSearch] = useState('')
     const [createdId, setCreatedId] = useState<number>()
+    const [pendingDisable, setPendingDisable] = useState<{ ids: number[]; hidden: number } | null>(null)
     const [selectedIds, setSelectedIds] = useState<number[]>([])
     const [managingProvider, setManagingProvider] = useState<Provider | null>(null)
-    const [modelChannel, setModelChannel] = useState<Provider | null>(null)
+    const [modelChannel, setModelChannel] = useState<SubscriptionChannel | null>(null)
     const [rowRefreshingId, setRowRefreshingId] = useState<number | null>(null)
     const [rowProbingId, setRowProbingId] = useState<number | null>(null)
     const [rowTogglingId, setRowTogglingId] = useState<number | null>(null)
@@ -166,7 +160,7 @@ export function OAuthCredentials() {
             )
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '批量刷新失败'))
+            toast.error(apiErrorMessage(err, '批量刷新失败'))
         },
     })
 
@@ -181,7 +175,7 @@ export function OAuthCredentials() {
             )
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '批量探测失败'))
+            toast.error(apiErrorMessage(err, '批量探测失败'))
         },
     })
 
@@ -202,15 +196,11 @@ export function OAuthCredentials() {
         onError: () => toast.error('部分模型未能同步，保留上次结果'),
         onSettled: invalidateAll,
     })
-    const warmup = useMutation({
-        mutationFn: (id: number) => subscriptionModelsApi.load(id),
-        onSettled: invalidateAll,
-    })
-
     const batchEnabledMutation = useMutation({
         mutationFn: ({ ids, enabled }: { ids: number[]; enabled: boolean }) =>
             oauthProvidersApi.batchSetEnabled(ids, enabled),
         onSuccess: (res) => {
+            setPendingDisable(null)
             setSelectedIds([])
             invalidateAll()
             toast.success(
@@ -218,7 +208,7 @@ export function OAuthCredentials() {
             )
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '批量更新渠道状态失败'))
+            toast.error(apiErrorMessage(err, '批量更新渠道状态失败'))
         },
     })
 
@@ -233,7 +223,7 @@ export function OAuthCredentials() {
             toast.success(`已刷新「${p.name}」的 OAuth 令牌`)
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '刷新令牌失败'))
+            toast.error(apiErrorMessage(err, '刷新令牌失败'))
         },
         onSettled: () => setRowRefreshingId(null),
     })
@@ -255,7 +245,7 @@ export function OAuthCredentials() {
             invalidateAll()
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '探测失败'))
+            toast.error(apiErrorMessage(err, '探测失败'))
         },
         onSettled: () => setRowProbingId(null),
     })
@@ -269,7 +259,7 @@ export function OAuthCredentials() {
             toast.success(res.enabled ? '渠道已启用' : '渠道已禁用')
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '切换启用状态失败'))
+            toast.error(apiErrorMessage(err, '切换启用状态失败'))
         },
         onSettled: () => setRowTogglingId(null),
     })
@@ -319,10 +309,9 @@ export function OAuthCredentials() {
     const visibleIds = useMemo(() => filtered.map(({ provider }) => provider.id), [filtered])
     const quotaRefresh = useQuotaRefresh(quotas?.accounts, visibleIds, validSelectedIds,
         report.isFetchedAfterMount && report.isSuccess && !report.isFetching && !adding && !quotas?.historyUnavailable)
-    const allVisibleSelected =
-        visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id))
-
-    const hiddenCount = validSelectedIds.length - visibleIds.filter((id) => selectedSet.has(id)).length
+    const selectedVisible = visibleIds.filter(id => selectedSet.has(id)).length
+    const allVisibleSelected = selectedVisible > 0 && selectedVisible === visibleIds.length
+    const hiddenCount = validSelectedIds.length - selectedVisible
     const abnormalIds = filtered
         .filter(({ category }) => category === 'attention' || category === 'unbound')
         .map(({ provider }) => provider.id)
@@ -361,7 +350,7 @@ export function OAuthCredentials() {
         batchEnabledMutation.isPending
 
     const selectVisible = (
-        <Checkbox checked={allVisibleSelected} onCheckedChange={toggleSelectAllVisible}
+        <Checkbox checked={allVisibleSelected} indeterminate={selectedVisible > 0 && !allVisibleSelected} onCheckedChange={toggleSelectAllVisible}
             ariaLabel="全选当前列表" disabled={!visibleIds.length} />
     )
 
@@ -409,8 +398,8 @@ export function OAuthCredentials() {
                 }
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-tx-2">
-                <details className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-2 text-[12px] text-tx-2">
+                <details className="min-w-0 max-sm:w-full">
                     <summary className="cursor-pointer">
                         <span className="sm:hidden">更多操作</span>
                         <span className="hidden sm:inline">
@@ -455,6 +444,11 @@ export function OAuthCredentials() {
                     </Button>
                 </div>
             </div>
+            {directories.isError && (
+                <div role="alert" className="flex items-center gap-2 text-xs text-warn">
+                    模型状态暂不可用<Button variant="surface" size="sm" onClick={() => directories.refetch()}>重试</Button>
+                </div>
+            )}
             {quotas?.historyUnavailable && (
                 <p role="alert" className="text-xs text-warn">暂时无法读取历史额度，当前仅显示调度缓存中的记录。</p>
             )}
@@ -615,6 +609,7 @@ export function OAuthCredentials() {
                             wrapperClassName="min-w-0 flex-[1_1_14rem] sm:ml-auto sm:max-w-sm"
                         />
                         {channel && <Badge variant="accent">渠道 #{channel}</Badge>}
+                        {filtered.length !== items.length && <span role="status" className="text-xs tabular-nums text-tx-2">匹配 {filtered.length} / {items.length}</span>}
                         {(channel || vendorFilter !== 'all' || search || statusFilter || quotaFilter) && (
                             <Button variant="ghost" size="sm" onClick={clearFilters}><X />清除筛选</Button>
                         )}
@@ -663,7 +658,7 @@ export function OAuthCredentials() {
                 </div>
                 {/* Selection Bulk Action Bar */}
                 {validSelectedIds.length > 0 && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-acc-soft/50 px-5 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line bg-acc-soft px-4 py-3">
                         <span className="text-[12.5px] font-semibold text-tx">
                             已选 {validSelectedIds.length} 个渠道{hiddenCount > 0 && `（含 ${hiddenCount} 个隐藏渠道）`}
                         </span>
@@ -717,12 +712,7 @@ export function OAuthCredentials() {
                                 size="sm"
                                 variant="destructiveSoft"
                                 disabled={batchBusy}
-                                onClick={() =>
-                                    batchEnabledMutation.mutate({
-                                        ids: validSelectedIds,
-                                        enabled: false,
-                                    })
-                                }
+                                onClick={() => setPendingDisable({ ids: validSelectedIds, hidden: hiddenCount })}
                             >
                                 <PowerOff />
                                 批量禁用
@@ -812,17 +802,21 @@ export function OAuthCredentials() {
                 )}
             </Card>
 
+            {pendingDisable && <ConfirmDialog open destructive title="批量禁用订阅渠道？" confirmLabel="确认禁用"
+                description={`将禁用 ${pendingDisable.ids.length} 个渠道${pendingDisable.hidden ? `，包括当前筛选隐藏的 ${pendingDisable.hidden} 个渠道` : ''}。禁用后不再分配新请求。`}
+                loading={batchEnabledMutation.isPending} onClose={() => setPendingDisable(null)}
+                onConfirm={() => batchEnabledMutation.mutate({ ids: pendingDisable.ids, enabled: false })} />}
             {modelChannel && <SubscriptionModelsDialog provider={modelChannel} onClose={() => setModelChannel(null)} />}
             {adding && (
                 <AddSubscriptionDialog
                     initialVendor={vendorFilter === 'anthropic' ? 'anthropic' : 'openai'}
                     onClose={() => showAdd(false)}
-                    onCreated={(id) => {
-                        setCreatedId(id)
-                        warmup.mutate(id)
+                    onCreated={(channel, openModels) => {
+                        setCreatedId(channel.id)
                         clearFilters()
                         invalidateAll()
-                        for (const key of ['provider-groups', 'monitoring', 'channel-loads', 'key-editor-models', 'available-models']) {
+                        if (openModels) setModelChannel(channel)
+                        for (const key of ['provider-groups', 'monitoring', 'channel-loads']) {
                             queryClient.invalidateQueries({ queryKey: [key] })
                         }
                     }}

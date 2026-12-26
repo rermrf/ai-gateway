@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { format } from 'date-fns'
 import { AlertCircle, Plus, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { apiKeyApi, providerGroupApi } from '@/api'
 import { ConcurrencyField } from '@/components/RequestConcurrency'
 import { GroupPriceNotice } from '@/components/GroupPricing'
@@ -132,9 +132,7 @@ export function ApiKeyEditor({ apiKey, initialGroupId, userLimit, onClose, onSav
                     <Alert variant="destructive">
                         <AlertCircle />
                         <AlertDescription>
-                            {(isAxiosError<{ msg?: string; error?: string }>(save.error) &&
-                                (save.error.response?.data?.msg || save.error.response?.data?.error)) ||
-                                '保存失败，请检查设置后重试'}
+                            {apiErrorMessage(save.error, '保存失败，请检查设置后重试')}
                         </AlertDescription>
                     </Alert>
                 )}

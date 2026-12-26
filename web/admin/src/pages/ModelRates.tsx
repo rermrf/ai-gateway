@@ -10,9 +10,11 @@ import { activeRates, factor, matches, previewPrice, usd } from '@/lib/pricing'
 import { useModelCatalog, type ModelRow } from '@/lib/modelCatalog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { SearchInput } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
@@ -116,6 +118,8 @@ export function ModelRates() {
     const open = (model = '', useCatalog = false, rate?: ModelRate) =>
         setEditor({ initialModel: model, useCatalog, rate })
 
+    const { listRef, rows: pageRows, pagination } = useListPage(visible, [search, view.selected?.id, filter])
+
     return (
         <div className="space-y-4">
             <PageHeader
@@ -135,8 +139,8 @@ export function ModelRates() {
                 }
             />
 
-            <Card className="overflow-hidden">
-                <div className="space-y-3 border-b border-line px-5 py-4">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
+                <div className="space-y-3 border-b border-line px-3.5 py-4 sm:px-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="min-w-0 flex-[1_1_22rem]">
                             {modelsQuery.isError ? (
@@ -183,13 +187,12 @@ export function ModelRates() {
                 ) : ratesQuery.isLoading ? (
                     <LoadingState />
                 ) : ratesQuery.isError ? (
-                    <div className="py-12 text-center text-[13px] text-err">
-                        费率加载失败，请刷新重试
-                    </div>
+                    <LoadError label="费率" retry={() => ratesQuery.refetch()} />
                 ) : visible.length === 0 ? (
                     <EmptyState
                         icon={<Coins className="h-5 w-5" />}
                         title={rates.length ? '没有匹配的费率规则' : '暂无费率规则'}
+                        action={(filter !== 'all' || search) && <Button variant="light" onClick={() => { setFilter('all'); setSearch('') }}>清除筛选</Button>}
                         description={
                             rates.length
                                 ? '尝试更换筛选状态或搜索关键词。'
@@ -210,7 +213,7 @@ export function ModelRates() {
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {visible.map(({ rate, groups, covered }) => (
+                            {pageRows.map(({ rate, groups, covered }) => (
                                 <TableRow key={rate.id}>
                                     <TableCell>
                                         <div className="flex items-center gap-2">
@@ -314,6 +317,7 @@ export function ModelRates() {
                         </TableBody>
                     </Table>
                 )}
+                <Pagination {...pagination} />
             </Card>
 
             {ratesQuery.isSuccess && !view.invalidGroup && (!view.hasGroupFilter || modelsQuery.isSuccess) && (
@@ -350,7 +354,7 @@ export function ModelRates() {
                     </div>
 
                     {(missing.length > 0 || modelsQuery.isLoading || modelsQuery.isError) && (
-                        <div className="max-h-80 divide-y divide-line overflow-y-auto">
+                        <div className="max-h-[50dvh] divide-y divide-line overflow-y-auto overscroll-contain">
                             {missing.map(({ name: model, entries }) => {
                                 const aliases = [...new Set(entries.map(e => e.model.modelName).filter(name => name !== model))]
                                 const existing = rates.find((rate) => rate.modelPattern === model)

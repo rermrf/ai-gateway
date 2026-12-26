@@ -9,6 +9,7 @@ import type { AlertReport, Channel, LiveMetrics, ModelPerformance, Overview, Run
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { MetricGrid } from '@/components/ui/metric-grid'
 import { Card } from '@/components/ui/card'
 import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { SearchInput, Select } from '@/components/ui/input'
@@ -45,20 +46,7 @@ function Summary({ data }: { data: Overview }) {
         { title: '渠道切换率', icon: ArrowRightLeft, tone: 'text-warn bg-warn-soft', value: percent(ratio(totals.switched, totals.finished)),
             note: '切换后成功 ' + count(totals.recovered) + ' 次' },
     ]
-    return (
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            {cards.map(({ title, icon: Icon, tone, value, note }) => (
-                <Card key={title} className="p-4">
-                    <div className="flex items-center justify-between gap-1 text-[13px] text-tx-2">
-                        {title}
-                        <span className={'rounded-[9px] p-1.5 ' + tone}><Icon className="h-4 w-4" /></span>
-                    </div>
-                    <div className="my-1 text-[25px] font-bold tabular-nums">{value}</div>
-                    <p className="text-[12px] text-tx-2">{note}</p>
-                </Card>
-            ))}
-        </div>
-    )
+    return <MetricGrid label="渠道质量概览" items={cards} />
 }
 
 function Capacity({ current, limit }: { current: number; limit: number }) {
@@ -155,10 +143,11 @@ function Channels({ data, view, select, accounts }: {
         for (const id of account.channels) byChannel.set(id, account)
     }
     const [search, setSearch] = useState('')
+    const [state, setState] = useState('')
     const [order, setOrder] = useState('尝试次数最多')
     const score = orders[order]
     const list = data.channels.filter(row =>
-        (view !== 'accounts' || row.oauth) &&
+        (!state || row.state === state) && (view !== 'accounts' || row.oauth) &&
         [row.name, row.provider, '#' + row.id, states[row.state][0]].join(' ').toLowerCase().includes(search.trim().toLowerCase())
     ).sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity) || a.id - b.id)
     return (
@@ -166,8 +155,14 @@ function Channels({ data, view, select, accounts }: {
             <div className="list-toolbar">
                 <SearchInput compact wrapperClassName="sm:w-64" placeholder="搜索渠道、编号、状态" value={search}
                     onChange={e => setSearch(e.target.value)} onClear={() => setSearch('')} />
-                <div className="flex items-center gap-3 text-[12px] text-tx-2">
-                    共 {list.length} 个渠道
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-tx-2">
+                    <span role="status">{list.length} 个渠道</span>
+                    <div className="w-32">
+                        <Select compact aria-label="筛选渠道状态" value={state} onChange={e => setState(e.target.value)}>
+                            <option value="">全部状态</option>
+                            {Object.entries(states).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
+                        </Select>
+                    </div>
                     <div className="w-40">
                         <Select compact aria-label="排序方式" value={order} onChange={e => setOrder(e.target.value)}>
                             {Object.keys(orders).map(name => <option value={name} key={name}>{name}</option>)}
@@ -176,7 +171,8 @@ function Channels({ data, view, select, accounts }: {
                 </div>
             </div>
             {!list.length ? (
-                <EmptyState icon={<Activity />} title={search ? '没有匹配的渠道' : view === 'accounts' ? '暂无订阅渠道' : '暂无渠道'} />
+                <EmptyState icon={<Activity />} title={search || state ? '没有匹配的渠道' : view === 'accounts' ? '暂无订阅渠道' : '暂无渠道'}
+                    action={(search || state) && <Button variant="light" onClick={() => { setSearch(''); setState('') }}>清除筛选</Button>} />
             ) : (
                 <Table className="responsive-table metric-table whitespace-nowrap tabular-nums">
                     <TableHeader>
@@ -217,18 +213,25 @@ function Channels({ data, view, select, accounts }: {
 const modelHeadings = ['模型', '请求数', '2xx 占比', '平均首字', '平均耗时', '输出词元', '发生切换的请求', '缓存命中率']
 
 function Models({ rows }: { rows: ModelPerformance[] }) {
+    const [search, setSearch] = useState('')
+    const visible = rows.filter(row => row.model.toLowerCase().includes(search.trim().toLowerCase()))
     return (
         <Card className="overflow-hidden">
-            <p className="p-4 text-[13px] text-tx-2">按入库请求量展示前 100 个模型。2xx 占比按响应状态码计算，流式响应开始后仍可能中断。</p>
-            {!rows.length ? <EmptyState icon={<Activity />} title="所选时段暂无模型记录" /> : (
+            <div className="list-toolbar">
+                <SearchInput compact wrapperClassName="sm:w-64" value={search} onChange={e => setSearch(e.target.value)} onClear={() => setSearch('')} placeholder="搜索模型 ID…" />
+                <span className="text-xs text-tx-2">{visible.length} / {rows.length} 个模型 · 按请求量取前 100，2xx 含流式中断</span>
+            </div>
+            {!visible.length ? <EmptyState icon={<Activity />} title={search ? '没有匹配的模型' : '所选时段暂无模型记录'} /> : (
                 <Table className="responsive-table metric-table whitespace-nowrap tabular-nums">
                     <TableHeader><TableRow>
                         {modelHeadings.map(h => <TableHead key={h}>{h}</TableHead>)}
                     </TableRow></TableHeader>
                     <TableBody>
-                        {rows.map(row => (
+                        {visible.map(row => (
                             <TableRow key={row.model}>
-                                <TableCell className="row-title font-semibold">{row.model}</TableCell>
+                                <TableCell className="row-title font-semibold">
+                                    <Link className="text-acc hover:underline" to={'/admin/audit-logs?' + new URLSearchParams({ model: row.model })} title="查看该模型的审计日志">{row.model}</Link>
+                                </TableCell>
                                 <TableCell data-label={modelHeadings[1]}>{count(row.requests)}</TableCell>
                                 <TableCell data-label={modelHeadings[2]}>{percent(ratio(row.successful, row.requests))}</TableCell>
                                 <TableCell data-label={modelHeadings[3]}>{duration(row.firstMs)}</TableCell>
@@ -322,7 +325,7 @@ export function Monitoring() {
                     {view === 'quality' && <Summary data={data} />}
                     {view === 'accounts' && quotas.isError && <Alert variant="warn">暂时无法更新订阅额度。</Alert>}
                     {view === 'accounts' && quotas.data?.monitorOnly && <Alert>订阅额度仅用于监控，不影响当前调度。</Alert>}
-                    <Channels data={data} view={view} accounts={view === 'accounts' ? quotas.data?.accounts : undefined} select={channel => setParams({ period, view, channel: String(channel) })} />
+                    <Channels key={view} data={data} view={view} accounts={view === 'accounts' ? quotas.data?.accounts : undefined} select={channel => setParams({ period, view, channel: String(channel) })} />
                     {id > 0 && !selected && <Alert variant="warn">找不到该渠道，请检查渠道是否已删除。</Alert>}
                     {selected && <ChannelDetails key={selected.id} channel={selected} channels={data.channels} period={period}
                         onClose={() => setParams({ period, view }, { replace: true })} />}

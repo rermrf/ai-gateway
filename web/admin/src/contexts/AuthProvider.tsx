@@ -44,7 +44,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     updateUser(profile)
                 }
             })
-            .catch(console.error)
+            .catch(() => {
+                // 补充资料失败时继续使用登录响应，不向控制台写入带认证信息的请求对象。
+            })
     }
 
     const logout = () => {

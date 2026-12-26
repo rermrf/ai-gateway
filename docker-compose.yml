@@ -8,6 +8,7 @@ services:
     ports:
       - "8081:8081"
     environment:
+      - OPENAI_OAUTH_CLIENT_VERSION=${OPENAI_OAUTH_CLIENT_VERSION:-}
       - REDIS_ADDR=redis:6379
       - DB_HOST=mysql
       - DB_PORT=3306

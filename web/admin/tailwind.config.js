@@ -29,7 +29,6 @@ export default {
                 ],
             },
             colors: {
-                // Flyme 12 / ShellMate semantic surfaces
                 win: "rgb(var(--win) / <alpha-value>)",
                 surface: {
                     DEFAULT: "rgb(var(--card) / <alpha-value>)",
@@ -59,49 +58,15 @@ export default {
                     soft: "var(--errs)",
                 },
                 scrim: "var(--scrim)",
-
-                // Compatibility aliases
-                border: "var(--line)",
-                input: "var(--line)",
-                ring: "rgb(var(--acc) / <alpha-value>)",
-                background: "rgb(var(--win) / <alpha-value>)",
-                foreground: "rgb(var(--tx) / <alpha-value>)",
-                primary: {
-                    DEFAULT: "rgb(var(--acc) / <alpha-value>)",
-                    foreground: "#FFFFFF",
-                },
-                secondary: {
-                    DEFAULT: "rgb(var(--card2) / <alpha-value>)",
-                    foreground: "rgb(var(--tx) / <alpha-value>)",
-                },
-                destructive: {
-                    DEFAULT: "rgb(var(--err) / <alpha-value>)",
-                    foreground: "#FFFFFF",
-                },
-                muted: {
-                    DEFAULT: "rgb(var(--card2) / <alpha-value>)",
-                    foreground: "rgb(var(--tx2) / <alpha-value>)",
-                },
-                accent: {
-                    DEFAULT: "rgb(var(--card3) / <alpha-value>)",
-                    foreground: "rgb(var(--tx) / <alpha-value>)",
-                },
-                card: {
-                    DEFAULT: "rgb(var(--card) / <alpha-value>)",
-                    foreground: "rgb(var(--tx) / <alpha-value>)",
-                },
             },
             borderRadius: {
                 "3xl": "26px",
                 "2xl": "22px",
-                card: "18px",
-                subcard: "14px",
-                xl: "14px",
-                lg: "12px",
-                control: "11px",
-                md: "10px",
-                sm: "8px",
-                badge: "6px",
+                card: "14px",
+                xl: "12px",
+                lg: "9px",
+                md: "8px",
+                sm: "6px",
             },
             boxShadow: {
                 card: "var(--shadow-card)",

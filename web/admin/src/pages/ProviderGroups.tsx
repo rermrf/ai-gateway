@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { Layers, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { providerApi, providerGroupApi, schedulingApi } from '@/api'
 import { GroupPriceEditor, MultiplierBadge } from '@/components/GroupPricing'
 import { cacheRate } from '@/lib/cacheUsage'
@@ -16,7 +16,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
-import { LoadingState, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { Input, SearchInput, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented'
@@ -37,13 +37,12 @@ const blank: ProviderGroup = {
 }
 
 function showError(error: unknown) {
-    toast.error(
-        (isAxiosError<{ msg?: string }>(error) && error.response?.data.msg) || '分组操作失败，请重试',
-    )
+    toast.error(apiErrorMessage(error, '分组操作失败，请重试'))
 }
 
 export function ProviderGroups() {
     const client = useQueryClient()
+    const [access, setAccess] = useState<'all' | GroupAccessMode>('all')
     const [search, setSearch] = useState('')
     const [draft, setDraft] = useState<ProviderGroup | null>(null)
     const [rawMultiplier, setRawMultiplier] = useState('1')
@@ -109,9 +108,13 @@ export function ProviderGroups() {
         setRawMultiplier(String(group.priceMultiplier ?? 1))
         setModels(group.allowedModels?.join('\n') ?? '')
     }
-    const visible = (groups.data ?? []).filter((g) =>
-        (g.name + g.description).toLowerCase().includes(search.trim().toLowerCase()),
-    )
+    const query = search.trim().toLowerCase()
+    const channelsById = new Map(providers.data?.map(p => [p.id, p]))
+    const visible = (groups.data ?? []).filter(g => {
+        if (access !== 'all' && g.accessMode !== access) return false
+        return !query || [g.name, g.description, ...(g.allowedModels ?? []), ...(g.providerIds ?? []).map(id => channelsById.get(id)?.name)]
+            .join(' ').toLowerCase().includes(query)
+    })
     const ready = providers.isSuccess && groups.isSuccess
     return (
         <div className="space-y-4">
@@ -125,35 +128,37 @@ export function ProviderGroups() {
                     </Button>
                 }
             />
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <Card className="list-toolbar">
+                <SegmentedControl ariaLabel="分组访问方式" value={access} onChange={setAccess} options={[
+                    { value: 'all', label: '全部', badge: groups.data?.length },
+                    { value: 'public', label: '公开' }, { value: 'exclusive', label: '专属' },
+                ]} />
                 <SearchInput
                     compact
                     value={search}
-                    placeholder="搜索分组名称或描述"
+                    placeholder="搜索分组、渠道或模型白名单…"
                     onChange={(e) => setSearch(e.target.value)}
                     onClear={() => setSearch('')}
-                    wrapperClassName="w-full sm:w-72"
+                    wrapperClassName="flex-[1_1_15rem] sm:max-w-sm"
                 />
                 <Button asChild size="sm" variant="surface">
                     <Link to="/load-balance">配置组内负载均衡</Link>
                 </Button>
-            </div>
+            </Card>
             {groups.isLoading && <LoadingState />}
             {(groups.isError || providers.isError) && (
-                <p role="alert" className="text-err">
-                    分组或成员加载失败，请刷新重试。
-                </p>
+                <LoadError label="分组或成员" retry={() => { groups.refetch(); providers.refetch() }} />
             )}
             {loads.isError && (
                 <p className="text-[13px] text-warn">Redis 调度数据不可用，已隐藏实时并发和用量。</p>
             )}
-            <div className="grid gap-4 xl:grid-cols-2">
+            <div className="group-cards grid items-start gap-4">
                 {visible.map((g) => {
                     const load = loads.isError ? undefined : loads.data?.[g.id]
                     const usage = load?.recent?.fiveHours
-                    const members = (providers.data ?? []).filter((p) => g.providerIds?.includes(p.id))
+                    const members = (g.providerIds ?? []).map(id => channelsById.get(id)).filter(p => p != null)
                     return (
-                        <Card key={g.id} className="min-w-0 space-y-4 p-5">
+                        <Card key={g.id} className="min-w-0 space-y-3 p-4 sm:p-5">
                             <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0">
                                     <div className="flex flex-wrap items-center gap-2">
@@ -194,7 +199,7 @@ export function ProviderGroups() {
                                     </Button>
                                 </div>
                             </div>
-                            <div className="grid grid-cols-4 gap-2 rounded-[12px] bg-surface-2 px-3 py-3 text-[12px] text-tx-2">
+                            <div className="grid grid-cols-2 gap-3 rounded-[12px] sm:grid-cols-4 bg-surface-2 px-3 py-3 text-[12px] text-tx-2">
                                 {[
                                     ['健康渠道', `${load?.available ?? '—'}/${g.providerIds?.length ?? 0}`],
                                     g.accessMode === 'exclusive'
@@ -333,7 +338,9 @@ export function ProviderGroups() {
                 })}
             </div>
             {!groups.isLoading && !groups.isError && !visible.length && (
-                <p className="p-6 text-center text-tx-2">没有匹配的分组</p>
+                <EmptyState icon={<Layers />} title={groups.data?.length ? '没有匹配的分组' : '暂无供应商分组'}
+                    action={groups.data?.length ? <Button variant="light" onClick={() => { setSearch(''); setAccess('all') }}>清除筛选</Button>
+                        : <Button disabled={!ready} onClick={() => edit(blank)}>新建分组</Button>} />
             )}
             {managing && <GroupUsersDialog group={managing} onClose={() => setManaging(null)} />}
             <Dialog

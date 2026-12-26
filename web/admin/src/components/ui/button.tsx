@@ -8,24 +8,21 @@ const buttonVariants = cva(
     {
         variants: {
             variant: {
-                default: 'bg-acc text-white hover:brightness-105 active:opacity-85',
+                default: 'bg-[var(--action)] text-white shadow-item hover:brightness-110 active:brightness-95',
                 plain: 'bg-surface-2 text-tx hover:bg-surface-3 active:opacity-85',
-                secondary: 'bg-surface-2 text-tx hover:bg-surface-3 active:opacity-85',
-                outline: 'bg-surface-2 text-tx hover:bg-surface-3 active:opacity-85',
-                surface: 'bg-surface text-tx shadow-item hover:bg-surface-2 active:opacity-85',
+                surface: 'border border-line bg-surface text-tx shadow-item hover:border-acc/40 hover:text-acc active:bg-surface-2',
                 light: 'bg-acc-soft text-acc hover:bg-acc/20 active:opacity-85',
-                destructive: 'bg-err text-white hover:brightness-105 active:opacity-85',
+                destructive: 'bg-[#c63545] text-white hover:brightness-110 active:opacity-85',
                 destructiveSoft: 'bg-err-soft text-err hover:bg-err/20 active:opacity-85',
                 ghost: 'text-tx-2 hover:bg-surface-3/60 hover:text-tx active:opacity-85',
-                link: 'text-acc underline-offset-4 hover:underline',
             },
             size: {
                 mini: 'h-6 rounded-[7px] px-2 text-[11.5px]',
-                sm: 'h-7 rounded-[9px] px-2.5 text-[12px] [&_svg]:size-3.5',
-                default: 'h-[34px] rounded-[11px] px-3.5 text-[13px]',
-                lg: 'h-10 rounded-[13px] px-5 text-[13.5px]',
-                icon: 'h-[34px] w-[34px] rounded-[10px] p-0',
-                iconSm: 'h-7 w-7 rounded-[8px] p-0 [&_svg]:size-3.5',
+                sm: 'h-[30px] rounded-lg px-2.5 text-[12px] [&_svg]:size-3.5',
+                default: 'h-9 rounded-lg px-3.5 text-[13px]',
+                lg: 'h-10 rounded-lg px-5 text-[13.5px]',
+                icon: 'size-9 rounded-lg p-0',
+                iconSm: 'size-[30px] rounded-lg p-0 [&_svg]:size-3.5',
             },
         },
         defaultVariants: {

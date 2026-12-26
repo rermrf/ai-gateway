@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { AlertCircle, Check, Copy, ExternalLink, Settings2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { oauthProvidersApi, providerGroupApi, schedulingApi } from '@/api'
 import type { NewSubscription } from '@/api'
+import type { SubscriptionChannel } from '@/api/subscriptionModels'
 import { ChannelCostField } from '@/components/ChannelCostField'
 import { GroupPicker } from '@/components/GroupPicker'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -25,17 +26,13 @@ type Method = 'login' | 'json' | 'setup'
 interface Props {
     initialVendor: Vendor
     onClose: () => void
-    onCreated: (id: number) => void
+    onCreated: (channel: SubscriptionChannel, openModels: boolean) => void
 }
 
 const vendors = [
     { type: 'openai', title: 'ChatGPT', detail: 'Codex · Responses' },
     { type: 'anthropic', title: 'Claude', detail: 'Anthropic · Messages' },
 ] as const
-
-function errorText(err: unknown, fallback: string) {
-    return isAxiosError<{ msg?: string }>(err) ? err.response?.data?.msg || fallback : fallback
-}
 
 export function AddSubscriptionDialog({ initialVendor, onClose, onCreated }: Props) {
     const [vendor, setVendor] = useState<Vendor>(initialVendor)
@@ -72,7 +69,7 @@ export function AddSubscriptionDialog({ initialVendor, onClose, onCreated }: Pro
             setValue('')
             window.open(result.authorizeURL, '_blank', 'noopener,noreferrer')
         },
-        onError: (err) => setIssue(errorText(err, '生成登录链接失败，请重试。')),
+        onError: (err) => setIssue(apiErrorMessage(err, '生成登录链接失败，请重试。')),
     })
     const create = useMutation({
         mutationFn: () => oauthProvidersApi.create({
@@ -92,13 +89,14 @@ export function AddSubscriptionDialog({ initialVendor, onClose, onCreated }: Pro
                 toast.warning(`已添加 ${result.name}，但网关重载失败。请检查服务日志，无需重复添加。`)
             } else {
                 toast.success(`订阅已添加 · ${result.name}`, {
-                    description: groupIds.length ? undefined : '尚未分组，可在提供商管理中分配渠道。',
+                    description: !enabled ? '渠道已停用，启用后可同步订阅模型。'
+                        : groupIds.length ? undefined : '尚未分组，可在提供商管理中分配渠道。',
                 })
             }
-            onCreated(result.id)
+            onCreated({ id: result.id, name: result.name, type: vendor }, enabled && result.reloaded)
         },
         onError: (err) => {
-            setIssue(errorText(err, '无法确认保存结果，请先刷新订阅列表再重试。'))
+            setIssue(apiErrorMessage(err, '无法确认保存结果，请先刷新订阅列表再重试。'))
         },
     })
     const busy = reading || start.isPending || create.isPending
@@ -253,7 +251,7 @@ export function AddSubscriptionDialog({ initialVendor, onClose, onCreated }: Pro
                             aria-label="代理地址" placeholder="https://proxy.example.com:8080" value={proxyURL}
                             onChange={(e) => setProxyURL(e.target.value)} />}
                         <ChannelCostField value={costMultiplier} onChange={setCostMultiplier} />
-                        <p className="text-xs text-tx-2">默认动态获取模型，超时 60 秒。添加后可在提供商管理中调整。</p>
+                        <p className="text-xs text-tx-2">默认动态获取模型，超时 60 秒。添加并启用后将自动打开订阅模型，可改为固定开放。</p>
                     </FormSection>
                 </fieldset>
                 {issue && <Alert variant="destructive" role="alert"><AlertCircle /><AlertDescription>{issue}</AlertDescription></Alert>}

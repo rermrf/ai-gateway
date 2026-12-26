@@ -101,7 +101,7 @@ func (f *Factory) Build(p domain.Provider, status *domain.ProviderOAuthStatus, o
 			baseURL,
 			openAITokenSource{providerID: p.ID, accountID: status.AccountID, bindingID: status.BindingID, oauth: f.oauth},
 			client,
-			f.logger,
+			f.logger.With(logger.Int64("channel_id", p.ID)),
 			openai.SubscriptionOptions{
 				ObserveQuota:  observer,
 				ClientVersion: oauthCfg.ClientVersion,

@@ -1,8 +1,8 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { Gauge, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { oauthProvidersApi } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -66,8 +66,7 @@ function QueryQuota({ id, busy, retryAt }: { id: number; busy: boolean; retryAt?
         mutationFn: () => oauthProvidersApi.refreshQuota(id),
         onSuccess: () => toast.success('订阅额度已更新'),
         onError: (error: unknown) => {
-            const message = isAxiosError<{ msg?: string }>(error) && error.response?.data?.msg
-            toast.error(message || '查询未成功，已保留最近一次记录')
+            toast.error(apiErrorMessage(error, '查询未成功，已保留最近一次记录'))
         },
         onSettled: async () => {
             void client.invalidateQueries({ queryKey: ['provider-group-loads'] })

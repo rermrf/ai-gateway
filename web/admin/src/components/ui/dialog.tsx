@@ -43,22 +43,19 @@ export function Dialog({
 }: DialogProps) {
     const dialogRef = useModalFocus<HTMLDivElement>(open)
     const titleId = useId()
+    const descriptionId = useId()
     useEffect(() => {
         if (!open) return
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && !closeDisabled) {
-                event.preventDefault()
-                onClose()
-            }
+            if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || event.repeat) return
+            const dialogs = document.querySelectorAll('[aria-modal="true"]')
+            if (dialogs[dialogs.length - 1] !== dialogRef.current) return
+            event.preventDefault()
+            if (!closeDisabled) onClose()
         }
-        const prevOverflow = document.body.style.overflow
-        document.body.style.overflow = 'hidden'
         window.addEventListener('keydown', onKeyDown)
-        return () => {
-            document.body.style.overflow = prevOverflow
-            window.removeEventListener('keydown', onKeyDown)
-        }
-    }, [open, onClose, closeDisabled])
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [open, onClose, closeDisabled, dialogRef])
 
     if (!open) return null
 
@@ -71,22 +68,29 @@ export function Dialog({
                 ref={dialogRef}
                 tabIndex={-1}
                 aria-labelledby={title !== undefined ? titleId : undefined}
+                aria-describedby={description ? descriptionId : undefined}
+                onInvalidCapture={event => {
+                    // 表单校验失败时同时展开包裹字段的高级设置。
+                    for (let node = event.target as HTMLElement | null; node && node !== dialogRef.current; node = node.parentElement) {
+                        if (node instanceof HTMLDetailsElement) node.open = true
+                    }
+                }}
                 role="dialog"
                 aria-modal="true"
                 className={cn(
-                    'animate-flyme-modal flex max-h-[calc(100dvh-1rem)] w-full min-w-0 flex-col overflow-hidden rounded-[22px] bg-surface text-tx shadow-modal outline-none sm:max-h-[90dvh]',
+                    'animate-flyme-modal flex max-h-[calc(100dvh-1rem)] w-full min-w-0 flex-col overflow-hidden rounded-[18px] bg-surface text-tx shadow-modal outline-none sm:max-h-[90dvh]',
                     sizeClasses[size],
                     className,
                 )}
             >
                 {title !== undefined && (
-                    <div className="flex shrink-0 items-start justify-between gap-3 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
+                    <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-4 sm:px-6">
                         <div className="min-w-0">
                             <h2 id={titleId} className="break-words text-[19px] font-bold leading-snug tracking-tight text-tx">
                                 {title}
                             </h2>
                             {description && (
-                                <p className="mt-1 text-[12.5px] leading-relaxed text-tx-2">
+                                <p id={descriptionId} className="mt-1 break-words text-[12.5px] leading-relaxed text-tx-2">
                                     {description}
                                 </p>
                             )}
@@ -106,7 +110,7 @@ export function Dialog({
                     </div>
                 )}
 
-                <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 [overflow-wrap:anywhere] sm:px-6', bodyClassName)}>
+                <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 [overflow-wrap:anywhere] sm:px-6', bodyClassName)}>
                     {children}
                 </div>
 
@@ -153,7 +157,7 @@ export function ConfirmDialog({
             closeDisabled={loading}
             footer={
                 <>
-                    <Button type="button" variant="plain" onClick={onClose} disabled={loading}>
+                    <Button type="button" variant="plain" data-initial-focus onClick={onClose} disabled={loading}>
                         {cancelLabel}
                     </Button>
                     <Button

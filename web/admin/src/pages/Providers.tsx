@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { isAxiosError } from 'axios'
 import { Activity, Gauge, Globe, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { useTodayUsage } from '@/api/channelUsage'
 import { TodayUsage } from '@/components/ChannelUsage'
 import { useMonitoring } from '@/api/monitoring'
@@ -30,6 +30,8 @@ import type {
 } from '@/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
@@ -169,10 +171,7 @@ export function Providers() {
             closeModal()
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.msg || err.response?.data?.error
-                : undefined
-            toast.error(msg || '添加 API Key 渠道失败')
+            toast.error(apiErrorMessage(err, '添加 API Key 渠道失败'))
         },
     })
 
@@ -185,10 +184,7 @@ export function Providers() {
             closeModal()
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.msg || err.response?.data?.error
-                : undefined
-            toast.error(msg || '更新提供商失败')
+            toast.error(apiErrorMessage(err, '更新提供商失败'))
         },
     })
 
@@ -215,10 +211,7 @@ export function Providers() {
             toast.success('OAuth 令牌已刷新')
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.msg || err.response?.data?.error
-                : undefined
-            toast.error(msg || '刷新 OAuth 令牌失败')
+            toast.error(apiErrorMessage(err, '刷新 OAuth 令牌失败'))
         },
         onSettled: () => setRefreshingId(null),
     })
@@ -234,10 +227,7 @@ export function Providers() {
             }
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.msg || err.response?.data?.error
-                : undefined
-            toast.error(msg || '代理连通性测试失败')
+            toast.error(apiErrorMessage(err, '代理连通性测试失败'))
         },
     })
 
@@ -357,7 +347,7 @@ export function Providers() {
             const memberships = groupsByProvider.get(p.id)
             if (status === 'ungrouped' && (!accessGroups.isSuccess || memberships)) return false
             if (!q) return true
-            return [p.name, p.type, p.baseURL, p.oauth?.email, ...(p.models ?? []), ...(memberships?.map(g => g.name) ?? [])].join(' ')
+            return [p.id, p.name, p.type, p.baseURL, p.oauth?.email, p.oauth?.planType, ...(p.models ?? []), ...(memberships?.map(g => g.name) ?? [])].join(' ')
                 .toLowerCase()
                 .includes(q)
         })
@@ -389,6 +379,8 @@ export function Providers() {
         refreshProviders()
     }
 
+    const { listRef, rows: pageRows, pagination } = useListPage(filtered, [search, status, typeFilter])
+
     return (
         <div className="space-y-4">
             <PageHeader
@@ -409,7 +401,7 @@ export function Providers() {
                     无法读取 Redis 调度数据。启用并发限制的渠道在 Redis 不可用时会拒绝新请求。
                 </div>
             )}
-            <Card className="overflow-hidden">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
                 <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按协议类型筛选"
@@ -432,7 +424,7 @@ export function Providers() {
                             </Select>
                         </div>
                         <SearchInput compact value={search} onChange={e => setSearch(e.target.value)}
-                            onClear={() => setSearch('')} placeholder="搜索名称、分组或模型…"
+                            onClear={() => setSearch('')} placeholder="搜索 ID、名称、分组或模型…"
                             wrapperClassName="min-w-0 flex-1" />
                     </div>
                 </div>
@@ -474,7 +466,7 @@ export function Providers() {
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {filtered.map((provider) => {
+                            {pageRows.map((provider) => {
                                 const oauthMode = isOAuthProvider(provider)
                                 const anthropicOAuth = isAnthropicOAuthProvider(provider)
                                 const oauthConnected = Boolean(provider.oauth?.connected)
@@ -530,9 +522,12 @@ export function Providers() {
                                                         {accessGroups.isSuccess && (groupsByProvider.get(provider.id)?.map(g => g.name).join('、') || '未分组')}
                                                         {accessGroups.isSuccess && ' · '}{provider.timeoutMs / 1000}s 超时
                                                     </div>
-                                                    <Link className="text-[12px] text-acc hover:underline" to={'/admin/monitoring?channel=' + provider.id}>
-                                                        1h · {summary}{rate != null && ' · 缓存 ' + percent(rate)}
-                                                    </Link>
+                                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-acc">
+                                                        <Link className="hover:underline" to={'/admin/monitoring?channel=' + provider.id}>
+                                                            1h · {summary}{rate != null && ' · 缓存 ' + percent(rate)}
+                                                        </Link>
+                                                        <Link className="hover:underline" to={'/admin/audit-logs?channelId=' + provider.id}>审计日志</Link>
+                                                    </div>
                                                     <TodayUsage provider={provider} today={today} />
                                                 </div>
                                             </div>
@@ -574,9 +569,11 @@ export function Providers() {
                                                         </span>
                                                     )
                                                 )}
-                                                <span className="text-xs text-tx-2">
-                                                    {provider.models?.length ? provider.models.length + ' 个模型' : '动态获取模型'}
-                                                </span>
+                                                {oauthMode ? (
+                                                    <Link className="text-xs text-acc hover:underline" to={'/oauth-credentials?channel=' + provider.id}>
+                                                        {provider.models?.length ? provider.models.length + ' 个固定模型' : '动态获取模型'} · 管理订阅
+                                                    </Link>
+                                                ) : <span className="text-xs text-tx-2">{provider.models?.length ? provider.models.length + ' 个模型' : '动态获取模型'}</span>}
                                             </div>
                                         </TableCell>
                                         <TableCell>
@@ -696,6 +693,7 @@ export function Providers() {
                         </TableBody>
                     </Table>
                 )}
+                <Pagination {...pagination} />
             </Card>
 
             {/* Create / Edit Dialog */}
@@ -703,7 +701,7 @@ export function Providers() {
                 open={modalOpen || creating}
                 onClose={closeModal}
                 closeDisabled={saving}
-                size="lg"
+                size="xl"
                 title={editingId ? '编辑提供商' : '添加 API Key 渠道'}
                 description={isOAuthForm ? '订阅渠道需完成账号授权后才能调用。' : '填入上游地址和 API Key 后自动探测模型。'}
                 footer={
@@ -782,6 +780,7 @@ export function Providers() {
                             </Label>
                             <Input
                                 id="provider-name"
+                                data-initial-focus
                                 value={formData.name}
                                 onChange={(e) =>
                                     setFormData((prev) => ({ ...prev, name: e.target.value }))

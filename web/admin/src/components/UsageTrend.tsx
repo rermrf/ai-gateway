@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { format } from 'date-fns'
 import { ArrowRight, ChartSpline } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -102,6 +102,7 @@ type SeriesProps = Pick<UsageTrendProps, 'period' | 'rows' | 'failed'> & {
 }
 
 export function UsageSeries({ rows, totals, source, period, metric, failed }: SeriesProps) {
+    const fillId = useId()
     const isCache = metric === 'cache'
     const isCost = metric === 'cost'
     const name = isCost ? '用户费用' : isCache ? '缓存命中率' : metric === 'tokens' ? 'Token 用量' : '请求量'
@@ -138,11 +139,11 @@ export function UsageSeries({ rows, totals, source, period, metric, failed }: Se
                 {source === 'monitoring' && <span>按监控采样估算</span>}
                 {failed && <span className="text-warn">刷新失败，显示上次结果</span>}
             </div>
-            <div className="min-h-40 flex-1 px-3 pb-3">
+            <div className="min-h-40 min-w-0 flex-1 overflow-hidden px-3 pb-3">
                 <ResponsiveContainer width="100%" height="100%" minHeight={150}>
                     <AreaChart data={points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                         <defs>
-                            <linearGradient id="usage-fill" x1="0" y1="0" x2="0" y2="1">
+                            <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
                                 <stop offset="0%" stopColor="rgb(var(--acc))" stopOpacity={0.22} />
                                 <stop offset="100%" stopColor="rgb(var(--acc))" stopOpacity={0.015} />
                             </linearGradient>
@@ -158,7 +159,7 @@ export function UsageSeries({ rows, totals, source, period, metric, failed }: Se
                             contentStyle={{ background: 'rgb(var(--card))', borderRadius: 12, border: '1px solid var(--line)', fontSize: 12 }}
                             formatter={v => isCost ? billedUSD.format(Number(v)) : isCache ? percent(Number(v)) : count(Number(v)) + (metric === 'tokens' ? ' Token' : ' 次')} />
                         <Area type="monotone" name={name} dataKey="value" stroke="rgb(var(--acc))"
-                            fill="url(#usage-fill)" strokeWidth={2.5} isAnimationActive={false}
+                            fill={`url(#${fillId})`} strokeWidth={2.5} isAnimationActive={false}
                             dot={samples < 12 || isCache ? { r: 2.5, fill: 'rgb(var(--card))' } : false} />
                     </AreaChart>
                 </ResponsiveContainer>

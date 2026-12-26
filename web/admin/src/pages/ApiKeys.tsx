@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { isAxiosError } from 'axios'
 import { CheckCircle2, Copy, History, Key, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { apiKeyApi, adminApiKeyApi, adminUserApi, providerGroupApi, schedulingApi } from '@/api'
 import type { APIKey } from '@/types'
 import { GroupPriceNotice, MultiplierBadge } from '@/components/GroupPricing'
@@ -14,9 +14,11 @@ import { ApiKeyEditor } from '@/components/ApiKeyEditor'
 import { useAuth } from '@/contexts/AuthContext'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
-import { EmptyState, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
 import { SearchInput, Select } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -55,7 +57,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
     const [search, setSearch] = useState('')
     const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
 
-    const { data: keys = [], isLoading, isError } = useQuery({
+    const { data: keys = [], isLoading, isError, refetch } = useQuery({
         queryKey: ['api-keys', mode, user?.id],
         queryFn: isAdmin ? adminApiKeyApi.list : apiKeyApi.list,
         staleTime: 0,
@@ -92,9 +94,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
             setMoving(null)
             toast.success('密钥分组已更新')
         },
-        onError: (err: unknown) => toast.error(
-            (isAxiosError<{ msg?: string }>(err) && err.response?.data.msg) || '分组保存失败，请重试',
-        ),
+        onError: (err: unknown) => toast.error(apiErrorMessage(err, '分组保存失败，请重试')),
     })
 
     const usersQuery = useQuery({
@@ -159,6 +159,8 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
             return `${groupName} ${k.name} ${k.key} ${owner} ${k.userId ?? ''}`.toLowerCase().includes(q)
         })
     }, [groups.data, keys, search, statusFilter, userMap])
+
+    const { listRef, rows: pageRows, pagination } = useListPage(filtered, [mode, search, statusFilter])
 
     return (
         <div className="space-y-4">
@@ -235,7 +237,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                 </Card>
             )}
 
-            <Card className="overflow-hidden">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
                 <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按状态筛选密钥"
@@ -264,9 +266,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                 {isLoading ? (
                     <LoadingState />
                 ) : isError ? (
-                    <div className="py-12 text-center text-[13px] text-err">
-                        密钥加载失败，请刷新重试
-                    </div>
+                    <LoadError label="密钥" retry={() => refetch()} />
                 ) : filtered.length === 0 ? (
                     <EmptyState
                         icon={<Key className="h-5 w-5" />}
@@ -279,8 +279,9 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                     : '点击右上角创建一个新密钥，即可通过网关调用各类模型。'
                         }
                         action={
-                            !isAdmin &&
-                            !keys.length && (
+                            keys.length ? (
+                                <Button variant="light" onClick={() => { setSearch(''); setStatusFilter('all') }}>清除筛选</Button>
+                            ) : !isAdmin && (
                                 <Button
                                     onClick={() => {
                                         setEditor('new')
@@ -309,7 +310,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {filtered.map((key) => {
+                            {pageRows.map((key) => {
                                 const ratio =
                                     key.quota && key.quota > 0
                                         ? Math.min(100, (key.usedAmount / key.quota) * 100)
@@ -400,7 +401,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                                                     </div>
                                                 </div>
                                             ) : (
-                                                <div className="min-w-[140px] space-y-1.5">
+                                                <div className="min-w-[min(140px,100%)] space-y-1.5">
                                                     <div className="flex items-center justify-between gap-2 font-mono text-[12px] tabular-nums">
                                                         <span className="text-tx">
                                                             {billedUSD.format(key.usedAmount)} / $
@@ -489,6 +490,7 @@ export function ApiKeys({ mode = 'user' }: ApiKeysProps) {
                         </TableBody>
                     </Table>
                 )}
+                <Pagination {...pagination} />
             </Card>
 
             {limiting && isAdmin && <AdminKeyLimit apiKey={limiting} onClose={() => setLimiting(null)} />}

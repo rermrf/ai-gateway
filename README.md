@@ -302,7 +302,11 @@ curl -X POST http://localhost:8081/api/keys \
 
 ### OAuth 订阅模型
 
-在「OAuth 凭据」点击已启用渠道的「查看模型」或模型数量。可以搜索、复制模型 ID，查看目录来源、更新时间及上游声明的能力。通过页面添加订阅后，后台会按需读取模型目录。点击「刷新模型」或「批量同步模型」可主动更新目录，勾选渠道后只同步选中项。「连通性探测」也会刷新目录并列出模型 ID，这些操作不发送推理请求。
+新增订阅后，如果渠道已启用且网关重载成功，会自动打开「订阅模型」并读取目录。读取失败不影响已完成的授权和创建，无需重复添加。之后在「OAuth 凭据」点击「查看模型」或模型数量可再次打开。点击「刷新模型」或「批量同步模型」可主动更新目录，勾选渠道后只同步选中项。「连通性探测」也会刷新目录并列出模型 ID，这些操作不发送推理请求。
+
+「提供商管理」编辑 OAuth 渠道时读取同一份目录，使用**已保存**的地址和代理配置。刷新不会覆盖手动选择；「全选目录」不会勾选仅供参考的预设或已被上游拒绝的模型。停用渠道不在运行时目录中，编辑时仍可按渠道 ID 单独探测。
+
+Codex 目录查询的 `client_version` 和自动生成的 User-Agent 共用内置版本。可用 `auth.openaiOAuth.clientVersion` 配置，或用 `OPENAI_OAUTH_CLIENT_VERSION` 覆盖。使用旧版 Compose 部署时，需在 `services.ai-gateway.environment` 中补充 `OPENAI_OAUTH_CLIENT_VERSION: ${OPENAI_OAUTH_CLIENT_VERSION:-}` 才能透传 `.env` 中的值。更改后执行 `docker compose up -d --no-deps ai-gateway`，再点「刷新模型」避免复用之前的空目录结果。若仍无可见模型，查看网关日志 `empty codex model directory` 中的 `client_version`、`upstream_count`、`hidden_count` 和 `valid_count`，区分上游空列表与筛选后为空。
 
 - **动态获取**沿用上游返回的完整模型 ID。Codex 读取 `/models?client_version=...` 中可见的 `slug`，兼容标准 `data[].id`。Claude 使用 `/v1/models` 分页获取，兼容 OAuth 和 Setup Token。
 - **固定开放**只暴露勾选或手动填写的模型。保存只修改当前渠道的模型配置。即使上游不提供模型列表，固定模型也可参与路由。切回动态模式并保存会清空固定列表。
@@ -464,6 +468,12 @@ MySQL 无法接收入队写入时，网关会在 `billingSpoolDir` 指定的目�
 | `GET /api/admin/users/load` | 用户负载项附带 `rpm`，与用户并发负载一起返回 |
 
 RPM 每 5 秒刷新。Redis 不可用时返回 `available=false` 且 `rpm=null`，不会显示成 0 或中断推理请求。RPM 与历史 Usage 统计和当前在途并发分别表示请求速率、累计用量和正在执行的请求数。
+
+### 单次请求输出速度
+
+「使用记录」和「审计日志」的列表与调用详情均显示输出速度（t/s，即 Token/秒）。与渠道监控使用相同口径：`(上游报告的输出 Token 数 − 1) ÷ 首末有效输出间隔（秒）`。例如输出 111 个 Token，首末有效输出相隔 2 秒，速度为 55 t/s。等待首字和最后一次输出后的收尾时间不计入，心跳不更新计时点。
+
+`GET /api/user/usage-logs` 和 `GET /api/admin/usage-logs` 的单条记录以 `outputTokensPerSecond` 返回该值。仅在线流式请求正常结束、有至少两次有效输出且上游报告至少两个输出 Token 时记录。没有有效样本时省略该字段，页面显示 `—`。旧记录缺少末次输出时间，不回填。手工迁移环境在 037 后执行 [038_usage_output_speed.sql](scripts/mysql/038_usage_output_speed.sql)，自动迁移环境由 GORM 添加字段。
 
 ### 平台用量趋势
 

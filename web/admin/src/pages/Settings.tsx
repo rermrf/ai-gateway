@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import {
     Activity,
     AlertCircle,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { proxySettingsApi, userApi } from '@/api'
 import { SchedulerSettings } from '@/components/SchedulerSettings'
 import { ModelPricingList } from '@/components/ModelPricingList'
@@ -25,8 +25,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Monogram, PageHeader } from '@/components/ui/empty-state'
-import { Input, Select } from '@/components/ui/input'
+import { LoadError, Monogram, PageHeader } from '@/components/ui/empty-state'
+import { Input, PasswordInput, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { settingsSections } from '@/lib/navigation'
@@ -39,15 +39,6 @@ export function Settings() {
     const isAdmin = user?.role === 'admin'
     const visibleSections = settingsSections(isAdmin)
     const activeTab = visibleSections.find((sec) => sec.id === params.get('tab'))?.id ?? 'profile'
-
-    const activeSection = useRef<HTMLButtonElement>(null)
-    useEffect(() => {
-        const item = activeSection.current
-        const nav = item?.parentElement
-        if (item && nav && nav.scrollWidth > nav.clientWidth) {
-            nav.scrollLeft = item.offsetLeft - (nav.clientWidth - item.offsetWidth) / 2
-        }
-    }, [activeTab, isAdmin])
 
     if (activeTab === 'models') {
         return (
@@ -66,10 +57,14 @@ export function Settings() {
             />
 
             <div className="flex flex-col gap-5 md:flex-row md:items-start">
-                {/* Left Section Navigation */}
+                <div className="md:hidden">
+                    <Select surface="window" aria-label="设置分类" value={activeTab} onChange={e => setParams({ tab: e.target.value })}>
+                        {visibleSections.map(sec => <option key={sec.id} value={sec.id}>{sec.label}</option>)}
+                    </Select>
+                </div>
                 <nav
                     aria-label="设置分类"
-                    className="relative flex min-w-0 shrink-0 gap-1 overflow-x-auto pb-1 md:w-[210px] md:flex-col md:overflow-visible md:pb-0"
+                    className="sticky top-4 hidden w-48 shrink-0 flex-col gap-1 rounded-card border border-line bg-surface p-2 shadow-card md:flex"
                 >
                     {visibleSections.map((sec) => {
                         const Icon = sec.icon
@@ -77,15 +72,14 @@ export function Settings() {
                         return (
                             <button
                                 key={sec.id}
-                                ref={active ? activeSection : undefined}
                                 aria-current={active ? 'page' : undefined}
                                 type="button"
                                 onClick={() => setParams({ tab: sec.id })}
                                 className={cn(
                                     'flex h-[38px] shrink-0 items-center gap-2.5 rounded-[12px] px-3 text-[13.5px] transition-all duration-fast ease-flyme',
                                     active
-                                        ? 'bg-surface font-semibold text-tx shadow-item'
-                                        : 'font-medium text-tx-2 hover:bg-surface/55 hover:text-tx',
+                                        ? 'bg-acc-soft font-semibold text-acc'
+                                        : 'font-medium text-tx-2 hover:bg-surface-2 hover:text-tx',
                                 )}
                             >
                                 <Icon className={cn('h-4 w-4', active ? 'text-acc' : 'text-tx-2')} />
@@ -95,7 +89,6 @@ export function Settings() {
                     })}
                 </nav>
 
-                {/* Right Section Body */}
                 <div className="min-w-0 flex-1 space-y-4">
                     {activeTab === 'scheduler' && isAdmin && <SchedulerSettings />}
                     {activeTab === 'profile' && (
@@ -138,10 +131,7 @@ function ProfileSettings({
             setMessage('个人资料已更新')
             toast.success('个人资料已更新')
         } catch (err: unknown) {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.error || err.response?.data?.msg
-                : undefined
-            setError(msg || '更新失败，请稍后重试')
+            setError(apiErrorMessage(err, '更新失败，请稍后重试'))
         } finally {
             setSaving(false)
         }
@@ -191,7 +181,6 @@ function ProfileSettings({
                     </div>
                 </div>
 
-                {/* Editable Contact Form */}
                 <form onSubmit={handleSave} className="space-y-4 border-t border-line pt-4">
                     {message && (
                         <Alert variant="success">
@@ -217,7 +206,7 @@ function ProfileSettings({
                                 placeholder="name@example.com"
                             />
                         </div>
-                        <Button type="submit" disabled={saving} className="h-[38px] shrink-0 px-5">
+                        <Button type="submit" disabled={saving || email === (user?.email ?? '')} className="h-[38px] shrink-0 px-5">
                             {saving ? '保存中…' : '保存更改'}
                         </Button>
                     </div>
@@ -257,10 +246,7 @@ function PasswordSettings() {
             toast.success('密码修改成功')
             setForm({ oldPassword: '', newPassword: '', confirmPassword: '' })
         } catch (err: unknown) {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.error || err.response?.data?.msg
-                : undefined
-            setError(msg || '密码修改失败，请检查当前密码是否正确')
+            setError(apiErrorMessage(err, '密码修改失败，请检查当前密码是否正确'))
         } finally {
             setSaving(false)
         }
@@ -273,7 +259,7 @@ function PasswordSettings() {
                 <CardDescription>定期更新密码以保障控制台与 API 密钥管理安全</CardDescription>
             </CardHeader>
             <CardContent className="pt-5">
-                <div className="grid gap-6 lg:grid-cols-[1fr_240px]">
+                <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_220px]">
                     <form onSubmit={handleSave} className="space-y-4">
                         {message && (
                             <Alert variant="success">
@@ -292,9 +278,8 @@ function PasswordSettings() {
                             <Label htmlFor="old-pwd" required>
                                 当前密码
                             </Label>
-                            <Input
+                            <PasswordInput
                                 id="old-pwd"
-                                type="password"
                                 autoComplete="current-password"
                                 value={form.oldPassword}
                                 onChange={(e) => setForm({ ...form, oldPassword: e.target.value })}
@@ -306,9 +291,8 @@ function PasswordSettings() {
                                 <Label htmlFor="new-pwd" required>
                                     新密码
                                 </Label>
-                                <Input
+                                <PasswordInput
                                     id="new-pwd"
-                                    type="password"
                                     placeholder="至少 6 位"
                                     autoComplete="new-password"
                                     value={form.newPassword}
@@ -322,9 +306,8 @@ function PasswordSettings() {
                                 <Label htmlFor="confirm-pwd" required>
                                     确认新密码
                                 </Label>
-                                <Input
+                                <PasswordInput
                                     id="confirm-pwd"
-                                    type="password"
                                     placeholder="再次输入新密码"
                                     autoComplete="new-password"
                                     value={form.confirmPassword}
@@ -371,13 +354,13 @@ function AppearanceSettings() {
         {
             value: 'light',
             title: '浅色外观',
-            desc: '冷灰画布与纯白浮起卡片，日间高通透度阅读体验',
+            desc: '浅色背景，适合日间使用。',
             icon: Sun,
         },
         {
             value: 'dark',
             title: '深色外观',
-            desc: '低对比度石墨黑背景与柔和电光蓝强调，适合暗光环境',
+            desc: '深色背景，适合暗光环境。',
             icon: Moon,
         },
         {
@@ -393,7 +376,7 @@ function AppearanceSettings() {
             <CardHeader className="border-b border-line pb-4">
                 <CardTitle>主题与配色</CardTitle>
                 <CardDescription>
-                    基于 Flyme 12 低饱和配色体系，选择最适合当前环境的外观模式
+                    外观设置会自动保存在此浏览器中。
                 </CardDescription>
             </CardHeader>
             <CardContent className="pt-5">
@@ -405,6 +388,7 @@ function AppearanceSettings() {
                             <button
                                 key={opt.value}
                                 type="button"
+                                aria-pressed={selected}
                                 onClick={() => setMode(opt.value)}
                                 className={cn(
                                     'flex flex-col items-start rounded-[16px] p-4 text-left transition-all duration-fast ease-flyme',
@@ -475,7 +459,7 @@ function GlobalProxySettingsPanel() {
     const [targetURL, setTargetURL] = useState(PROXY_PROBE_TARGETS[0].url)
     const [probeResult, setProbeResult] = useState<ProxyProbeResult | null>(null)
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, refetch } = useQuery({
         queryKey: ['admin-proxy-settings'],
         queryFn: proxySettingsApi.get,
     })
@@ -485,6 +469,7 @@ function GlobalProxySettingsPanel() {
     const noProxy = draft?.noProxy ?? data?.noProxy ?? ''
 
     const updateDraft = (patch: Partial<{ enabled: boolean; url: string; noProxy: string }>) => {
+        setProbeResult(null)
         setDraft({
             enabled: patch.enabled ?? enabled,
             url: patch.url ?? url,
@@ -500,10 +485,7 @@ function GlobalProxySettingsPanel() {
             toast.success('全局代理配置已保存并热生效')
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.msg || err.response?.data?.error
-                : undefined
-            toast.error(msg || '保存全局代理配置失败')
+            toast.error(apiErrorMessage(err, '保存全局代理配置失败'))
         },
     })
 
@@ -518,15 +500,13 @@ function GlobalProxySettingsPanel() {
             }
         },
         onError: (err: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(err)
-                ? err.response?.data?.msg || err.response?.data?.error
-                : undefined
-            toast.error(msg || '代理连通性测试失败')
+            toast.error(apiErrorMessage(err, '代理连通性测试失败'))
         },
     })
 
     const handleSave = (e: React.FormEvent) => {
         e.preventDefault()
+        if (!draft || isLoading || saveMutation.isPending || testMutation.isPending || isError) return
         saveMutation.mutate({
             enabled,
             url: url.trim(),
@@ -543,6 +523,8 @@ function GlobalProxySettingsPanel() {
         }
         testMutation.mutate({ mode: 'global', targetURL })
     }
+
+    if (isError) return <LoadError label="全局代理配置" retry={() => refetch()} />
 
     return (
         <Card>
@@ -580,11 +562,8 @@ function GlobalProxySettingsPanel() {
                         </div>
                         <Switch
                             checked={enabled}
-                            disabled={isLoading}
-                            onCheckedChange={(checked) => {
-                                updateDraft({ enabled: checked })
-                                setProbeResult(null)
-                            }}
+                            disabled={isLoading || saveMutation.isPending || testMutation.isPending}
+                            onCheckedChange={enabled => updateDraft({ enabled })}
                             ariaLabel="启用全局代理"
                         />
                     </div>
@@ -596,12 +575,9 @@ function GlobalProxySettingsPanel() {
                         <Input
                             id="global-proxy-url"
                             className="font-mono"
-                            disabled={isLoading}
+                            disabled={isLoading || saveMutation.isPending || testMutation.isPending}
                             value={url}
-                            onChange={(e) => {
-                                updateDraft({ url: e.target.value })
-                                setProbeResult(null)
-                            }}
+                            onChange={e => updateDraft({ url: e.target.value })}
                             placeholder="http://127.0.0.1:7890 或 socks5://user:pass@127.0.0.1:1080"
                             required={enabled}
                         />
@@ -619,7 +595,7 @@ function GlobalProxySettingsPanel() {
                         <Input
                             id="global-no-proxy"
                             className="font-mono"
-                            disabled={isLoading}
+                            disabled={isLoading || saveMutation.isPending || testMutation.isPending}
                             value={noProxy}
                             onChange={(e) => updateDraft({ noProxy: e.target.value })}
                             placeholder="localhost,127.0.0.1,10.0.0.0/8,.internal"
@@ -635,8 +611,10 @@ function GlobalProxySettingsPanel() {
                         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
                             <Select
                                 surface="window"
+                                aria-label="代理测试目标"
+                                disabled={testMutation.isPending}
                                 value={targetURL}
-                                onChange={(e) => setTargetURL(e.target.value)}
+                                onChange={(e) => { setTargetURL(e.target.value); setProbeResult(null) }}
                                 className="flex-1"
                             >
                                 {PROXY_PROBE_TARGETS.map((item) => (
@@ -648,7 +626,7 @@ function GlobalProxySettingsPanel() {
                             <Button
                                 type="button"
                                 variant="surface"
-                                disabled={testMutation.isPending || (enabled && !url.trim())}
+                                disabled={isLoading || saveMutation.isPending || testMutation.isPending || (enabled && !url.trim())}
                                 onClick={handleTest}
                                 className="shrink-0"
                             >
@@ -668,12 +646,14 @@ function GlobalProxySettingsPanel() {
                         )}
                     </div>
 
-                    <div className="flex items-center gap-3 pt-1">
-                        <Button type="submit" disabled={saveMutation.isPending || isLoading}>
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <Button type="submit" disabled={!draft || saveMutation.isPending || testMutation.isPending || isLoading}>
                             {saveMutation.isPending ? '保存并热重载中…' : '保存并热生效'}
                         </Button>
+                        {draft && <Button type="button" variant="plain" disabled={saveMutation.isPending || testMutation.isPending}
+                            onClick={() => { setDraft(null); setProbeResult(null) }}>撤销更改</Button>}
                         <span className="text-[12px] text-tx-3">
-                            保存后持久化到数据库并立即作用于所有全局模式渠道，无需重启服务。
+                            保存后立即作用于所有跟随全局代理的渠道。
                         </span>
                     </div>
                 </form>
@@ -696,13 +676,12 @@ function AboutSection() {
         <div className="space-y-4">
             <Card>
                 <CardContent className="flex flex-wrap items-center gap-4 pt-5">
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[15px] bg-acc text-white shadow-card">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[15px] bg-[var(--action)] text-white shadow-card">
                         <Zap className="h-6 w-6 fill-current" />
                     </div>
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-[17px] font-bold text-tx">AI Gateway</h3>
-                            <Badge variant="accent">Flyme 12 UI</Badge>
                         </div>
                         <p className="mt-1 text-[13px] leading-relaxed text-tx-2">
                             一个高性能、协议无关的通用 AI 网关，为团队与开发者提供统一的 LLM 接入、协议转换、计费和审计能力。

@@ -104,18 +104,22 @@ func (x *Execution) recordDelivery(m *Meter) {
 	}
 }
 
-// 仅统计有明确用量和至少两次有效输出的流，忽略心跳和末尾结算时间。
-func (x *Execution) StreamSpeed(tokens int, last time.Time) {
-	if x == nil || x.meter == nil || tokens < 2 {
-		return
+// StreamSpeed 用同一段首末输出时间计算单次速度和渠道汇总。审计不依赖监控是否启用。
+func (x *Execution) StreamSpeed(tokens int, elapsed time.Duration) *float64 {
+	if tokens < 2 || elapsed <= 0 {
+		return nil
 	}
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if x.mode != "online" || x.firstAt.IsZero() || !last.After(x.firstAt) || x.lastChannel == "" || x.lastChannel == "other" {
-		return
+	afterFirst, seconds := float64(tokens-1), elapsed.Seconds()
+	if x != nil && x.meter != nil {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if x.mode == "online" && x.firstSeen && x.lastChannel != "" && x.lastChannel != "other" {
+			x.meter.streamTokens.WithLabelValues(x.lastChannel).Add(afterFirst)
+			x.meter.streamSeconds.WithLabelValues(x.lastChannel).Add(seconds)
+		}
 	}
-	x.meter.streamTokens.WithLabelValues(x.lastChannel).Add(float64(tokens - 1))
-	x.meter.streamSeconds.WithLabelValues(x.lastChannel).Add(last.Sub(x.firstAt).Seconds())
+	speed := afterFirst / seconds
+	return &speed
 }
 
 func (m *Meter) ObserveQuota(id int64, q domain.SubscriptionQuota) {

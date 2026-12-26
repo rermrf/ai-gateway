@@ -205,7 +205,7 @@ func normalizeConfig(c config.OpenAIOAuthConfig) config.OpenAIOAuthConfig {
 	}
 	c.CodexBaseURL = strings.TrimRight(strings.TrimSpace(c.CodexBaseURL), "/")
 	if strings.TrimSpace(c.ClientVersion) == "" {
-		c.ClientVersion = "0.104.0"
+		c.ClientVersion = config.DefaultCodexClientVersion
 	}
 	c.ClientVersion = strings.TrimSpace(c.ClientVersion)
 	if strings.TrimSpace(c.Originator) == "" {

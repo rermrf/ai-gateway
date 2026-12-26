@@ -1,73 +1,18 @@
-# React + TypeScript + Vite
+# AI Gateway 管理后台
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+在 `web/admin` 下执行 `npm ci` 安装锁定的依赖，`npm run dev` 启动本地开发服务。Vite 将 `/api/` 转发至 `localhost:8081`，可在仓库根目录使用 `make run-config` 启动后端。
 
-Currently, two official plugins are available:
+- 提交前运行 `npm run lint` 和 `npm run build`。构建产物写入 `dist/`，由网关提供页面和静态资源。
+- 页面路由和管理员权限入口见 `src/App.tsx`；侧栏和命令面板共用 `src/lib/navigation.ts`。服务端仍需对每个接口独立鉴权。
+- `src/components/ui` 提供基础控件。`useListPage` 用于已完整读取的本地列表，先筛选再分页；使用记录和审计日志由服务端分页，不再二次截取。
+- `src/api/client.ts` 负责统一请求、登录过期处理和错误提示。不要在控制台输出凭据或原始请求对象。
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## 常用操作
 
-## React Compiler
+- `Ctrl + K` / `⌘ + K` 打开命令面板，方向键选择，回车执行。
+- 页面有搜索框时，按 `/` 聚焦搜索。搜索框中按 `Esc` 清空；弹窗内再次按 `Esc` 关闭弹窗。
+- 用量排行可保留维度、周期、排序与条数的链接。审计日志支持快选时段和在本页内切换调用详情。
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## 回归检查
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
-
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+在管理员与普通用户视图分别检查权限菜单、分页、空列表、请求失败后的重试以及深浅色主题。测试长列表时检查筛选重置页码、删除末页最后一行、快速切换搜索条件和移动端操作按钮。对订阅批量操作，检查已勾选但被当前筛选隐藏的渠道数量及取消确认行为。使用测试数据，不要在生产账号上执行充值、删除或禁用等操作。

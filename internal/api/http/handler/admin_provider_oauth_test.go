@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,6 +126,7 @@ func TestAdminProviderOAuthLifecycleAndTokenRedaction(t *testing.T) {
 	})
 	refreshSecret := "rt_super_secret_value"
 
+	var hiddenOnly atomic.Bool
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oauth/token":
@@ -136,6 +138,12 @@ func TestAdminProviderOAuthLifecycleAndTokenRedaction(t *testing.T) {
 		case "/codex/models":
 			require.Equal(t, "Bearer "+accessSecret, r.Header.Get("Authorization"))
 			require.Equal(t, "acct_admin_1", r.Header.Get("ChatGPT-Account-Id"))
+			require.Equal(t, config.DefaultCodexClientVersion, r.URL.Query().Get("client_version"))
+			require.Contains(t, r.UserAgent(), "/"+config.DefaultCodexClientVersion)
+			if hiddenOnly.Load() {
+				_, _ = w.Write([]byte(`{"models":[{"slug":"internal-hidden","visibility":"hide"}]}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-5.3-codex","visibility":"list","priority":1}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -217,6 +225,35 @@ func TestAdminProviderOAuthLifecycleAndTokenRedaction(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `"planType":"team"`)
 
 	// 5. 通过 providerID 探测订阅模型
+	const directoryPath = "/api/admin/oauth-providers/1/models"
+	manual := []string{"fixed-a", "fixed-b", "fixed-c"}
+	require.Equal(t, http.StatusOK, doReq(http.MethodPut, directoryPath, gin.H{"models": manual}).Code)
+	loadDirectory := func(action string) gateway.ModelDirectory {
+		t.Helper()
+		res := doReq(http.MethodPost, directoryPath, gin.H{"action": action})
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		require.NotContains(t, res.Body.String(), "internal-hidden")
+		var out struct{ Data gateway.ModelDirectory }
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &out))
+		require.Equal(t, manual, out.Data.Fixed)
+		require.Equal(t, manual, out.Data.Effective)
+		return out.Data
+	}
+	// 空目录是可展示的探测结果，不应变成代理错误或自动开放预设。
+	hiddenOnly.Store(true)
+	row := loadDirectory("load")
+	require.Equal(t, "empty", row.Failure)
+	require.Empty(t, row.Models)
+	require.NotEmpty(t, row.Candidates)
+	hiddenOnly.Store(false)
+	row = loadDirectory("refresh")
+	require.Empty(t, row.Failure)
+	require.Equal(t, []string{"gpt-5.3-codex"}, domain.SubscriptionModelIDs(row.Models))
+	hiddenOnly.Store(true)
+	row = loadDirectory("refresh")
+	require.Equal(t, "empty", row.Failure)
+	require.Equal(t, []string{"gpt-5.3-codex"}, domain.SubscriptionModelIDs(row.Models))
+	hiddenOnly.Store(false)
 	rec = doReq(http.MethodPost, "/api/admin/providers/1/fetch-models", map[string]any{})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "gpt-5.3-codex")

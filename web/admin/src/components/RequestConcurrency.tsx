@@ -70,7 +70,7 @@ export function ConcurrencyMeter({
     const limit = load?.limit ?? (Number.isFinite(configured) ? configured : 0)
     const full = enabled && limit > 0 && n != null && n >= limit
     return (
-        <div className="min-w-[92px] space-y-1.5 text-[12px] tabular-nums">
+        <div className="min-w-[min(92px,100%)] space-y-1.5 text-[12px] tabular-nums">
             <div className="flex items-center gap-1.5">
                 <span className={full ? 'font-semibold text-warn' : 'font-medium text-tx'}>{n ?? '—'}</span>
                 <span className="text-tx-3">/ {limit || '不限'}</span>

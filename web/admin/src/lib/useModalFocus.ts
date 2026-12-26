@@ -7,6 +7,10 @@ export function useModalFocus<T extends HTMLElement>(open: boolean) {
         const container = ref.current
         if (!open || !container) return
         const previous = document.activeElement
+        // 弹窗挂载到 body，暂时隔离底层工作区；抽屉和命令面板在工作区内自行管理。
+        const shell = document.querySelector<HTMLElement>('[data-workspace-shell]')
+        const portal = shell && !shell.contains(container)
+        if (portal) shell.inert = true
         const focusable = () => Array.from(container.querySelectorAll<HTMLElement>(
             'button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], summary, [tabindex]',
         )).filter(el => el.tabIndex >= 0 && el.getClientRects().length)
@@ -25,6 +29,7 @@ export function useModalFocus<T extends HTMLElement>(open: boolean) {
         container.addEventListener('keydown', cycle)
         return () => {
             container.removeEventListener('keydown', cycle)
+            if (portal) shell.inert = !!document.querySelector('body > div > [role="dialog"]')
             if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
         }
     }, [open])

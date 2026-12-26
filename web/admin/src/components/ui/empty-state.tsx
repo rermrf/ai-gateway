@@ -77,16 +77,16 @@ export function PageHeader({
     className?: string
 }) {
     return (
-        <header className={cn('page-header flex flex-wrap items-center justify-between gap-x-4 gap-y-3', className)}>
+        <header className={cn('page-header flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pb-1', className)}>
             <div className="min-w-0 flex-[1_1_17rem]">
-                <h1 className="text-[20px] font-bold leading-tight sm:text-[22px] tracking-tight text-tx">
+                <h1 className="text-[21px] font-bold leading-tight tracking-tight text-tx sm:text-2xl">
                     {title}
                 </h1>
                 {description && (
-                    <p className="mt-1 break-words text-[12.5px] leading-relaxed text-tx-2 sm:text-[13px]">{description}</p>
+                    <p className="mt-1.5 max-w-3xl break-words text-[12.5px] leading-relaxed text-tx-2 sm:text-[13px]">{description}</p>
                 )}
             </div>
-            {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
+            {actions && <div className="page-actions flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
     )
 }
@@ -128,6 +128,7 @@ export function EmptyState({
 export function LoadingState({ label = '加载中…', className }: { label?: string; className?: string }) {
     return (
         <div
+            role="status"
             className={cn(
                 'flex items-center justify-center gap-2 py-12 text-[13px] text-tx-2',
                 className,

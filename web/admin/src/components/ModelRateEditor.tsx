@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { AlertCircle, CheckCircle2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 
+import { apiErrorMessage } from '@/api/client'
 import { modelRateApi } from '@/api'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -402,10 +402,7 @@ export function ModelRateEditor({
                     <Alert variant="destructive">
                         <AlertCircle />
                         <AlertDescription>
-                            {(isAxiosError<{ msg?: string; error?: string }>(save.error) &&
-                                (save.error.response?.data?.msg ||
-                                    save.error.response?.data?.error)) ||
-                                '费率保存失败，请重试'}
+                            {apiErrorMessage(save.error, '费率保存失败，请重试')}
                         </AlertDescription>
                     </Alert>
                 )}

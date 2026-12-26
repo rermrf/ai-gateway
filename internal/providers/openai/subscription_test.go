@@ -10,8 +10,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
+	"ai-gateway/config"
 	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -202,6 +206,41 @@ func TestSubscriptionListModels(t *testing.T) {
 	models, err := p.ListModels(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []string{"gpt-5.3-codex", "gpt-5.2"}, models)
+}
+
+func TestEmptyCodexDirectoryDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, response string
+		count, hidden  int
+	}{
+		{"empty", `{"models":[]}`, 0, 0},
+		{"hidden", `{"models":[{"slug":"private-hidden","visibility":"hide","base_instructions":"private-content"}]}`, 1, 1},
+		{"invalid", `{"data":[{"id":"private invalid"}]}`, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, config.DefaultCodexClientVersion, r.URL.Query().Get("client_version"))
+				assert.Contains(t, r.UserAgent(), codexOriginator+"/"+config.DefaultCodexClientVersion)
+				_, _ = io.WriteString(w, tc.response)
+			}))
+			defer upstream.Close()
+			core, logs := observer.New(zap.WarnLevel)
+			p := NewSubscriptionProvider(upstream.URL, &stubTokenSource{token: "private-token", accountID: "private-account"},
+				upstream.Client(), logger.NewZapLogger(zap.New(core)), "")
+			models, err := p.SubscriptionModels(t.Context())
+			require.NoError(t, err)
+			require.Empty(t, models)
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			require.Equal(t, "empty codex model directory", entry.Message)
+			fields := entry.ContextMap()
+			require.Equal(t, config.DefaultCodexClientVersion, fields["client_version"])
+			require.EqualValues(t, tc.count, fields["upstream_count"])
+			require.EqualValues(t, tc.hidden, fields["hidden_count"])
+			require.EqualValues(t, 0, fields["valid_count"])
+			require.NotContains(t, fmt.Sprint(fields), "private")
+		})
+	}
 }
 
 func TestSubscriptionDeveloperPrefix(t *testing.T) {

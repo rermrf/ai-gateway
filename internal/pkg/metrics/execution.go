@@ -34,7 +34,7 @@ type Execution struct {
 	calls                             int
 	firstChannel, lastChannel, lastID string
 	switched                          bool
-	attemptStart, firstAt             time.Time
+	attemptStart                      time.Time
 	finished, firstSeen               bool
 }
 
@@ -101,9 +101,8 @@ func (x *Execution) First() {
 		return
 	}
 	x.firstSeen = true
-	x.firstAt = time.Now()
 	if x.meter != nil && x.mode == "online" && x.lastChannel != "other" && !x.attemptStart.IsZero() {
-		x.meter.channelFirst.WithLabelValues(x.lastChannel).Observe(x.firstAt.Sub(x.attemptStart).Seconds())
+		x.meter.channelFirst.WithLabelValues(x.lastChannel).Observe(time.Since(x.attemptStart).Seconds())
 	}
 	x.span.AddEvent("first_output")
 	if x.meter != nil {

@@ -10,7 +10,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { useModalFocus } from '@/lib/useModalFocus'
 import { cn } from '@/lib/utils'
 
-export interface PaletteNavItem extends NavItem {
+interface PaletteNavItem extends NavItem {
     group: string
 }
 
@@ -25,17 +25,15 @@ interface PaletteEntry {
 }
 
 export function CommandPalette({
-    open,
     onClose,
     navItems,
     currentPath,
 }: {
-    open: boolean
     onClose: () => void
     navItems: PaletteNavItem[]
     currentPath: string
 }) {
-    const dialogRef = useModalFocus<HTMLDivElement>(open)
+    const dialogRef = useModalFocus<HTMLDivElement>(true)
     const navigate = useNavigate()
     const { mode, setMode } = useTheme()
     const { logout } = useAuth()
@@ -68,7 +66,7 @@ export function CommandPalette({
                 id: 'theme:light',
                 group: '外观与操作',
                 label: '切换为浅色外观',
-                hint: 'Flyme 12 浅色',
+                hint: '浅色主题',
                 badge: mode === 'light' ? '已启用' : undefined,
                 icon: Sun,
                 run: () => {
@@ -80,7 +78,7 @@ export function CommandPalette({
                 id: 'theme:dark',
                 group: '外观与操作',
                 label: '切换为深色外观',
-                hint: 'Flyme 12 深色',
+                hint: '深色主题',
                 badge: mode === 'dark' ? '已启用' : undefined,
                 icon: Moon,
                 run: () => {
@@ -127,7 +125,6 @@ export function CommandPalette({
     }, [activeIndex, query])
 
     useEffect(() => {
-        if (!open) return
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape') {
@@ -148,9 +145,7 @@ export function CommandPalette({
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [open, onClose, entries, activeIndex])
-
-    if (!open) return null
+    }, [onClose, entries, activeIndex])
 
     const groups = Array.from(new Set(entries.map((entry) => entry.group)))
     let flatIndex = -1
@@ -167,7 +162,7 @@ export function CommandPalette({
                 aria-modal="true"
                 aria-label="快捷命令面板"
                 onClick={(event) => event.stopPropagation()}
-                className="animate-flyme-modal flex max-h-[70vh] w-full max-w-[540px] flex-col overflow-hidden rounded-[22px] bg-surface text-tx shadow-modal"
+                className="animate-flyme-modal flex max-h-[75dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-[22px] bg-surface text-tx shadow-modal"
             >
                 <div className="flex items-center gap-2.5 border-b border-line px-4 py-3.5">
                     <Search className="h-4 w-4 shrink-0 text-tx-3" />
@@ -219,7 +214,7 @@ export function CommandPalette({
                                                     ref={selected ? activeRef : undefined}
                                                     aria-selected={selected}
                                                     tabIndex={-1}
-                                                    onMouseMove={() => setSelectedIndex(idx)}
+                                                    onMouseEnter={() => setSelectedIndex(idx)}
                                                     onClick={entry.run}
                                                     className={cn(
                                                         'flex w-full items-center gap-3 rounded-[11px] px-3 py-2.5 text-left transition-colors duration-fast',
@@ -265,6 +260,7 @@ export function CommandPalette({
                     <span>↑↓ 选择</span>
                     <span>↵ 执行</span>
                     <span>esc 关闭</span>
+                    <span className="ml-auto hidden sm:inline">/ 搜索当前页面</span>
                 </div>
             </div>
         </div>

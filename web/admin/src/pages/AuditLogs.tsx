@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
@@ -24,7 +24,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { MultiplierBadge } from '@/components/GroupPricing'
 import { billedUSD, usd } from '@/lib/pricing'
 import { logTokens } from '@/lib/cacheUsage'
-import { traceLink } from '@/lib/monitoring'
+import { outputSpeed, traceLink } from '@/lib/monitoring'
 import { protocolRoute } from '@/lib/protocol'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -33,6 +33,7 @@ import { Card } from '@/components/ui/card'
 import { Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-state'
 import { Input, Select } from '@/components/ui/input'
+import { Pagination } from '@/components/ui/pagination'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { ApiResponse, PaginatedResponse, UsageLog, UsageStats } from '@/types'
 
@@ -156,6 +157,10 @@ function LogRow({
                 <div className={sub}>首字 {duration(log.firstTokenMs)}</div>
             </TableCell>
 
+            <TableCell className="log-speed text-right font-mono text-[12.5px]" data-label="输出速度">
+                {outputSpeed(log.outputTokensPerSecond)}
+            </TableCell>
+
             <TableCell>
                 <Badge title={log.errorMessage} variant={statusVariant(log.statusCode)} dot>
                     {log.statusCode}
@@ -260,7 +265,7 @@ function LogFilters({ admin, applied, onApply }: {
         <form className="space-y-3 p-3.5 sm:p-4" onSubmit={submit}
             onReset={() => { setEdits({}); onApply({}) }}>
             <div className="log-filter-grid grid gap-2.5">
-                <Input compact {...field('model')} placeholder="模型名称" />
+                <Input compact {...field('model')} inputMode="search" placeholder="模型名称" />
                 <Input compact {...field('channel')} placeholder="渠道名称" />
                 <Input compact {...field('statusCode')} type="number" min="100" max="599" />
                 <div className="flex flex-wrap items-center gap-2">
@@ -291,6 +296,16 @@ function LogFilters({ admin, applied, onApply }: {
                         <option value="">全部缓存状态</option>
                         {Object.entries(cacheStates).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                     </Select>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-tx-2">
+                    快选时段
+                    {[[1, '近 1 小时'], [24, '近 24 小时'], [168, '近 7 天']].map(([hours, label]) => (
+                        <Button key={hours} type="button" size="mini" variant="plain" onClick={() => {
+                            const now = Date.now()
+                            const local = (value: number) => format(value, "yyyy-MM-dd'T'HH:mm:ss")
+                            setEdits({ ...edits, from: local(now - Number(hours) * 3600000), to: local(now) })
+                        }}>{label}</Button>
+                    ))}
                 </div>
                 <div className="grid gap-2.5 sm:grid-cols-2">
                     {['from', 'to'].map(key => (
@@ -370,7 +385,9 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
         return map
     }, [usersQuery.data])
 
-    const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize))
+    const listRef = useRef<HTMLDivElement>(null)
+    const logs = data?.data ?? []
+    const selectedIndex = logs.findIndex(log => log.id === selectedLog?.id)
     const applyFilters = (next: Filters) => {
         const remaining = new URLSearchParams(params)
         const local = { ...next }
@@ -408,7 +425,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                 }
             />
 
-            <Card className="overflow-hidden">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
                 <div className="border-b border-line">
                     <LogFilters admin={admin} applied={filters} onApply={applyFilters} />
                     {summary.isError ? <p className="px-4 pb-3 text-xs text-warn">用量汇总暂不可用，请刷新重试。</p>
@@ -442,6 +459,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                 <TableHead className="text-right">缓存读取 / 命中率</TableHead>
                                 <TableHead className="text-right">费用</TableHead>
                                 <TableHead className="text-right">总用时 / 首字</TableHead>
+                                <TableHead className="text-right" title="首末有效输出之间每秒生成的 Token 数，不含首字等待">输出速度</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="w-8" />
                             </TableRow>
@@ -459,60 +477,16 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                         </TableBody>
                     </Table>
                 )}
+                {data && <Pagination page={page} size={pageSize} total={data.total} disabled={isFetching}
+                    onChange={(next, size) => {
+                        setPage(next)
+                        setPageSize(size)
+                        listRef.current?.scrollIntoView({ block: 'start' })
+                    }} />}
             </Card>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-[12.5px] text-tx-2">
-                <p className="text-[12px] text-tx-3">
-                    总输入包含缓存读写，费用单位为美元。— 表示无有效样本。
-                </p>
-                <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex items-center gap-2">
-                        <span>每页</span>
-                        <div className="w-[74px]">
-                            <Select
-                                surface="window"
-                                compact
-                                aria-label="每页条数"
-                                value={pageSize}
-                                onChange={(event) => {
-                                    setPageSize(Number(event.target.value))
-                                    setPage(1)
-                                }}
-                            >
-                                {[10, 20, 50, 100].map((size) => (
-                                    <option key={size} value={size}>
-                                        {size}
-                                    </option>
-                                ))}
-                            </Select>
-                        </div>
-                        <span>条</span>
-                    </div>
-                    <div className="flex items-center gap-2 tabular-nums">
-                        <Button
-                            size="icon"
-                            variant="surface"
-                            aria-label="上一页"
-                            onClick={() => setPage(page - 1)}
-                            disabled={page === 1 || isLoading}
-                        >
-                            <ChevronLeft />
-                        </Button>
-                        <span className="min-w-[54px] text-center font-mono text-[12.5px] text-tx">
-                            {page} / {pageCount}
-                        </span>
-                        <Button
-                            size="icon"
-                            variant="surface"
-                            aria-label="下一页"
-                            onClick={() => setPage(page + 1)}
-                            disabled={page >= pageCount || isLoading}
-                        >
-                            <ChevronRight />
-                        </Button>
-                    </div>
-                </div>
-            </div>
+            <p className="px-1 text-xs leading-relaxed text-tx-3">
+                总输入包含缓存读写，费用单位为美元。输出速度按流式请求首末有效输出计算，— 表示无有效样本。
+            </p>
 
             <Dialog
                 open={!!selectedLog}
@@ -531,11 +505,14 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                         </Badge>
                     )
                 }
-                footer={
-                    <Button variant="plain" onClick={() => setSelectedLog(null)}>
-                        关闭
-                    </Button>
-                }
+                footer={<>
+                    {selectedIndex >= 0 && logs.length > 1 && <div className="mr-auto flex items-center gap-2">
+                        <Button variant="plain" size="icon" aria-label="上一条记录" disabled={selectedIndex === 0} onClick={() => setSelectedLog(logs[selectedIndex - 1])}><ChevronLeft /></Button>
+                        <span role="status" className="text-xs tabular-nums text-tx-2">本页 {selectedIndex + 1} / {logs.length}</span>
+                        <Button variant="plain" size="icon" aria-label="下一条记录" disabled={selectedIndex === logs.length - 1} onClick={() => setSelectedLog(logs[selectedIndex + 1])}><ChevronRight /></Button>
+                    </div>}
+                    <Button variant="plain" onClick={() => setSelectedLog(null)}>关闭</Button>
+                </>}
             >
                 {selectedLog && (
                     <div className="space-y-3 pb-2 text-[13px]">
@@ -669,6 +646,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                     `${duration(selectedLog.firstTokenMs)} / ${duration(selectedLog.latencyMs)}`,
                                     true,
                                 ] as const,
+                                ['输出速度', outputSpeed(selectedLog.outputTokensPerSecond), true] as const,
                                 [
                                     '思考设置',
                                     [

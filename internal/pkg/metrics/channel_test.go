@@ -69,9 +69,10 @@ func TestChannelRetryStreamAndDelivery(t *testing.T) {
 	send(ctx, "/retry")
 	x.First()
 	x.First()
-	x.StreamSpeed(1, x.firstAt.Add(time.Second))
-	x.StreamSpeed(12, x.firstAt)
-	x.StreamSpeed(11, x.firstAt.Add(2*time.Second))
+	require.Nil(t, x.StreamSpeed(1, time.Second))
+	require.Nil(t, x.StreamSpeed(12, 0))
+	require.Nil(t, x.StreamSpeed(12, -time.Second))
+	require.Equal(t, 5.0, *x.StreamSpeed(11, 2*time.Second))
 	attempt.Finish("completed")
 	x.Outcome("completed", "completed")
 	x.Finish()
@@ -112,6 +113,14 @@ func TestChannelRetryStreamAndDelivery(t *testing.T) {
 		`aigw_channel_quota_valid_until_seconds{channel="7",window="5h"} 1000`,
 	} {
 		require.Contains(t, body, sample+"\n")
+	}
+}
+
+func TestStreamSpeedDoesNotRequireMonitoring(t *testing.T) {
+	for _, x := range []*Execution{nil, {}, {meter: New(nil), mode: "online", lastChannel: "other"}} {
+		speed := x.StreamSpeed(111, 2*time.Second)
+		require.NotNil(t, speed)
+		require.Equal(t, 55.0, *speed)
 	}
 }
 

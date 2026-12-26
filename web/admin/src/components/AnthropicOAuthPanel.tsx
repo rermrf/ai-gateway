@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import {
     AlertCircle,
     CheckCircle2,
@@ -13,9 +12,11 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { providerApi } from '@/api'
 import type { OpenAIPKCEStartResult, ProviderOAuthStatus } from '@/types'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { formatDateTime } from '@/lib/oauthStatus'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
@@ -26,20 +27,6 @@ interface AnthropicOAuthPanelProps {
     providerId: number
     status?: ProviderOAuthStatus
     onStatusChange: (status: ProviderOAuthStatus) => void
-}
-
-function getErrorMessage(err: unknown, fallback: string): string {
-    if (isAxiosError<{ error?: string; msg?: string }>(err)) {
-        return err.response?.data?.msg || err.response?.data?.error || fallback
-    }
-    return fallback
-}
-
-function formatDateTime(iso?: string): string {
-    if (!iso) return '未知'
-    const d = new Date(iso)
-    if (Number.isNaN(d.getTime())) return iso
-    return d.toLocaleString('zh-CN', { hour12: false })
 }
 
 function methodLabel(method?: string): string {
@@ -74,7 +61,7 @@ export function AnthropicOAuthPanel({
             toast.success('已生成 Claude 登录链接，请在新窗口完成授权')
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '生成登录链接失败'))
+            toast.error(apiErrorMessage(err, '生成登录链接失败'))
         },
     })
 
@@ -92,7 +79,7 @@ export function AnthropicOAuthPanel({
             toast.success('Claude 订阅账号已授权绑定')
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '完成授权失败，请检查粘贴的授权码或回调链接'))
+            toast.error(apiErrorMessage(err, '完成授权失败，请检查粘贴的授权码或回调链接'))
         },
     })
 
@@ -106,7 +93,7 @@ export function AnthropicOAuthPanel({
             toast.success('Claude 订阅凭据已校验并导入成功')
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '导入凭据失败'))
+            toast.error(apiErrorMessage(err, '导入凭据失败'))
         },
     })
 
@@ -117,7 +104,7 @@ export function AnthropicOAuthPanel({
             toast.success('Claude OAuth 令牌已刷新')
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '刷新令牌失败'))
+            toast.error(apiErrorMessage(err, '刷新令牌失败'))
         },
     })
 
@@ -133,7 +120,7 @@ export function AnthropicOAuthPanel({
             toast.success('已解绑 Claude 订阅账号')
         },
         onError: (err) => {
-            toast.error(getErrorMessage(err, '解绑失败'))
+            toast.error(apiErrorMessage(err, '解绑失败'))
         },
     })
 

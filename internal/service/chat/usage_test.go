@@ -72,12 +72,58 @@ func TestStreamUsageSnapshot(t *testing.T) {
 		require.NotNil(t, record.FirstTokenMs)
 		require.GreaterOrEqual(t, *record.FirstTokenMs, 1000)
 		require.GreaterOrEqual(t, record.LatencyMs, *record.FirstTokenMs)
+		require.Nil(t, record.OutputTokensPerSecond, "只有一次有效输出，不能用结束帧时间估算")
 		require.Equal(t, &cached, record.CachedTokens)
 		require.Nil(t, record.CacheWriteTokens)
 		require.Equal(t, 20, record.InputTokens)
 		require.Equal(t, 3, record.OutputTokens)
 	case <-time.After(3 * time.Second):
 		t.Fatal("missing usage log")
+	}
+}
+
+func TestStreamOutputSpeed(t *testing.T) {
+	usageFrame := domain.StreamDelta{Type: "event", Usage: &domain.TokenUsage{CompletionTokens: 111}}
+	text := domain.StreamDelta{Type: "content", Content: &domain.ContentPart{Text: "word"}}
+	native := domain.StreamDelta{Type: "event", HasOutput: true}
+	done := domain.StreamDelta{Type: "done"}
+	for _, tc := range []struct {
+		name     string
+		deltas   []domain.StreamDelta
+		measured bool
+	}{
+		{"usage before done", []domain.StreamDelta{native, native, usageFrame, done}, true},
+		{"usage at done", []domain.StreamDelta{text, text, {Type: "done", Usage: usageFrame.Usage}}, true},
+		{"heartbeat", []domain.StreamDelta{native, {Type: "event", EventType: "ping"}, usageFrame, done}, false},
+		{"estimated only", []domain.StreamDelta{text, text, done}, false},
+		{"early usage only", []domain.StreamDelta{usageFrame, text, text, done}, false},
+		{"failed", []domain.StreamDelta{text, text, usageFrame, {Type: "error"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			gw := gatewaymocks.NewMockGatewayService(ctrl)
+			usage := usagemocks.NewMockService(ctrl)
+			svc := NewService(gw, nil, usage, logger.NewNopLogger())
+			in := make(chan domain.StreamDelta, len(tc.deltas))
+			for _, d := range tc.deltas {
+				in <- d
+			}
+			close(in)
+			gw.EXPECT().ChatStream(gomock.Any(), gomock.Any()).Return((<-chan domain.StreamDelta)(in), "openai", nil)
+			var recorded *domain.UsageLog
+			usage.EXPECT().LogRequest(gomock.Any(), gomock.Any()).Do(func(_ context.Context, log *domain.UsageLog) { recorded = log })
+			out, _, err := svc.ChatStream(t.Context(), &domain.ChatRequest{Model: "test", Stream: true}, RequestMeta{UserID: 5, StartedAt: time.Now().Add(-time.Hour)})
+			require.NoError(t, err)
+			for range out {
+			}
+			require.NotNil(t, recorded)
+			if tc.measured {
+				require.NotNil(t, recorded.OutputTokensPerSecond)
+				require.Greater(t, *recorded.OutputTokensPerSecond, 1.0, "不应计入请求开始到首字之间的等待")
+			} else {
+				require.Nil(t, recorded.OutputTokensPerSecond)
+			}
+		})
 	}
 }
 
@@ -104,6 +150,7 @@ func TestStreamCancellationPreservesBufferedUsage(t *testing.T) {
 	select {
 	case log := <-recorded:
 		require.Equal(t, httpStatusClientClosed, log.StatusCode)
+		require.Nil(t, log.OutputTokensPerSecond)
 		require.Equal(t, 20, log.InputTokens)
 		require.Equal(t, 3, log.OutputTokens)
 	case <-time.After(3 * time.Second):

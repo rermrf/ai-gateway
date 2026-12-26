@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { ArrowUpRight, Save } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { loadBalanceApi, schedulingApi } from '@/api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -51,7 +51,7 @@ export function SchedulerSettings() {
             toast.success('策略组粘性设置已更新')
         },
         onError: (err: unknown) => {
-            toast.error((isAxiosError<{ msg: string }>(err) && err.response?.data?.msg) || '更新策略组失败')
+            toast.error(apiErrorMessage(err, '更新策略组失败'))
         },
     })
     const save = useMutation({
@@ -65,9 +65,7 @@ export function SchedulerSettings() {
             toast.success('粘性会话与调度设置已保存')
         },
         onError: (err: unknown) => {
-            toast.error(
-                (isAxiosError<{ msg: string }>(err) && err.response?.data?.msg) || '保存失败，请重试',
-            )
+            toast.error(apiErrorMessage(err, '保存失败，请重试'))
         },
     })
     if (settings.isLoading) return <LoadingState />

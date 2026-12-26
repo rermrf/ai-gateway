@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input, Select } from '@/components/ui/input'
+import { SearchInput, Select } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { ProviderGroup } from '@/types'
 
@@ -36,12 +36,8 @@ export function GroupPicker({ title, items, selected, onChange }: PickerProps) {
                         type="button"
                         size="mini"
                         variant="surface"
-                        onClick={() =>
-                            toggle(
-                                visible.map((i) => i.id),
-                                true,
-                            )
-                        }
+                        disabled={!visible.some(item => !chosen.has(item.id))}
+                        onClick={() => toggle(visible.map(item => item.id), true)}
                     >
                         全选当前
                     </Button>
@@ -49,22 +45,20 @@ export function GroupPicker({ title, items, selected, onChange }: PickerProps) {
                         type="button"
                         size="mini"
                         variant="ghost"
-                        onClick={() =>
-                            toggle(
-                                visible.map((i) => i.id),
-                                false,
-                            )
-                        }
+                        disabled={!visible.some(item => chosen.has(item.id))}
+                        onClick={() => toggle(visible.map(item => item.id), false)}
                     >
                         取消当前
                     </Button>
                 </div>
             </div>
-            {items.length > 6 && (
-                <Input
+            {(items.length > 6 || filter) && (
+                <SearchInput
                     compact
                     surface="window"
                     value={filter}
+                    onClear={() => setFilter('')}
+                    onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
                     placeholder={`搜索${title}`}
                     onChange={(e) => setFilter(e.target.value)}
                 />
@@ -74,12 +68,12 @@ export function GroupPicker({ title, items, selected, onChange }: PickerProps) {
                     <Checkbox
                         key={item.id}
                         ariaLabel={item.label}
-                        label={<span className="block truncate">{item.label}</span>}
+                        label={<span className="block truncate" title={item.label}>{item.label}</span>}
                         checked={chosen.has(item.id)}
                         onCheckedChange={(checked) => toggle([item.id], checked)}
                     />
                 ))}
-                {!visible.length && <p className="text-[12px] text-tx-2">暂无可选项</p>}
+                {!visible.length && <p className="text-[12px] text-tx-2">{filter ? '没有匹配项' : '暂无可选项'}</p>}
             </div>
         </section>
     )

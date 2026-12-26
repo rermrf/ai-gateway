@@ -158,6 +158,9 @@ type LinuxDoOAuthConfig struct {
 	RedirectURL  string `yaml:"redirectUrl"`
 }
 
+// DefaultCodexClientVersion 供模型目录查询和默认 User-Agent 共用。
+const DefaultCodexClientVersion = "0.179.0"
+
 // OpenAIOAuthConfig 包含上游 OpenAI ChatGPT 订阅 OAuth 配置。
 type OpenAIOAuthConfig struct {
 	Issuer        string        `yaml:"issuer"`
@@ -179,7 +182,7 @@ func defaultOpenAIOAuth() OpenAIOAuthConfig {
 		RedirectURI:   "http://localhost:1455/auth/callback",
 		Scopes:        "openid profile email offline_access",
 		CodexBaseURL:  "https://chatgpt.com/backend-api/codex",
-		ClientVersion: "0.104.0",
+		ClientVersion: DefaultCodexClientVersion,
 		Originator:    "codex_cli_rs",
 		RefreshBefore: 6 * time.Hour,
 		SessionTTL:    10 * time.Minute,

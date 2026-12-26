@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { ChevronLeft, ChevronRight, Globe2, LockKeyhole } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { providerGroupApi } from '@/api'
 import { GroupPicker } from '@/components/GroupPicker'
 import { Badge } from '@/components/ui/badge'
@@ -37,9 +37,7 @@ function useAccessSaved(onClose: () => void) {
 }
 
 function reportError(err: unknown) {
-    toast.error(
-        (isAxiosError<{ msg: string }>(err) && err.response?.data.msg) || '权限保存失败，请刷新重试',
-    )
+    toast.error(apiErrorMessage(err, '权限保存失败，请刷新重试'))
 }
 
 export function UserAccessDialog({ user, onClose }: { user: User; onClose: () => void }) {

@@ -492,9 +492,8 @@ export interface CreateModelRateRequest {
     enabled: boolean
 }
 
-export interface ModelWithPricing {
+interface CatalogUnitPrice {
     tiers?: RateTier[] | null
-    modelName: string
     promptPrice: number
     cacheReadPrice?: number | null
     cacheWrite5mPrice?: number | null
@@ -505,8 +504,8 @@ export interface ModelWithPricing {
 export interface CatalogModel {
     modelName: string
     actualModel?: string
-    basePrice?: Omit<ModelWithPricing, 'modelName'>
-    price?: Omit<ModelWithPricing, 'modelName'>
+    basePrice?: CatalogUnitPrice
+    price?: CatalogUnitPrice
 }
 
 export interface CatalogGroup {
@@ -535,22 +534,6 @@ export interface Wallet {
     userId: number
     balance: number
     updatedAt: string
-}
-
-export interface WalletTransaction {
-    id: number
-    walletId: number
-    type: string
-    amount: number
-    balanceBefore: number
-    balanceAfter: number
-    referenceId: string
-    description: string
-    createdAt: string
-}
-
-export interface TopUpRequest {
-    amount: number
 }
 
 // ========== Audit Logs ==========
@@ -612,6 +595,7 @@ export interface UsageLog {
     cachedTokens?: number
     cacheWriteTokens?: number
     firstTokenMs?: number
+    outputTokensPerSecond?: number
     isStream?: boolean
     errorMessage?: string
     model: string

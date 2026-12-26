@@ -8,6 +8,7 @@ import type { LiveMetrics, RuntimeSummary } from '@/api/monitoring'
 import { TrendSwitch, UsageSeries, type Metric } from '@/components/UsageTrend'
 import { sampledCacheRate, sampledTokens } from '@/lib/cacheUsage'
 import { Alert } from '@/components/ui/alert'
+import { MetricGrid } from '@/components/ui/metric-grid'
 import { Card } from '@/components/ui/card'
 import { count, date, percent, requestTotals } from '@/lib/monitoring'
 
@@ -35,17 +36,7 @@ export function RuntimeOverview({ summary, live, period }: { summary?: RuntimeSu
     const traces = '/admin/monitoring?view=traces&period=' + period
     return (
         <>
-            <div className="dashboard-metrics grid grid-cols-2 gap-3">
-                {cards.map(({ title, icon: Icon, value, note }) => (
-                    <Card key={title} className="min-w-0 p-3.5 sm:p-4">
-                        <div className="flex items-center justify-between text-[13px] text-tx-2">
-                            {title}<span className="rounded-[9px] bg-acc-soft p-1.5 text-acc"><Icon className="h-4 w-4" /></span>
-                        </div>
-                        <div className="my-1 break-all text-[25px] font-bold tabular-nums">{value}</div>
-                        <div className="text-xs text-tx-2">{note}</div>
-                    </Card>
-                ))}
-            </div>
+            <MetricGrid label="运行概览" items={cards} />
             {live && (live.rpm == null || live.inFlight == null) && <Alert variant="warn">调度存储暂不可用，部分实时数据缺失。</Alert>}
             {summary && (!summary.totals || !summary.trend) && <Alert variant="warn">Prometheus 暂时无法提供完整的时段数据。</Alert>}
             <Card className="space-y-4 p-4 sm:p-5">

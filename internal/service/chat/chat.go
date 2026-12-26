@@ -233,7 +233,8 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 		var tracked *domain.ResponseRef
 		recorded := false
 		reported := false
-		var lastOutput time.Time
+		var firstOutput, lastOutput time.Time
+		var reportedOutput int
 		defer func() {
 			if x != nil && tracked == nil && !req.Background {
 				observeUsage(ctx, log, reported)
@@ -271,11 +272,14 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				text := delta.Content != nil && (delta.Content.Text != "" || delta.Content.Thinking != "")
 				if delta.HasOutput || text || len(delta.ToolCalls) > 0 {
 					lastOutput = time.Now()
-				}
-				if log.FirstTokenMs == nil && !lastOutput.IsZero() {
-					first := int(time.Since(log.CreatedAt).Milliseconds())
-					log.FirstTokenMs = &first
-					x.First()
+					// 后续还有输出时，早期用量帧不能作为最终输出数。
+					reportedOutput = 0
+					if firstOutput.IsZero() {
+						firstOutput = lastOutput
+						first := int(firstOutput.Sub(log.CreatedAt).Milliseconds())
+						log.FirstTokenMs = &first
+						x.First()
+					}
 				}
 				if req.StoreResponse {
 					var err error
@@ -286,6 +290,7 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 				}
 				if delta.Usage != nil {
 					reported = true
+					reportedOutput = delta.Usage.CompletionTokens
 					setUsage(log, delta.Usage)
 					if !req.Background {
 						tracing.Tokens(ctx, log.InputTokens, log.OutputTokens)
@@ -294,8 +299,8 @@ func (s *service) ChatStream(ctx context.Context, req *domain.ChatRequest, meta 
 					log.OutputTokens++
 				}
 				// 普通流必须先持久化最终用量，再向下游交付结束事件。
-				if delta.Type == "done" && reported && !req.Background {
-					x.StreamSpeed(log.OutputTokens, lastOutput)
+				if delta.Type == "done" && !req.Background {
+					log.OutputTokensPerSecond = x.StreamSpeed(reportedOutput, lastOutput.Sub(firstOutput))
 				}
 				if delta.Type == "done" && tracked == nil {
 					recorded = true

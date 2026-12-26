@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { Plus, RefreshCw } from 'lucide-react'
 
 import { providerApi } from '@/api'
+import { invalidateModelLists, modelFailureText, modelLoadError, modelOrigin, subscriptionModelsApi } from '@/api/subscriptionModels'
+import type { ModelDirectory } from '@/api/subscriptionModels'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input, SearchInput } from '@/components/ui/input'
+import { formatDateTime } from '@/lib/oauthStatus'
 import type { CreateProviderRequest } from '@/types'
 
 interface ModelSelectorProps {
@@ -14,6 +18,22 @@ interface ModelSelectorProps {
     providerId?: number | null
     oauthConnected?: boolean
     onChange: (models: string[]) => void
+}
+
+interface ModelOptions {
+    ids: string[]
+    directory?: ModelDirectory
+}
+
+async function loadSubscription(id: number, signal: AbortSignal, refresh: boolean): Promise<ModelOptions> {
+    try {
+        const directory = await subscriptionModelsApi.load(id, refresh, signal)
+        return { directory, ids: directory.models?.map(model => model.id) ?? [] }
+    } catch (err) {
+        // 停用等未装载的渠道没有运行时目录，仍可用已保存的 OAuth 凭据独立探测。
+        if (signal.aborted || !isAxiosError(err) || err.response?.status !== 404) throw err
+        return { ids: await providerApi.fetchModelsById(id, signal, refresh) }
+    }
 }
 
 export function ModelSelector({
@@ -29,7 +49,8 @@ export function ModelSelector({
     const headerPolicy = isOAuth ? undefined : provider.headerPolicy
     const oauthBrand = type === 'anthropic' ? 'Claude' : 'ChatGPT'
     const [refresh, setRefresh] = useState(0)
-    const [available, setAvailable] = useState<string[]>([])
+    const client = useQueryClient()
+    const [{ ids: available, directory }, setOptions] = useState<ModelOptions>({ ids: [] })
     const [search, setSearch] = useState('')
     const [manual, setManual] = useState('')
     const [error, setError] = useState('')
@@ -51,21 +72,24 @@ export function ModelSelector({
         const timer = window.setTimeout(async () => {
             setFetching(true)
             try {
-                const ids =
-                    isOAuth && providerId
-                        ? await providerApi.fetchModelsById(providerId, signal, refresh > 0)
-                        : await providerApi.fetchModels(
-                              { type, baseURL, apiKey, headerPolicy, proxyMode, proxyURL },
-                              signal,
-                          )
+                let result: ModelOptions
+                if (isOAuth && providerId) {
+                    result = await loadSubscription(providerId, signal, refresh > 0)
+                } else {
+                    const ids = await providerApi.fetchModels(
+                        { type, baseURL, apiKey, headerPolicy, proxyMode, proxyURL },
+                        signal,
+                    )
+                    result = { ids }
+                }
                 if (!signal.aborted) {
-                    setAvailable(ids)
+                    setOptions(result)
                     setError('')
+                    if (result.directory) invalidateModelLists(client)
                 }
             } catch (err) {
                 if (signal.aborted) return
-                const message = isAxiosError<{ msg?: string }>(err) && err.response?.data?.msg
-                setError(message || '获取模型失败，请检查连接或手动添加模型')
+                setError(modelLoadError(err))
             } finally {
                 if (!signal.aborted) setFetching(false)
             }
@@ -74,13 +98,20 @@ export function ModelSelector({
             window.clearTimeout(timer)
             controller.abort()
         }
-    }, [ready, isOAuth, providerId, type, baseURL, apiKey, headerPolicy, proxyMode, proxyURL, pendingHeaders, refresh])
+    }, [client, ready, isOAuth, providerId, type, baseURL, apiKey, headerPolicy, proxyMode, proxyURL, pendingHeaders, refresh])
 
     const selected = new Set(models)
-    const options = [...new Set([...available, ...models])]
+    const discovered = new Set(available)
+    const options = [...new Set([
+        ...available, ...models, ...(directory?.fixed ?? []),
+        ...Object.keys(directory?.checks ?? {}), ...(directory?.candidates ?? []),
+    ])]
     const visible = options.filter((id) =>
         id.toLowerCase().includes(search.trim().toLowerCase()),
     )
+    // 预设和已被拒绝的模型不能随目录批量勾选。
+    const bulk = directory ? visible.filter(id => discovered.has(id) && directory.checks?.[id]?.available !== false) : visible
+    const failure = directory && modelFailureText(directory, type)
 
     const addManual = () => {
         const ids = manual
@@ -126,7 +157,7 @@ export function ModelSelector({
 
             <p
                 role="status"
-                className={`text-[12px] leading-relaxed ${error ? 'text-err' : 'text-tx-2'}`}
+                className={`text-[12px] leading-relaxed ${error ? 'text-err' : failure ? 'text-warn' : 'text-tx-2'}`}
             >
                 {pendingHeaders
                     ? '请补全或移除空白请求头，再获取模型'
@@ -134,11 +165,18 @@ export function ModelSelector({
                     ? notReadyHint
                     : loading
                       ? '正在获取供应商模型…'
-                      : error ||
+                      : error || failure ||
                         (available.length
                             ? `已探测到 ${available.length} 个模型，请勾选需要开放的模型`
                             : '供应商未返回模型列表，可直接手动添加')}
             </p>
+            {directory && (
+                <p className="text-[12px] leading-relaxed text-tx-2">
+                    使用已保存的连接配置。当前开放 {directory.effective?.length ?? 0} 个模型，预设不代表实际权限。
+                    {directory.syncedAt && ` 上次同步 ${formatDateTime(directory.syncedAt)}。`}
+                    {directory.retryAt && ` 可按需重试时间 ${formatDateTime(directory.retryAt)}。`}
+                </p>
+            )}
 
             {options.length > 0 && (
                 <>
@@ -148,7 +186,7 @@ export function ModelSelector({
                             compact
                             wrapperClassName="min-w-36 flex-1"
                             aria-label="搜索模型"
-                            placeholder="搜索已发现的模型…"
+                            placeholder="搜索模型 ID…"
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             onClear={() => setSearch('')}
@@ -160,10 +198,10 @@ export function ModelSelector({
                             type="button"
                             variant="surface"
                             size="sm"
-                            disabled={!visible.length}
-                            onClick={() => onChange([...new Set([...models, ...visible])])}
+                            disabled={!bulk.length}
+                            onClick={() => onChange([...new Set([...models, ...bulk])])}
                         >
-                            {search.trim() ? '全选结果' : '全选'}
+                            {directory ? '全选目录' : search.trim() ? '全选结果' : '全选'}
                         </Button>
                         <Button
                             type="button"
@@ -180,7 +218,7 @@ export function ModelSelector({
                         {visible.map((id) => (
                             <div
                                 key={id}
-                                className="flex items-center rounded-[8px] px-2 py-1.5 transition-colors hover:bg-surface-2"
+                                className="flex min-w-0 items-center gap-1 rounded-[8px] px-2 py-1.5 transition-colors hover:bg-surface-2"
                             >
                                 <Checkbox
                                     checked={selected.has(id)}
@@ -196,8 +234,13 @@ export function ModelSelector({
                                             {id}
                                         </span>
                                     }
-                                    className="w-full"
+                                    className="min-w-0 flex-1"
                                 />
+                                {directory && (directory.checks?.[id]
+                                    ? <Badge variant={directory.checks[id].available ? 'ok' : 'err'}>
+                                        {directory.checks[id].available ? '已验证' : '上游已拒绝'}
+                                    </Badge>
+                                    : <Badge>{modelOrigin(directory, id, discovered.has(id))}</Badge>)}
                             </div>
                         ))}
                         {!visible.length && (

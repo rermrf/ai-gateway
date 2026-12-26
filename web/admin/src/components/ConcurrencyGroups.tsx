@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { apiErrorMessage } from '@/api/client'
 import { schedulingApi } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label'
 import type { ConcurrencyGroup, Provider } from '@/types'
 
 function showError(err: unknown) {
-    toast.error((isAxiosError<{ msg?: string }>(err) && err.response?.data.msg) || '并发组操作失败，请重试')
+    toast.error(apiErrorMessage(err, '并发组操作失败，请重试'))
 }
 
 export function ConcurrencyGroups({ providers }: { providers: Provider[] }) {

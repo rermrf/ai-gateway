@@ -43,10 +43,7 @@ import type {
     CatalogPrice,
     ModelRate,
     CreateModelRateRequest,
-    Wallet,
     WalletSummary,
-    WalletTransaction,
-    ModelWithPricing,
     ModelCatalog,
 } from '@/types'
 
@@ -74,16 +71,6 @@ export const modelApi = {
             signal,
             timeout: 15000,
         })
-        return res.data.data
-    },
-
-    listAvailable: async (): Promise<string[]> => {
-        const res = await apiClient.get<ApiResponse<string[]>>('/user/models')
-        return res.data.data
-    },
-
-    listWithPricing: async (): Promise<ModelWithPricing[]> => {
-        const res = await apiClient.get<ApiResponse<ModelWithPricing[]>>('/user/models-with-pricing')
         return res.data.data
     },
 }
@@ -128,20 +115,8 @@ export const userApi = {
         await apiClient.delete(`/user/api-keys/${id}`)
     },
 
-    getWallet: async (): Promise<Wallet> => {
-        const res = await apiClient.get<ApiResponse<Wallet>>('/user/wallet')
-        return res.data.data
-    },
-
     getWalletSummary: async (): Promise<WalletSummary> => {
         const res = await apiClient.get<ApiResponse<WalletSummary>>('/user/wallet/summary')
-        return res.data.data
-    },
-
-    getTransactions: async (page = 1, size = 20): Promise<{ data: WalletTransaction[]; total: number }> => {
-        const res = await apiClient.get<ApiResponse<{ data: WalletTransaction[]; total: number }>>(
-            `/user/wallet/transactions?page=${page}&size=${size}`,
-        )
         return res.data.data
     },
 
@@ -274,11 +249,6 @@ export const providerApi = {
 
     list: async (): Promise<Provider[]> => {
         const res = await apiClient.get<ApiResponse<Provider[]>>('/admin/providers')
-        return res.data.data
-    },
-
-    get: async (id: number): Promise<Provider> => {
-        const res = await apiClient.get<ApiResponse<Provider>>(`/admin/providers/${id}`)
         return res.data.data
     },
 

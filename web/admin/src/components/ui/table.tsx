@@ -19,7 +19,7 @@ const TableHeader = React.forwardRef<
     HTMLTableSectionElement,
     React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
-    <thead ref={ref} className={cn('[&_tr]:border-b [&_tr]:border-line', className)} {...props} />
+    <thead ref={ref} className={cn('bg-surface-2 [&_tr]:border-b [&_tr]:border-line', className)} {...props} />
 ))
 TableHeader.displayName = 'TableHeader'
 
@@ -35,21 +35,6 @@ const TableBody = React.forwardRef<
 ))
 TableBody.displayName = 'TableBody'
 
-const TableFooter = React.forwardRef<
-    HTMLTableSectionElement,
-    React.HTMLAttributes<HTMLTableSectionElement>
->(({ className, ...props }, ref) => (
-    <tfoot
-        ref={ref}
-        className={cn(
-            'border-t border-line bg-surface-2/60 font-medium [&>tr]:last:border-b-0',
-            className,
-        )}
-        {...props}
-    />
-))
-TableFooter.displayName = 'TableFooter'
-
 const TableRow = React.forwardRef<
     HTMLTableRowElement,
     React.HTMLAttributes<HTMLTableRowElement>
@@ -57,7 +42,7 @@ const TableRow = React.forwardRef<
     <tr
         ref={ref}
         className={cn(
-            'border-b border-line transition-colors duration-fast hover:bg-surface-2/75 data-[state=selected]:bg-acc-soft',
+            'border-b border-line transition-colors duration-fast hover:bg-acc/[0.035] focus-within:bg-acc/[0.05] data-[state=selected]:bg-acc-soft',
             className,
         )}
         {...props}
@@ -72,7 +57,7 @@ const TableHead = React.forwardRef<
     <th
         ref={ref}
         className={cn(
-            'h-10 px-4 text-left align-middle text-[12px] font-medium text-tx-3 whitespace-nowrap [&:has([role=checkbox])]:pr-0',
+            'h-10 px-4 text-left align-middle text-[12px] font-semibold text-tx-2 whitespace-nowrap [&:has([role=checkbox])]:pr-0',
             className,
         )}
         {...props}
@@ -95,25 +80,4 @@ const TableCell = React.forwardRef<
 ))
 TableCell.displayName = 'TableCell'
 
-const TableCaption = React.forwardRef<
-    HTMLTableCaptionElement,
-    React.HTMLAttributes<HTMLTableCaptionElement>
->(({ className, ...props }, ref) => (
-    <caption
-        ref={ref}
-        className={cn('mt-3 text-[12px] text-tx-3', className)}
-        {...props}
-    />
-))
-TableCaption.displayName = 'TableCaption'
-
-export {
-    Table,
-    TableHeader,
-    TableBody,
-    TableFooter,
-    TableHead,
-    TableRow,
-    TableCell,
-    TableCaption,
-}
+export { Table, TableHeader, TableBody, TableRow, TableHead, TableCell }

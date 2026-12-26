@@ -1,7 +1,7 @@
-import axios from 'axios'
+import axios, { isAxiosError } from 'axios'
 
 const apiClient = axios.create({
-    baseURL: '/api', // Base URL changed to /api to cover /auth, /user, and /admin
+    baseURL: '/api',
     timeout: 10000,
     headers: {
         'Content-Type': 'application/json',
@@ -32,6 +32,17 @@ apiClient.interceptors.response.use(
         return Promise.reject(error)
     }
 )
+
+// 管理端返回 msg，部分中间件使用 error。不要将代理响应、请求对象或原始异常渲染到界面。
+export function apiErrorMessage(error: unknown, fallback: string) {
+    if (!isAxiosError<{ msg?: unknown; error?: unknown }>(error)) return fallback
+    const response = error.response
+    const { msg, error: reason } = response?.data ?? {}
+    if (typeof msg === 'string' && msg.trim()) return msg
+    if (typeof reason === 'string' && reason.trim()) return reason
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') return `${fallback}（请求超时）`
+    return response ? `${fallback}（HTTP ${response.status}）` : fallback
+}
 
 export default apiClient
 

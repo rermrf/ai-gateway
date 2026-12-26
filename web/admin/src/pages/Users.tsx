@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { Coins, Lock, Pencil, Trash2, Users as UsersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { adminUserApi, schedulingApi } from '@/api'
 import { ConcurrencyField, ConcurrencyMeter, ConcurrencyNotice } from '@/components/RequestConcurrency'
 import { UserAccessDialog } from '@/components/GroupAccess'
-import apiClient from '@/api/client'
+import apiClient, { apiErrorMessage } from '@/api/client'
 import type { ApiResponse, User, Wallet } from '@/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog'
 import { EmptyState, LoadError, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
@@ -84,10 +85,7 @@ export function Users() {
             toast.success('用户信息已更新')
         },
         onError: (error: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(error)
-                ? error.response?.data?.error || error.response?.data?.msg
-                : undefined
-            toast.error(msg || '更新用户信息失败')
+            toast.error(apiErrorMessage(error, '更新用户信息失败'))
         },
     })
 
@@ -115,10 +113,7 @@ export function Users() {
             toast.success('充值成功，用户余额已更新')
         },
         onError: (error: unknown) => {
-            const msg = isAxiosError<{ error?: string; msg?: string }>(error)
-                ? error.response?.data?.error || error.response?.data?.msg
-                : undefined
-            toast.error(msg || '充值失败，请检查金额后重试')
+            toast.error(apiErrorMessage(error, '充值失败，请检查金额后重试'))
         },
     })
 
@@ -130,7 +125,7 @@ export function Users() {
 
     const handleEditSubmit = (e: React.FormEvent) => {
         e.preventDefault()
-        if (!editingUser) return
+        if (!editingUser || updateMutation.isPending) return
         updateMutation.mutate({
             id: editingUser.id,
             role: editForm.role,
@@ -141,7 +136,7 @@ export function Users() {
 
     const handleTopUpSubmit = (e: React.FormEvent) => {
         e.preventDefault()
-        if (!topUpUser) return
+        if (!topUpUser || topUpMutation.isPending) return
         const amount = parseFloat(topUpAmount)
         if (!Number.isFinite(amount) || amount <= 0) {
             toast.error('请输入有效的正数金额')
@@ -172,7 +167,9 @@ export function Users() {
     }, [users, search, statusFilter])
 
     const parsedTopUp = parseFloat(topUpAmount)
-    const validTopUp = Number.isFinite(parsedTopUp) && parsedTopUp > 0
+    const validTopUp = Number.isFinite(parsedTopUp) && parsedTopUp >= 0.01
+
+    const { listRef, rows: pageRows, pagination } = useListPage(filtered, [search, statusFilter])
 
     return (
         <div className="space-y-4">
@@ -182,7 +179,7 @@ export function Users() {
             />
 
             <ConcurrencyNotice loads={loads.data} failed={loads.isError} />
-            <Card className="overflow-hidden">
+            <Card ref={listRef} className="scroll-mt-4 overflow-hidden">
                 <div className="list-toolbar">
                     <SegmentedControl
                         ariaLabel="按用户状态筛选"
@@ -218,6 +215,7 @@ export function Users() {
                     <EmptyState
                         icon={<UsersIcon className="h-5 w-5" />}
                         title={users.length ? '没有匹配的用户' : '暂无平台用户'}
+                        action={!!users.length && <Button variant="light" onClick={() => { setSearch(''); setStatusFilter('all') }}>清除筛选</Button>}
                     />
                 ) : (
                     <Table className="responsive-table users-table whitespace-nowrap">
@@ -234,7 +232,7 @@ export function Users() {
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {filtered.map((u) => {
+                            {pageRows.map((u) => {
                                 const st = statusMeta[u.status] ?? {
                                     label: u.status,
                                     variant: 'neutral' as const,
@@ -346,6 +344,7 @@ export function Users() {
                         </TableBody>
                     </Table>
                 )}
+                <Pagination {...pagination} />
             </Card>
 
             {grantUser && <UserAccessDialog user={grantUser} onClose={() => setGrantUser(null)} />}
@@ -438,7 +437,7 @@ export function Users() {
                             form="top-up-form"
                             disabled={topUpMutation.isPending || !validTopUp}
                         >
-                            {topUpMutation.isPending ? '充值中…' : '确认充值'}
+                            {topUpMutation.isPending ? '充值中…' : validTopUp ? `确认充值 $${parsedTopUp.toFixed(2)}` : '确认充值'}
                         </Button>
                     </>
                 }
@@ -471,6 +470,7 @@ export function Users() {
                         </Label>
                         <Input
                             id="topup-amount"
+                            data-initial-focus
                             type="number"
                             className="font-mono text-[15px]"
                             step="0.01"
@@ -487,6 +487,7 @@ export function Users() {
                                 key={preset}
                                 type="button"
                                 size="sm"
+                                aria-pressed={Number(topUpAmount) === Number(preset)}
                                 variant={Number(topUpAmount) === Number(preset) ? 'light' : 'plain'}
                                 onClick={() => setTopUpAmount(preset)}
                             >

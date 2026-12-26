@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { modelFailureText, sourceNames, subscriptionModelsApi, type ModelDirectory } from '@/api/subscriptionModels'
+import { apiErrorMessage } from '@/api/client'
+import { invalidateModelLists, modelFailureText, modelLoadError, modelOrigin, sourceNames, subscriptionModelsApi } from '@/api/subscriptionModels'
+import type { ModelDirectory, SubscriptionChannel } from '@/api/subscriptionModels'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -12,13 +13,8 @@ import { Dialog } from '@/components/ui/dialog'
 import { Input, SearchInput } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { formatDateTime } from '@/lib/oauthStatus'
-import type { Provider } from '@/types'
 
-function errorMessage(error: unknown, fallback: string) {
-    return isAxiosError<{ msg?: string }>(error) && error.response?.data?.msg || fallback
-}
-
-export function SubscriptionModelsDialog({ provider, onClose }: { provider: Provider; onClose: () => void }) {
+export function SubscriptionModelsDialog({ provider, onClose }: { provider: SubscriptionChannel; onClose: () => void }) {
     const { id, name } = provider
     const client = useQueryClient()
     const [search, setSearch] = useState('')
@@ -32,7 +28,7 @@ export function SubscriptionModelsDialog({ provider, onClose }: { provider: Prov
         queryKey,
         queryFn: async ({ signal }) => {
             const value = await subscriptionModelsApi.load(id, false, signal)
-            void client.invalidateQueries({ queryKey: ['subscription-models', 'list'] })
+            invalidateModelLists(client)
             return value
         },
         refetchOnWindowFocus: false, retry: false, gcTime: 0,
@@ -46,11 +42,10 @@ export function SubscriptionModelsDialog({ provider, onClose }: { provider: Prov
         mutationFn: () => subscriptionModelsApi.load(id, true),
         onSuccess: (value: ModelDirectory) => {
             client.setQueryData(queryKey, value)
-            void client.invalidateQueries({ queryKey: ['subscription-models', 'list'] })
-            for (const key of ['key-editor-models', 'available-models']) void client.invalidateQueries({ queryKey: [key] })
+            invalidateModelLists(client)
             if (!value.failure) toast.success('已同步 ' + (value.models?.length ?? 0) + ' 个模型')
         },
-        onError: err => toast.error(errorMessage(err, '同步失败，保留上次结果')),
+        onError: err => toast.error(modelLoadError(err)),
     })
     const save = useMutation({
         mutationFn: (models: string[]) => subscriptionModelsApi.save(id, models),
@@ -61,12 +56,12 @@ export function SubscriptionModelsDialog({ provider, onClose }: { provider: Prov
             invalidate()
             toast.success('模型设置已保存')
         },
-        onError: err => toast.error(errorMessage(err, '模型设置保存失败，请重试')),
+        onError: err => toast.error(apiErrorMessage(err, '模型设置保存失败，请重试')),
     })
     const test = useMutation({
         mutationFn: (model: string) => subscriptionModelsApi.test(id, model),
         onSuccess: () => toast.success('验证成功，未更改开放范围'),
-        onError: err => toast.error(errorMessage(err, '验证失败，请稍后重试')),
+        onError: err => toast.error(apiErrorMessage(err, '验证失败，请稍后重试')),
         onSettled: () => {
             setConfirm('')
             invalidate()
@@ -107,17 +102,20 @@ export function SubscriptionModelsDialog({ provider, onClose }: { provider: Prov
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-tx-2">
                     {data && <Badge variant="accent">{sourceNames[data.source]}</Badge>}
-                    {data && <span>当前开放 {data.effective?.length ?? 0} 个</span>}
+                    {data && <span>
+                        {upstream.size && (data.failure || data.source === 'snapshot') ? '快照' : '已发现'} {upstream.size} 个
+                        {' · '}当前开放 {data.effective?.length ?? 0} 个
+                    </span>}
                     {data?.syncedAt && <span>上次同步 {formatDateTime(data.syncedAt)}</span>}
                 </div>
                 <Button variant="light" size="sm" disabled={busy || !!confirm}
                     onClick={() => refresh.mutate()}><RefreshCw className={busy ? 'animate-spin' : undefined} />刷新模型</Button>
             </div>
             {directory.isLoading && <p className="py-8 text-center text-tx-2">正在读取模型目录…</p>}
-            {directory.isError && <p role="alert" className="text-err">模型目录读取失败，请检查渠道是否已启用并完成授权。</p>}
+            {directory.isError && <p role="alert" className="text-err">{modelLoadError(directory.error)}</p>}
             {data && <>
                 {data.failure && <div role="status" className="rounded-xl bg-warn-soft p-3 leading-relaxed text-warn">
-                    {modelFailureText(data)}{data.retryAt && ' 可按需重试时间 ' + formatDateTime(data.retryAt)}
+                    {modelFailureText(data, provider.type)}{data.retryAt && ' 可按需重试时间 ' + formatDateTime(data.retryAt)}
                 </div>}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <SegmentedControl ariaLabel="开放方式" size="sm" value={dynamic ? 'dynamic' : 'fixed'}
@@ -143,7 +141,7 @@ export function SubscriptionModelsDialog({ provider, onClose }: { provider: Prov
                         const model = upstream.get(key)
                         const check = data.checks?.[key]
                         const isChecked = dynamic ? !!data.effective?.includes(key) : checked.includes(key)
-                        const origin = model ? (data.failure || data.source === 'snapshot' ? '快照' : '已发现') : data.candidates?.includes(key) ? '预设' : '手动'
+                        const origin = modelOrigin(data, key, !!model)
                         return <div key={key} className="py-2.5">
                             <div className="flex items-center gap-2">
                                 <Checkbox ariaLabel={'开放 ' + key} checked={isChecked} disabled={busy}

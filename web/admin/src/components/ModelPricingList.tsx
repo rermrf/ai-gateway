@@ -9,6 +9,8 @@ import {
     ModelMemberships,
     ModelName,
 } from '@/components/ModelGroups'
+import { Pagination } from '@/components/ui/pagination'
+import { useListPage } from '@/lib/useListPage'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardTitle } from '@/components/ui/card'
@@ -178,9 +180,10 @@ function PriceRow({ row, view }: { row: ModelRow; view: CatalogView }) {
 
 export function ModelPricingList() {
     const view = useModelCatalog('user')
+    const { listRef, rows: pageRows, pagination } = useListPage(view.matching, [view.search, view.selected?.id])
     const activeGroup = view.selected ?? (view.groups.length === 1 ? view.groups[0] : undefined)
     return (
-        <Card className="min-w-0 overflow-hidden [container-type:inline-size]">
+        <Card ref={listRef} className="min-w-0 scroll-mt-4 overflow-hidden [container-type:inline-size]">
             <div className="space-y-4 px-5 pb-3 pt-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -240,10 +243,11 @@ export function ModelPricingList() {
                         </div>
                     </div>
                     <ul key={view.selected?.id ?? 0} className="divide-y divide-line">
-                        {view.matching.map((row) => (
+                        {pageRows.map((row) => (
                             <PriceRow key={row.name} row={row} view={view} />
                         ))}
                     </ul>
+                    <Pagination {...pagination} />
                 </>
             )}
         </Card>

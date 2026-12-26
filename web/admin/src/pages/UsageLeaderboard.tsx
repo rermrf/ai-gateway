@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { Trophy } from 'lucide-react'
+import { RefreshCw, Trophy } from 'lucide-react'
 
 import { adminApiKeyApi, adminUserApi } from '@/api'
 import { leaderboard, sortLabels, type UsageEntry } from '@/api/channelUsage'
@@ -10,9 +10,10 @@ import { Select } from '@/components/ui/input'
 import { cacheRate } from '@/lib/cacheUsage'
 import { percent } from '@/lib/monitoring'
 import { billedUSD } from '@/lib/pricing'
+import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
-import { EmptyState, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, LoadingState, Monogram, PageHeader } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented'
 import {
     Table,
@@ -35,12 +36,18 @@ export function UsageLeaderboard() {
     const [params, setParams] = useSearchParams()
     const selected = params.get('dimension') ?? ''
     const dimension = Object.hasOwn(dimensionLabels, selected) ? selected : 'user_id'
-    const [sort, setSort] = useState('requests')
+    const selectedSort = params.get('sort') ?? ''
+    const sort = Object.hasOwn(sortLabels, selectedSort) ? selectedSort : 'requests'
+    const days = ['1', '7', '30', '90'].find(v => v === params.get('days')) ?? '30'
+    const limit = ['5', '10', '20', '50'].find(v => v === params.get('limit')) ?? '10'
     const [channel, setChannel] = useState<UsageEntry | null>(null)
-    const [days, setDays] = useState<'1' | '7' | '30' | '90'>('30')
-    const [limit, setLimit] = useState<'5' | '10' | '20' | '50'>('10')
+    const change = (key: string, value: string) => {
+        const next = new URLSearchParams(params)
+        next.set(key, value)
+        setParams(next, { replace: true })
+    }
 
-    const { data = [], isLoading, isError } = useQuery({
+    const { data = [], isLoading, isError, isFetching, refetch } = useQuery({
         queryKey: ['usage-leaderboard', dimension, days, limit, sort],
         queryFn: ({ signal }) => leaderboard({ dimension, days, limit, sort }, signal),
     })
@@ -128,68 +135,39 @@ export function UsageLeaderboard() {
     return (
         <div className="space-y-4">
             <PageHeader
-                title="使用量排行榜"
+                title="用量排行"
+                actions={<Button variant="surface" onClick={() => refetch()} disabled={isFetching}>
+                    <RefreshCw className={isFetching ? 'animate-spin' : undefined} />刷新
+                </Button>}
                 description="点击渠道名称查看用量明细。Token 占比按当前榜单内各项的总和计算。"
             />
 
-            <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex items-center gap-2">
-                        <span className="shrink-0 text-[12.5px] font-medium text-tx-2">维度</span>
-                        <SegmentedControl
-                            size="sm" ariaLabel="统计维度"
-                            value={dimension}
-                            onChange={dimension => setParams({ dimension }, { replace: true })}
-                            options={Object.entries(dimensionLabels).map(([value, label]) => ({ value, label: value === 'client_ip' ? 'IP' : label }))}
-                        />
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <span className="text-[12.5px] font-medium text-tx-2">周期</span>
-                        <SegmentedControl
-                            ariaLabel="时间范围"
-                            value={days}
-                            onChange={setDays}
-                            options={[
-                                { value: '1', label: '24h' },
-                                { value: '7', label: '7 天' },
-                                { value: '30', label: '30 天' },
-                                { value: '90', label: '90 天' },
-                            ]}
-                        />
-                    </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[12.5px] font-medium text-tx-2">排序</span>
-                    <div className="w-32">
-                        <Select compact aria-label="排序指标" value={sort} onChange={event => setSort(event.target.value)}>
-                            {Object.entries(sortLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                        </Select>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <span className="text-[12.5px] font-medium text-tx-2">数量</span>
-                        <SegmentedControl
-                            size="sm"
-                            ariaLabel="显示条数"
-                            value={limit}
-                            onChange={setLimit}
-                            options={[
-                                { value: '5', label: 'Top 5' },
-                                { value: '10', label: 'Top 10' },
-                                { value: '20', label: 'Top 20' },
-                                { value: '50', label: 'Top 50' },
-                            ]}
-                        />
-                    </div>
-                </div>
-            </Card>
-
             <Card className="overflow-hidden">
+                <div className="list-toolbar">
+                    <SegmentedControl size="sm" ariaLabel="统计维度" value={dimension} onChange={v => change('dimension', v)}
+                        options={Object.entries(dimensionLabels).map(([value, label]) => ({ value, label: value === 'client_ip' ? 'IP' : label }))} />
+                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+                        <SegmentedControl ariaLabel="时间范围" size="sm" className="col-span-2 max-sm:w-full max-sm:[&>button]:flex-1"
+                            value={days} onChange={v => change('days', v)} options={[
+                                { value: '1', label: '24h' }, { value: '7', label: '7 天' },
+                                { value: '30', label: '30 天' }, { value: '90', label: '90 天' },
+                            ]} />
+                        <div className="sm:w-32">
+                            <Select compact aria-label="排序指标" value={sort} onChange={event => change('sort', event.target.value)}>
+                                {Object.entries(sortLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </Select>
+                        </div>
+                        <div className="sm:w-24">
+                            <Select compact aria-label="显示条数" value={limit} onChange={event => change('limit', event.target.value)}>
+                                {[5, 10, 20, 50].map(value => <option key={value} value={value}>Top {value}</option>)}
+                            </Select>
+                        </div>
+                    </div>
+                </div>
                 {isLoading ? (
                     <LoadingState />
                 ) : isError ? (
-                    <div className="py-12 text-center text-[13px] text-err">
-                        排行榜数据加载失败，请稍后重试
-                    </div>
+                    <LoadError label="排行榜" retry={() => refetch()} />
                 ) : data.length === 0 ? (
                     <EmptyState
                         icon={<Trophy className="h-5 w-5" />}
