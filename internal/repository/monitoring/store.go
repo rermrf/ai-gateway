@@ -44,11 +44,20 @@ func New(cfg *config.Config, db *dao.MonitoringDAO) *Store {
 	}
 }
 
-var errUnavailable = errors.New("monitoring source unavailable")
+// 对上层只暴露错误类别，不暴露内部地址、查询参数或响应正文。
+var (
+	ErrDisabled    = errors.New("monitoring source not configured")
+	ErrTimeout     = errors.New("monitoring query timed out")
+	ErrConnect     = errors.New("monitoring connection failed")
+	errUnavailable = errors.New("monitoring source unavailable")
+)
 
 func (s *Store) get(ctx context.Context, base, path string, params url.Values, out any) error {
 	body, err := s.read(ctx, base, path, params, "application/json")
-	if err != nil || json.Unmarshal(body, out) != nil {
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(body, out) != nil {
 		return errUnavailable
 	}
 	return nil
@@ -58,7 +67,7 @@ var errMissing = errors.New("monitoring record not found")
 
 func (s *Store) read(ctx context.Context, base, path string, params url.Values, accept string) ([]byte, error) {
 	if base == "" {
-		return nil, errUnavailable
+		return nil, ErrDisabled
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil || req.URL.User != nil || req.URL.RawQuery != "" || req.URL.Fragment != "" {
@@ -68,17 +77,26 @@ func (s *Store) read(ctx context.Context, base, path string, params url.Values, 
 	req.Header.Set("Accept", accept)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, errUnavailable
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrTimeout
+		}
+		return nil, ErrConnect
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errMissing
+	}
+	if resp.StatusCode == http.StatusGatewayTimeout || resp.StatusCode == http.StatusRequestTimeout {
+		return nil, ErrTimeout
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, errUnavailable
 	}
 	const limit = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, ErrTimeout
+	}
 	if err != nil || len(body) > limit {
 		return nil, errUnavailable
 	}
@@ -131,7 +149,10 @@ func (s *Store) samples(ctx context.Context, w Window, expr string, interval, by
 			Result     []series
 		}
 	}
-	if err := s.get(ctx, s.prom, path, params, &res); err != nil || res.Status != "success" || res.Data.ResultType != kind {
+	if err := s.get(ctx, s.prom, path, params, &res); err != nil {
+		return nil, err
+	}
+	if res.Status != "success" || res.Data.ResultType != kind {
 		return nil, errUnavailable
 	}
 	var out []Sample
@@ -267,7 +288,10 @@ func (s *Store) Events(ctx context.Context, w Window, id int64, refresh bool) ([
 			Result []struct{ Values [][]json.RawMessage }
 		}
 	}
-	if err := s.get(ctx, s.loki, "/loki/api/v1/query_range", params, &res); err != nil || res.Status != "success" {
+	if err := s.get(ctx, s.loki, "/loki/api/v1/query_range", params, &res); err != nil {
+		return nil, err
+	}
+	if res.Status != "success" {
 		return nil, errUnavailable
 	}
 	out := []Event{}

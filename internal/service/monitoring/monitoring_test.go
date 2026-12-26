@@ -118,3 +118,35 @@ func TestAlertHistoryDoesNotInventRecovery(t *testing.T) {
 	require.True(t, events[1].Clipped)
 	require.False(t, events[0].Clipped)
 }
+
+func TestSummaryDistinguishesDisabledAndEmptyFromFailures(t *testing.T) {
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/query":
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+		case "/api/v1/query_range":
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+		case "/slow/api/v1/query", "/slow/api/v1/query_range":
+			http.Error(w, "private upstream details", http.StatusGatewayTimeout)
+		case "/partial/api/v1/query":
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+		default:
+			http.Error(w, "private upstream details", http.StatusServiceUnavailable)
+		}
+	}))
+	defer testServer.Close()
+	for _, tc := range []struct {
+		path, issue   string
+		totals, trend bool
+	}{
+		{"", "disabled", false, false}, {testServer.URL, "", true, true},
+		{testServer.URL + "/slow", "timeout", false, false}, {testServer.URL + "/partial", "unavailable", true, false},
+	} {
+		s := NewService(nil, nil, store.New(&config.Config{Monitoring: config.MonitoringConfig{PrometheusURL: tc.path}}, nil), nil, logger.NewNopLogger())
+		got, err := s.Summary(t.Context(), "15m")
+		require.NoError(t, err)
+		require.Equal(t, tc.issue, got.MetricsIssue)
+		require.Equal(t, tc.totals, got.Totals != nil)
+		require.Equal(t, tc.trend, got.Trend != nil)
+	}
+}

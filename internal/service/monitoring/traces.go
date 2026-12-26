@@ -11,11 +11,13 @@ import (
 )
 
 type Traces struct {
+	Disabled  bool               `json:"disabled,omitempty"`
 	Available bool               `json:"available"`
 	Rows      []store.Generation `json:"rows"`
 }
 
 type TraceDetail struct {
+	Disabled  bool            `json:"disabled,omitempty"`
 	Available bool            `json:"available"`
 	Timeline  *store.Timeline `json:"timeline"`
 }
@@ -38,7 +40,7 @@ func (s *Service) Traces(ctx context.Context, period, execution, filter, bucketE
 		return Traces{}, err
 	}
 	s.report(ctx, "tempo", err)
-	return Traces{Available: err == nil, Rows: rows}, ctx.Err()
+	return Traces{Disabled: errors.Is(err, store.ErrDisabled), Available: err == nil, Rows: rows}, ctx.Err()
 }
 
 func (s *Service) Trace(ctx context.Context, id, execution string) (TraceDetail, error) {
@@ -47,5 +49,5 @@ func (s *Service) Trace(ctx context.Context, id, execution string) (TraceDetail,
 		return TraceDetail{}, err
 	}
 	s.report(ctx, "tempo", err)
-	return TraceDetail{Available: err == nil, Timeline: timeline}, ctx.Err()
+	return TraceDetail{Disabled: errors.Is(err, store.ErrDisabled), Available: err == nil, Timeline: timeline}, ctx.Err()
 }

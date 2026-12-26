@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Bell, CheckCircle2, Clock, ListChecks } from 'lucide-react'
 
 import type { AlertRecord, AlertReport, AlertRule } from '@/api/monitoring'
+import { MetricsNotice } from '@/components/monitoring/MetricsNotice'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
@@ -80,7 +81,7 @@ function RuleList({ rules }: { rules: AlertRule[] }) {
 export function AlertCenter({ data, period }: { data: AlertReport; period: string }) {
     const [tab, setTab] = useState('active')
     const [search, setSearch] = useState('')
-    if (!data.active || !data.rules) return <Alert variant="warn">无法读取 Prometheus 告警规则，请检查服务连接。</Alert>
+    if (!data.active || !data.rules) return <MetricsNotice issue={data.metricsIssue} />
     if (!data.rules.length) return <Alert variant="warn">未找到网关告警规则，请检查 Prometheus 的规则文件。</Alert>
     const active = data.active.filter(a => a.state === 'firing')
     const pending = data.active.filter(a => a.state === 'pending')

@@ -9,11 +9,12 @@ import (
 )
 
 type Alerts struct {
-	Rules       []store.Rule  `json:"rules"`
-	Active      []store.Alert `json:"active"`
-	Resolved    []store.Alert `json:"resolved"`
-	StepSeconds int           `json:"stepSeconds"`
-	AsOf        time.Time     `json:"asOf"`
+	MetricsIssue string        `json:"metricsIssue,omitempty"`
+	Rules        []store.Rule  `json:"rules"`
+	Active       []store.Alert `json:"active"`
+	Resolved     []store.Alert `json:"resolved"`
+	StepSeconds  int           `json:"stepSeconds"`
+	AsOf         time.Time     `json:"asOf"`
 }
 
 func (s *Service) Alerts(ctx context.Context, period string) (Alerts, error) {
@@ -35,6 +36,7 @@ func (s *Service) Alerts(ctx context.Context, period string) (Alerts, error) {
 		rules, active, e := s.store.Rules(ctx)
 		s.report(ctx, "prometheus_rules", e)
 		out.Rules, out.Active = rules, active
+		out.MetricsIssue = metricsIssue(e)
 	}()
 	history, err := s.store.FiringHistory(ctx, w)
 	s.report(ctx, "prometheus_alerts", err)

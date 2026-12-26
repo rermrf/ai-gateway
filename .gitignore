@@ -33,4 +33,10 @@ vendor/
 # 临时文件
 tmp/
 temp/
-/data/billing/
+/data/
+/.dev-data/
+
+# Local deployment state
+/backups/
+/.gateway-*
+/deploy.env*

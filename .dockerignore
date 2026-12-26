@@ -12,5 +12,11 @@ config/config.yaml
 **/*.log
 bin
 data
+.dev-data
 ai-gateway
 main
+
+.archify
+backups
+.gateway-*
+deploy.env*

@@ -1,0 +1,105 @@
+services:
+  ai-gateway:
+    image: &gateway ${AI_GATEWAY_IMAGE:-rermrf/ai-gateway:latest}
+    restart: unless-stopped
+    user: "10001:10001"
+    stop_grace_period: 60s
+    ports: ["${BIND_ADDR:-127.0.0.1}:${PORT:-8081}:8081"]
+    volumes:
+      - ./data/app:/app/data
+      - ./data/keys/app:/run/keys:ro
+    environment:
+      - AIGW_KEYS_DIR=/run/keys
+      - AIGW_PROFILE=${COMPOSE_PROFILES:-}
+      - LOG_LEVEL
+      - OPENAI_OAUTH_CLIENT_VERSION
+      - UPSTREAM_PROXY_URL
+      - UPSTREAM_NO_PROXY
+      - LINUXDO_ENABLED
+      - LINUXDO_CLIENT_ID
+      - LINUXDO_CLIENT_SECRET
+      - LINUXDO_REDIRECT_URL
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  # 首次生成随机密钥，后续复用。正常完成后自动退出。
+  init:
+    image: *gateway
+    command: ["/app/init.sh"]
+    healthcheck: {disable: true}
+    network_mode: none
+    volumes: ["./data:/state"]
+    environment: ["AIGW_PROFILE=${COMPOSE_PROFILES:-}"]
+
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    depends_on: &ready {init: {condition: service_completed_successfully}}
+    volumes: ["./data/mysql:/var/lib/mysql", "./data/keys/mysql:/run/keys:ro"]
+    environment:
+      MYSQL_DATABASE: ai_gateway
+      MYSQL_USER: ai_gateway
+      MYSQL_PASSWORD_FILE: /run/keys/password
+      MYSQL_ROOT_PASSWORD_FILE: /run/keys/root
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD=$$(cat /run/keys/password) mysql -h127.0.0.1 -uai_gateway ai_gateway -e "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    depends_on: *ready
+    volumes: ["./data/redis:/data", "./data/keys/redis:/run/keys:ro"]
+    command: ["redis-server", "/run/keys/redis.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH=$$(cat /run/keys/password) redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 可选：在同目录 .env 写入 COMPOSE_PROFILES=monitoring
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    command: ["--config.file=/settings/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=15d"]
+    volumes: ["./data/monitoring/config:/settings:ro", "./data/monitoring/prometheus:/prometheus"]
+
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    command: ["-config.file=/settings/loki.yml"]
+    volumes: ["./data/monitoring/config:/settings:ro", "./data/monitoring/loki:/loki"]
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    command: ["-config.file=/settings/tempo.yml"]
+    volumes: ["./data/monitoring/config:/settings:ro", "./data/monitoring/tempo:/var/tempo"]
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/keys/password
+      GF_PATHS_PROVISIONING: /settings/grafana/provisioning
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./data/keys/grafana:/run/keys:ro
+      - ./data/monitoring/grafana:/var/lib/grafana
+      - ./data/monitoring/config:/settings:ro
+      - ./data/monitoring/config/grafana/dashboards:/var/lib/grafana/dashboards:ro

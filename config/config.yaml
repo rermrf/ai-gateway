@@ -1,177 +1,33 @@
-# AI 网关配置
+# 宿主机开发专用：make dev-deps && make dev-run。仅保留与内置默认值不同的设置。
+# Docker 部署只需根目录 compose.yaml，不要将这个文件挂入容器。
+http:
+  addr: ":8081"
+  # firstTokenTimeout / streamIdleTimeout 留空时使用所选渠道的超时。
 
-# 本机开发时仅监听回环地址。Compose 通过 METRICS_ADDR 覆盖，留空可关闭。
+mysql:
+  port: 13306
+redis:
+  addr: "127.0.0.1:16379"
+proxy:
+  noProxy: "localhost,127.0.0.1"
+rateLimit:
+  rate: 60
+
+# 开发机上的采集端口只监听回环，容器通过 host.docker.internal 访问。
 metricsAddr: "127.0.0.1:9091"
-# 管理员后台从内网读取监控数据。渠道清单为空时可自动识别启用的渠道（最多 64 个）。
 monitoring:
   prometheusURL: "http://127.0.0.1:9090"
   lokiURL: "http://127.0.0.1:3100"
-  # OrbStack 的容器域名，查询端口仅供内网访问。
-  tempoURL: "http://ai-gateway-tempo-1.orb.local:3200"
+  tempoURL: "http://127.0.0.1:3200"
   discoverChannels: true
-# 模型始终按白名单采集。非空渠道白名单优先于自动识别。
-metricsModels: []
-metricsChannels: []
-
-# OTLP/HTTP。地址留空关闭追踪。仅在可信入口和上游之间开启 traceparent 传播。
 tracing:
   endpoint: "http://127.0.0.1:4318/v1/traces"
-  sampleRatio: 1 # 本机调试全采样，生产环境按流量调低
-  trustIncoming: false
-  propagateUpstream: false
-
-# 应用程序设置
-app:
-  name: "ai-gateway"
-  env: "development"
-
-# 日志
+  sampleRatio: 1
 log:
-  # 仅向 Loki 导出白名单事件。留空关闭导出，不影响控制台输出。
   endpoint: "http://127.0.0.1:3100/otlp/v1/logs"
-  level: "info"
-  format: "console"
 
-# HTTP 服务器
-http:
-  addr: ":8081"
-  readTimeout: 30s
-  writeTimeout: 120s
-  # 首次输出和后续空闲时间默认分别使用所选渠道的 timeoutMs，设置正值可单独覆盖。
-  firstTokenTimeout: 0s
-  streamIdleTimeout: 0s
-  sseHeartbeat: 15s
-
-# 上游出站全局代理（支持 http / https / socks5 / socks5h，管理后台修改后将持久化到数据库并覆盖此初始值）
-proxy:
-  enabled: false
-  url: ""
-  noProxy: "localhost,127.0.0.1"
-
-# 周期任务的调度参数
-jobs:
-  responsePoll:
-    enabled: true
-    interval: 5s
-    timeout: 25s
-    runOnStart: true
-  responseCleanup:
-    enabled: true
-    interval: 1h
-    timeout: 5m
-    runOnStart: false
-  providerOAuthRefresh:
-    enabled: true
-    interval: 5m
-    timeout: 1m
-    runOnStart: true
-
-# Responses 任务领取、上游查询和已结束记录的保留策略
-responses:
-  batchSize: 16
-  leaseDuration: 30s
-  queryTimeout: 15s
-  retention: 720h
-
-# MySQL 数据库（必填）
-# 所有供应商、路由规则和负载均衡配置都存储在数据库中
-# 敏感信息建议通过环境变量设置：
-#   export DB_HOST="your-host"
-#   export DB_PASSWORD="your-password"
-#   export JWT_SECRET="your-jwt-secret"
-mysql:
-  host: "127.0.0.1"
-  port: 13306
-  user: "root"
-  password: "root"  # 建议使用环境变量 DB_PASSWORD
-  database: "ai_gateway"
-  charset: "utf8mb4"
-  maxIdle: 10
-  maxOpen: 100
-
-# 身份验证
 auth:
-  enabled: true
-  # 注意：API Keys 现在在数据库中管理，使用 Admin API 或直接操作数据库
-  # 上游供应商 OAuth 凭据加密密钥（可选，建议通过环境变量 PROVIDER_ENCRYPTION_KEY 设置）
-  encryptionKey: ""
-  # OpenAI ChatGPT 订阅 OAuth 配置（留空使用内置默认值）
-  openaiOAuth:
-    issuer: "https://auth.openai.com"
-    clientId: "app_EMoamEEZ73f0CkXaXp7hrann"
-    redirectUri: "http://localhost:1455/auth/callback"
-    scopes: "openid profile email offline_access"
-    codexBaseUrl: "https://chatgpt.com/backend-api/codex"
-    # 省略 clientVersion 使用内置版本；可通过 OPENAI_OAUTH_CLIENT_VERSION 覆盖。
-    originator: "codex_cli_rs"
-    # userAgent 留空时自动按 originator/clientVersion 生成标准 Codex CLI 标识
-    userAgent: ""
-    refreshBefore: 6h
-    sessionTtl: 10m
-  # Anthropic Claude 订阅 OAuth 配置（留空使用内置默认值）
-  anthropicOAuth:
-    authorizeUrl: "https://claude.ai/oauth/authorize"
-    tokenUrl: "https://console.anthropic.com/v1/oauth/token"
-    clientId: "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-    redirectUri: "https://console.anthropic.com/oauth/code/callback"
-    scopes: "org:create_api_key user:profile user:inference"
-    apiBaseUrl: "https://api.anthropic.com"
-    oauthBeta: "oauth-2025-04-20,claude-code-20250219"
-    userAgent: "claude-cli/2.1.0 (external, cli)"
-    stainlessLang: "js"
-    stainlessPackageVersion: "0.55.1"
-    stainlessRuntime: "node"
-    stainlessRuntimeVersion: "v22.14.0"
-    stainlessOs: "MacOS"
-    stainlessArch: "arm64"
-    stainlessRetryCount: "0"
-    stainlessTimeout: "600"
-    injectClaudeCodeSystem: true
-    convertedCacheTTL: "5m" # 仅跨协议请求自动添加缓存断点，可选 off / 5m / 1h
-    refreshBefore: 45m
-    sessionTtl: 10m
-  # LinuxDo OAuth2 登录配置
   linuxdo:
-    enabled: false  # 设为 true 启用
-    clientId: ""    # 建议使用环境变量 LINUXDO_CLIENT_ID
-    clientSecret: "" # 建议使用环境变量 LINUXDO_CLIENT_SECRET
     redirectUrl: "http://localhost:8081/api/oauth/linuxdo/callback"
-
-# ========================================
-# 注意：供应商、路由和负载均衡现在在 MySQL 中管理
-# 使用 Admin API 或 SQL 进行配置：
-# - INSERT INTO providers (name, type, api_key, base_url, is_default, enabled)
-# - INSERT INTO routing_rules (rule_type, pattern, provider_name, priority, enabled)
-# - INSERT INTO load_balance_groups (name, model_pattern, strategy, enabled)
-# - INSERT INTO load_balance_members (group_id, provider_name, weight, priority)
-# ========================================
-
-# Redis 配置 (可选，启用限流时必填)
-redis:
-  addr: "localhost:16379"
-  password: ""
-  db: 0
-
-# 限流配置 (需要 Redis)
-rateLimit:
-  enabled: false # 默认关闭，修改为 true 以启用
-  rate: 60       # 窗口内允许请求数
-  window: 1m     # 窗口大小 (1m, 1h 等)
-
-# 用户、密钥、分组及渠道的并发上限在后台设置，concurrency.enabled 控制是否执行
-scheduler:
-  sticky:
-    enabled: true
-    ttl: 30m
-    maxLifetime: 2h # 0 关闭绝对时长限制
-    scope: session # session / thread / api_key
-    mode: soft
-    prefix: false
-    promptCacheKey: false
-    apiKeyFallback: false
-  concurrency:
-    enabled: true
-    leaseTTL: 60s
-    renewInterval: 20s
-  redis:
-    operationTimeout: 100ms
+# 供应商订阅、调度和任务默认值见 config/{config,scheduler,jobs}.go。
+# 仅在需要调整时添加对应的 YAML 配置；敏感字段通过进程环境变量传入。

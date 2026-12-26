@@ -34,15 +34,15 @@ COPY --from=frontend-builder /app/web/admin/dist ./web/admin/dist
 
 # Supply credentials at runtime. Never package the developer's config or .env.
 COPY deploy/config.docker.yaml ./config/config.yaml
-COPY deploy/compose.prod.yaml ./compose.yaml
-COPY deploy/init-compose.sh ./
+COPY --chmod=755 deploy/init.sh ./init.sh
 
-# Optional monitoring stack, exported only by init-monitoring.sh.
-COPY deploy/compose.monitoring.yaml deploy/init-monitoring.sh ./
+# Single-file Compose uses these assets to populate a shared config volume.
 COPY deploy/monitoring/prometheus.yml deploy/monitoring/ai-gateway-rules.yml deploy/monitoring/loki.yml deploy/monitoring/tempo.yml ./monitoring/
 COPY deploy/monitoring/grafana/ ./monitoring/grafana/
 
 EXPOSE 8081
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=6 \
+    CMD wget -q -T 3 -O /dev/null http://127.0.0.1:8081/health/ready || exit 1
 
 # Default command
 CMD ["./ai-gateway", "--config=./config/config.yaml"]

@@ -3,6 +3,7 @@ package monitoring
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -52,6 +53,7 @@ type Capacity struct {
 }
 
 type Overview struct {
+	MetricsIssue     string    `json:"metricsIssue,omitempty"`
 	Channels         []Channel `json:"channels"`
 	AsOf             time.Time `json:"asOf"`
 	MetricsAvailable bool      `json:"metricsAvailable"`
@@ -78,7 +80,7 @@ func window(period string) (store.Window, error) {
 }
 
 func (s *Service) report(ctx context.Context, source string, err error) {
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !errors.Is(err, store.ErrDisabled) && ctx.Err() == nil {
 		s.log.Warn("monitoring query failed", logger.String("source", source), logger.Error(err))
 	}
 }
@@ -117,6 +119,7 @@ func (s *Service) Overview(ctx context.Context, period string) (Overview, error)
 		var e error
 		samples, e = s.store.Quality(readCtx, w, 0)
 		out.MetricsAvailable = e == nil
+		out.MetricsIssue = metricsIssue(e)
 		s.report(ctx, "prometheus", e)
 	}()
 	wg.Wait()
@@ -190,12 +193,14 @@ type Point struct {
 }
 
 type Detail struct {
-	Trend       []Point                 `json:"trend"`
-	Attempts    []store.Event           `json:"attempts"`
-	Refreshes   []store.Event           `json:"refreshes"`
-	Requests    []domain.ChannelRequest `json:"requests"`
-	Quota       *gateway.AccountQuota   `json:"quota,omitempty"`
-	MonitorOnly bool                    `json:"monitorOnly"`
+	MetricsIssue string                  `json:"metricsIssue,omitempty"`
+	LogsDisabled bool                    `json:"logsDisabled,omitempty"`
+	Trend        []Point                 `json:"trend"`
+	Attempts     []store.Event           `json:"attempts"`
+	Refreshes    []store.Event           `json:"refreshes"`
+	Requests     []domain.ChannelRequest `json:"requests"`
+	Quota        *gateway.AccountQuota   `json:"quota,omitempty"`
+	MonitorOnly  bool                    `json:"monitorOnly"`
 }
 
 func (s *Service) Detail(ctx context.Context, id int64, period string) (Detail, error) {
@@ -220,6 +225,7 @@ func (s *Service) Detail(ctx context.Context, id int64, period string) (Detail, 
 	}
 	run("prometheus", func() error {
 		samples, e := s.store.Quality(readCtx, w, id)
+		out.MetricsIssue = metricsIssue(e)
 		if e != nil {
 			return e
 		}
@@ -229,6 +235,7 @@ func (s *Service) Detail(ctx context.Context, id int64, period string) (Detail, 
 	run("loki", func() error {
 		var e error
 		out.Attempts, e = s.store.Events(readCtx, w, id, false)
+		out.LogsDisabled = errors.Is(e, store.ErrDisabled)
 		return e
 	})
 	if p.IsOAuth() {
@@ -265,4 +272,19 @@ func (s *Service) Detail(ctx context.Context, id int64, period string) (Detail, 
 	})
 	wg.Wait()
 	return out, ctx.Err()
+}
+
+func metricsIssue(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, store.ErrDisabled):
+		return "disabled"
+	case errors.Is(err, store.ErrTimeout):
+		return "timeout"
+	case errors.Is(err, store.ErrConnect):
+		return "connection"
+	default:
+		return "unavailable"
+	}
 }

@@ -133,7 +133,7 @@ function TraceDialog({ id, execution, close }: { id: string; execution: string; 
             headerExtra={<Button size="iconSm" variant="plain" aria-label="刷新链路" onClick={() => result.refetch()}>
                 <RefreshCw className={result.isFetching ? 'animate-spin' : ''} />
             </Button>}>
-            {result.isLoading ? <LoadingState /> : !result.data?.available ?
+            {result.isLoading ? <LoadingState /> : result.data?.disabled ? <Alert>未启用 Tempo 链路追踪。</Alert> : !result.data?.available ?
                 <Alert variant="warn">链路服务暂不可用，请检查 Tempo 查询地址。</Alert> :
                 result.data.timeline ? <Waterfall row={result.data.timeline} /> :
                     <EmptyState icon={<GitBranch />} title="暂未找到这条请求链路" description="可能仍在写入、未采样或已超过保留期。可稍后刷新，或按执行 ID 查询审计日志。"
@@ -199,7 +199,7 @@ export function TraceExplorer({ data, period, loading }: { data?: TraceList; per
                         正在查看截至 {date(bucket * 1000)} 的趋势时间段 <button onClick={reset} className="ml-2 text-acc">查看整个时段</button>
                     </div>}
                 </div>
-                {loading ? <LoadingState /> : !data?.available ? <Alert variant="warn">无法查询链路，请检查 Tempo 连接或缩短查询时段。</Alert> :
+                {loading ? <LoadingState /> : data?.disabled ? <Alert>未启用 Tempo 链路追踪。</Alert> : !data?.available ? <Alert variant="warn">无法查询链路，请检查 Tempo 连接或缩短查询时段。</Alert> :
                     !data.rows?.length ? <EmptyState icon={<GitBranch />} title="没有匹配的链路" description="新请求进入搜索可能需要约 30 秒。可尝试直接输入追踪 ID。" /> : (
                         <Table className="responsive-table metric-table whitespace-nowrap tabular-nums">
                             <TableHeader><TableRow>

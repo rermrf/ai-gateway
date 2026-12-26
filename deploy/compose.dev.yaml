@@ -1,0 +1,13 @@
+# 本机 Go 调试只开放回环端口。以独立目录作为 --project-directory，隔离 ./data。
+services:
+  mysql:
+    ports: ["127.0.0.1:13306:3306"]
+  redis:
+    ports: ["127.0.0.1:16379:6379"]
+  prometheus:
+    command: ["--config.file=/dev-config/prometheus-host.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=15d"]
+    volumes: ["../deploy/monitoring:/dev-config:ro"]
+  loki:
+    ports: ["127.0.0.1:3100:3100"]
+  tempo:
+    ports: ["127.0.0.1:3200:3200", "127.0.0.1:4318:4318"]

@@ -66,7 +66,10 @@ func (s *Store) Rules(ctx context.Context) ([]Rule, []Alert, error) {
 		}
 	}
 	params := url.Values{"type": {"alert"}, "rule_group[]": {"ai-gateway"}}
-	if err := s.get(ctx, s.prom, "/api/v1/rules", params, &res); err != nil || res.Status != "success" {
+	if err := s.get(ctx, s.prom, "/api/v1/rules", params, &res); err != nil {
+		return nil, nil, err
+	}
+	if res.Status != "success" {
 		return nil, nil, errUnavailable
 	}
 	rules := []Rule{}
@@ -121,7 +124,10 @@ func (s *Store) FiringHistory(ctx context.Context, w Window) ([]FiringSeries, er
 			}
 		}
 	}
-	if err := s.get(ctx, s.prom, "/api/v1/query_range", params, &res); err != nil || res.Status != "success" || res.Data.ResultType != "matrix" {
+	if err := s.get(ctx, s.prom, "/api/v1/query_range", params, &res); err != nil {
+		return nil, err
+	}
+	if res.Status != "success" || res.Data.ResultType != "matrix" {
 		return nil, errUnavailable
 	}
 	var series []FiringSeries

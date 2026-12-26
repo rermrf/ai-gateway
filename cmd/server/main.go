@@ -22,73 +22,11 @@ func main() {
 	configPath := flag.String("config", "", "配置文件路径")
 	flag.Parse()
 
-	// 加载配置
-	var cfg *config.Config
-	var err error
-
-	if *configPath != "" {
-		cfg, err = config.Load(*configPath)
-		if err != nil {
-			panic("failed to load config: " + err.Error())
-		}
-	} else {
-		// 使用默认配置
-		cfg = config.DefaultConfig()
-
-		// 从环境变量配置默认 provider
-		// 如果没有配置文件，可以通过环境变量快速启动
-		if apiKey := os.Getenv("OPENAI_API_KEY"); apiKey != "" {
-			baseURL := os.Getenv("OPENAI_BASE_URL")
-			if baseURL == "" {
-				baseURL = "https://api.openai.com/v1"
-			}
-			cfg.Providers = append(cfg.Providers, config.ProviderConfig{
-				Name:    "openai",
-				Type:    "openai",
-				APIKey:  apiKey,
-				BaseURL: baseURL,
-				Default: true,
-			})
-		}
-
-		if apiKey := os.Getenv("ANTHROPIC_API_KEY"); apiKey != "" {
-			baseURL := os.Getenv("ANTHROPIC_BASE_URL")
-			if baseURL == "" {
-				baseURL = "https://api.anthropic.com"
-			}
-			cfg.Providers = append(cfg.Providers, config.ProviderConfig{
-				Name:    "anthropic",
-				Type:    "anthropic",
-				APIKey:  apiKey,
-				BaseURL: baseURL,
-				Default: true,
-			})
-		}
-
-		// HTTP 服务器配置
-		if addr := os.Getenv("HTTP_ADDR"); addr != "" {
-			cfg.HTTP.Addr = addr
-		}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		panic("failed to load config: " + err.Error())
 	}
 
-	if endpoint, ok := os.LookupEnv("MONITORING_PROMETHEUS_URL"); ok {
-		cfg.Monitoring.PrometheusURL = endpoint
-	}
-	if endpoint, ok := os.LookupEnv("MONITORING_TEMPO_URL"); ok {
-		cfg.Monitoring.TempoURL = endpoint
-	}
-	if endpoint, ok := os.LookupEnv("MONITORING_LOKI_URL"); ok {
-		cfg.Monitoring.LokiURL = endpoint
-	}
-	if addr, ok := os.LookupEnv("METRICS_ADDR"); ok {
-		cfg.MetricsAddr = addr
-	}
-	if endpoint, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"); ok {
-		cfg.Tracing.Endpoint = endpoint
-	}
-	if endpoint, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"); ok {
-		cfg.Log.Endpoint = endpoint
-	}
 	app, err := ioc.InitApp(cfg)
 	if err != nil {
 		panic("failed to init app: " + err.Error())

@@ -38,7 +38,7 @@
 
 仪表盘通过 `GET /api/admin/dashboard/trend` 获取平台分时用量。[GetGlobalTrend](../internal/service/usage/usage.go) 按请求时间查询 MySQL 已入库记录，支持最近 1 小时、24 小时和 7 天。空时段的请求数和 Token 数为零，无有效缓存样本时命中率留空。延迟结算的请求归入原请求时段。
 
-[模板](template.md#L1695)提到了 Prometheus 和 OpenTelemetry。仓库的 [Go 依赖](../go.mod)、HTTP 路由和 [Compose](../docker-compose.yml) 中没有发现对应的完整采集、导出、看板或告警配置。
+[模板](template.md#L1695)提到了 Prometheus 和 OpenTelemetry。仓库的 [Go 依赖](../go.mod)、HTTP 路由和 [Compose](../compose.yaml) 中没有发现对应的完整采集、导出、看板或告警配置。
 
 ## 3. 第一批改动建议
 
@@ -152,7 +152,7 @@
 
 1. 自动迁移部署由 GORM 更新表结构。手工管理的库在 029 之后依次执行一次 [030_observability.sql](../scripts/mysql/030_observability.sql)、[031_trace_links.sql](../scripts/mysql/031_trace_links.sql) 和 [032_monitoring.sql](../scripts/mysql/032_monitoring.sql)。两种方式择一，旧记录中已截断的 ID 无法还原。
 2. 使用仓库的 `--config=./config/config.yaml` 时，指标端点为 `http://127.0.0.1:9091/metrics`。在 macOS OrbStack 上先执行 `make dev-deps`，让容器内的 Prometheus 抓取 `host.docker.internal:9091`。不传配置文件时监听默认关闭。环境变量 `METRICS_ADDR` 优先，显式设空可关闭监听和积压快照任务。独立监听器无应用层鉴权，只允许可信网络访问。
-3. Compose 示例默认在容器内监听 `:9090`，未发布到宿主机。使用内置抓取配置时保持该地址。首次启动前通过环境变量设置 `GF_SECURITY_ADMIN_PASSWORD`，执行 `docker compose --profile monitoring up -d --build`。Grafana 管理员为 `admin`，已有数据卷沿用原密码。Prometheus 保留 15 天数据，每 15 秒抓取及评估一次。
+3. Compose 示例默认在容器内监听 `:9090`，未发布到宿主机。使用内置抓取配置时保持该地址。在 `.env` 中设置 `COMPOSE_PROFILES=monitoring`，执行 `docker compose up -d --wait`。Grafana 管理员为 `admin`，首次密码由 `init` 生成，已有数据卷沿用原密码。Prometheus 保留 15 天数据，每 15 秒抓取及评估一次。
 4. 在 [Targets](http://127.0.0.1:9090/targets) 检查 `ai-gateway:9090`，确认 `up{job="ai-gateway"}` 为 1。检查 `aigw_snapshot_available` 的 billing、responses、spool 三个来源。无请求时生成和用量序列可能尚未创建。
 5. 查看 [Grafana 运行监控](http://127.0.0.1:3000/d/ai-gateway) 和 [Prometheus 告警](http://127.0.0.1:9090/alerts)。看板由仓库中的 [JSON](../deploy/monitoring/grafana/dashboards/ai-gateway.json) 自动加载。阈值供试运行，按实际流量调整。未接入 Alertmanager，不会主动发送消息。
 
@@ -242,7 +242,7 @@ tracing:
 
 ### 启动与验证
 
-在仓库根目录执行 `make dev-deps`，按原方式在宿主机启动或重启 Go 网关。网关直接通过 OTLP/HTTP 发送日志和追踪，宿主机进程无需挂载日志目录或开放 Docker 套接字。后端不读取 Compose 的 `.env`，手动启动时请使用 `--config=./config/config.yaml` 或在命令行设置环境变量。
+在仓库根目录执行 `make dev-deps`，通过 `make dev-run` 在宿主机启动或重启 Go 网关。网关直接通过 OTLP/HTTP 发送日志和追踪，宿主机进程无需挂载日志目录或开放 Docker 套接字。后端不读取 Compose 的 `.env`，手动启动时请使用 `--config=./config/config.yaml` 或在命令行设置环境变量。
 
 | 信号 | 宿主机开发配置 | Compose 内网地址 | 覆盖环境变量 |
 | --- | --- | --- | --- |
@@ -329,7 +329,7 @@ curl -si http://127.0.0.1:8081/v1/models | grep -Ei '^(HTTP/|X-(Trace|Request|Ex
 
 ### 请求链路
 
-本机 OrbStack 示例将 `monitoring.tempoURL` 设为 `http://ai-gateway-tempo-1.orb.local:3200`，Compose 内使用 `http://tempo:3200`。更换 Compose 项目名或容器运行环境时，可用 `MONITORING_TEMPO_URL` 指定后端能直连的 Tempo 查询地址，显式设空可关闭查询。追踪导出使用独立的 OTLP 地址，默认指向 4318 端口。修改配置后重启 Go 进程。
+本机 OrbStack 示例将 `monitoring.tempoURL` 设为 `http://127.0.0.1:3200`，Compose 内使用 `http://tempo:3200`。更换 Compose 项目名或容器运行环境时，可用 `MONITORING_TEMPO_URL` 指定后端能直连的 Tempo 查询地址，显式设空可关闭查询。追踪导出使用独立的 OTLP 地址，默认指向 4318 端口。修改配置后重启 Go 进程。
 
 1. 点击「运行总览」中的柱形查看该时间段，或在「请求链路」筛选失败、多次尝试和生成耗时至少 5 秒的请求。每次最多显示 50 条采样记录。列表还包含后台提交，采样范围和统计时间与请求量趋势可能不同。
 2. 执行 ID 使用响应头 `X-Execution-ID`，在所选时段内搜索。追踪 ID 使用 `X-Trace-ID`，可直接查详情。新请求进入搜索列表可能需要约 30 秒。未采样、导出失败或超过保留期时无法还原。示例 Tempo 保留 7 天。

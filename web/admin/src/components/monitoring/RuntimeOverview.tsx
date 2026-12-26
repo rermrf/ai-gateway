@@ -7,6 +7,7 @@ import { CartesianGrid, Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxi
 import type { LiveMetrics, RuntimeSummary } from '@/api/monitoring'
 import { TrendSwitch, UsageSeries, type Metric } from '@/components/UsageTrend'
 import { sampledCacheRate, sampledTokens } from '@/lib/cacheUsage'
+import { MetricsNotice } from '@/components/monitoring/MetricsNotice'
 import { Alert } from '@/components/ui/alert'
 import { MetricGrid } from '@/components/ui/metric-grid'
 import { Card } from '@/components/ui/card'
@@ -31,15 +32,16 @@ export function RuntimeOverview({ summary, live, period }: { summary?: RuntimeSu
         { title: '最终成功率', icon: CheckCircle2, value: percent(sum.rate), note: '所选时段 · 失败 ' + count(sum.failed) + ' 次' },
         { title: '缓存命中率', icon: HardDrive, value: percent(rate), note: rate == null ? '暂无有效缓存样本' : '所选时段 · 读取 ' + count(summary?.totals?.cache_read) },
     ]
+    const disabled = summary?.metricsIssue === 'disabled'
     const rows = summary?.trend?.map(({ at, stats }) => ({ at, ...requestTotals(stats) }))
     const minutes = (summary?.stepSeconds ?? 0) / 60
     const traces = '/admin/monitoring?view=traces&period=' + period
     return (
         <>
-            <MetricGrid label="运行概览" items={cards} />
+            <MetricGrid label="运行概览" items={disabled ? [cards[0], cards[2]] : cards} />
             {live && (live.rpm == null || live.inFlight == null) && <Alert variant="warn">调度存储暂不可用，部分实时数据缺失。</Alert>}
-            {summary && (!summary.totals || !summary.trend) && <Alert variant="warn">Prometheus 暂时无法提供完整的时段数据。</Alert>}
-            <Card className="space-y-4 p-4 sm:p-5">
+            {summary && (!summary.totals || !summary.trend) && <MetricsNotice issue={summary.metricsIssue} />}
+            {!disabled && <Card className="space-y-4 p-4 sm:p-5">
                 <TrendSwitch value={metric} onChange={setMetric} />
                 {metric !== 'requests' ? (
                     <div className="-mx-3 flex h-72 flex-col">
@@ -77,7 +79,7 @@ export function RuntimeOverview({ summary, live, period }: { summary?: RuntimeSu
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>
-                    ) : <p className="py-14 text-center text-sm text-tx-2">暂无趋势样本</p>}
+                    ) : <p className="py-14 text-center text-sm text-tx-2">{summary?.totals && !Object.keys(summary.totals).length ? '暂无采样数据。首次启动请等待两轮采集（约 30 秒），若仍为空请检查抓取目标。' : '所选时段暂无请求趋势样本'}</p>}
                 </>}
                 <div className="grid grid-cols-2 gap-2 border-t border-line pt-4 sm:grid-cols-4">
                     {['failed', 'cancelled', 'rejected', 'incomplete'].map((key, i) => (
@@ -92,11 +94,11 @@ export function RuntimeOverview({ summary, live, period }: { summary?: RuntimeSu
                         <Link className="inline-flex items-center gap-1 hover:underline" key={to} to={to}>{label}<ArrowRight className="h-3.5 w-3.5" /></Link>
                     ))}
                 </div>
-            </Card>
-            <p className="text-xs leading-relaxed text-tx-2">
+            </Card>}
+            {disabled ? <p className="text-xs text-tx-2">实时请求数和并发仍可用。历史用量请查看<Link className="text-acc" to="/admin/audit-logs">审计日志</Link>。</p> : <p className="text-xs leading-relaxed text-tx-2">
                 实时数据每 10 秒刷新{live && '，最近更新于 ' + date(live.asOf)}。词元仅统计上游报告的用量。请求量按在线生成结束时间估算，重试不重复计数。
                 缓存命中率按有效输入 Token 加权，未上报缓存的请求不参与计算。成功率仅计入成功与失败。其他结果包含取消、拒绝、未完成和已受理。横线表示没有有效样本。
-            </p>
+            </p>}
         </>
     )
 }

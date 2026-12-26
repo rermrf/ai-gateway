@@ -2,8 +2,6 @@
 package config
 
 import (
-	"fmt"
-	"math"
 	"os"
 	"time"
 
@@ -249,246 +247,31 @@ type AuthConfig struct {
 	// 注意：API Keys 现在在数据库中管理，不再从配置文件读取
 }
 
-// Load 从 YAML 文件读取配置。
+// Load 是所有启动方式的配置入口。未指定文件时直接使用默认值和环境变量。
 func Load(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+	cfg := DefaultConfig()
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		// 旧 YAML 未配置 Redis 时保持关闭，避免隐式连接本机实例。
+		cfg.Redis.Addr = ""
+		if err := yaml.Unmarshal(data, cfg); err != nil {
+			return nil, err
+		}
+	} else {
+		loadEnvProviders(cfg)
+	}
+	if err := applyCompose(cfg); err != nil {
 		return nil, err
 	}
-
-	// 先设置默认值再覆盖 YAML，保留显式的 enabled: false。
-	cfg := Config{
-		Scheduler: DefaultScheduler(),
-		Jobs:      defaultJobs(),
-		Responses: defaultResponses(),
-		Auth: AuthConfig{
-			OpenAIOAuth:    defaultOpenAIOAuth(),
-			AnthropicOAuth: defaultAnthropicOAuth(),
-		},
-	}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := overrideFromEnv(cfg); err != nil {
 		return nil, err
 	}
-
-	switch cfg.Auth.AnthropicOAuth.ConvertedCacheTTL {
-	case "off", "5m", "1h":
-	default:
-		return nil, fmt.Errorf("auth.anthropicOAuth.convertedCacheTTL must be off, 5m or 1h")
-	}
-	if err := cfg.Scheduler.validate(); err != nil {
+	cfg.normalize()
+	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	if err := cfg.validateJobs(); err != nil {
-		return nil, err
-	}
-	for name, price := range cfg.ResponsesToolPrices {
-		switch name {
-		case "web_search_call", "file_search_call", "image_generation_call", "code_interpreter_call", "mcp_call":
-		default:
-			return nil, fmt.Errorf("unknown Responses tool price %q", name)
-		}
-		if price < 0 || price >= 1e12 || math.IsNaN(price) || math.Round(price*1e8)/1e8 != price {
-			return nil, fmt.Errorf("invalid Responses tool price %q", name)
-		}
-	}
-	// 环境变量覆盖（优先级高于配置文件）
-	overrideFromEnv(&cfg)
-
-	// 设置默认值
-	if cfg.HTTP.Addr == "" {
-		cfg.HTTP.Addr = ":8080"
-	}
-	if cfg.HTTP.ReadTimeout == 0 {
-		cfg.HTTP.ReadTimeout = 30 * time.Second
-	}
-	if cfg.HTTP.WriteTimeout == 0 {
-		cfg.HTTP.WriteTimeout = 120 * time.Second
-	}
-
-	if cfg.HTTP.FirstTokenTimeout < 0 || cfg.HTTP.StreamIdleTimeout < 0 || cfg.HTTP.SSEHeartbeat < 0 || cfg.HTTP.WriteTimeout < 0 || cfg.HTTP.ReadTimeout < 0 {
-		return nil, fmt.Errorf("HTTP timeout and heartbeat durations cannot be negative")
-	}
-	if cfg.HTTP.SSEHeartbeat == 0 {
-		cfg.HTTP.SSEHeartbeat = 15 * time.Second
-	}
-	// 为供应商设置默认超时时间
-	for i := range cfg.Providers {
-		if cfg.Providers[i].Timeout == 0 {
-			cfg.Providers[i].Timeout = 60 * time.Second
-		}
-	}
-
-	// 如果映射为 nil，则初始化
-	if cfg.Models.Routing == nil {
-		cfg.Models.Routing = make(map[string]ModelRoute)
-	}
-	if cfg.Models.PrefixRouting == nil {
-		cfg.Models.PrefixRouting = make(map[string]PrefixRoute)
-	}
-	if cfg.Models.LoadBalancing == nil {
-		cfg.Models.LoadBalancing = make(map[string]LoadBalanceConfig)
-	}
-
-	// 为负载均衡成员设置默认权重
-	for model, lb := range cfg.Models.LoadBalancing {
-		for i := range lb.Providers {
-			if lb.Providers[i].Weight == 0 {
-				lb.Providers[i].Weight = 1
-			}
-		}
-		cfg.Models.LoadBalancing[model] = lb
-	}
-
-	return &cfg, nil
-}
-
-// overrideFromEnv 从环境变量覆盖配置。
-// 支持的环境变量：
-//   - DB_HOST: 数据库主机
-//   - DB_PORT: 数据库端口
-//   - DB_USER: 数据库用户
-//   - DB_PASSWORD: 数据库密码
-//   - DB_NAME: 数据库名称
-//   - JWT_SECRET: JWT 密钥
-func overrideFromEnv(cfg *Config) {
-	// 数据库配置
-	if v := os.Getenv("DB_HOST"); v != "" {
-		cfg.MySQL.Host = v
-	}
-	if v := os.Getenv("DB_PORT"); v != "" {
-		// 简单的端口号转换，生产环境应该有更完善的错误处理
-		var port int
-		if _, err := fmt.Sscanf(v, "%d", &port); err == nil {
-			cfg.MySQL.Port = port
-		}
-	}
-	if v := os.Getenv("DB_USER"); v != "" {
-		cfg.MySQL.User = v
-	}
-	if v := os.Getenv("DB_PASSWORD"); v != "" {
-		cfg.MySQL.Password = v
-	}
-	if v := os.Getenv("DB_NAME"); v != "" {
-		cfg.MySQL.Database = v
-	}
-
-	// JWT 密钥与供应商凭据加密密钥
-	if v := os.Getenv("JWT_SECRET"); v != "" {
-		cfg.Auth.JWTSecret = v
-	}
-	if v := os.Getenv("PROVIDER_ENCRYPTION_KEY"); v != "" {
-		cfg.Auth.EncryptionKey = v
-	}
-	if v := os.Getenv("OPENAI_OAUTH_ISSUER"); v != "" {
-		cfg.Auth.OpenAIOAuth.Issuer = v
-	}
-	if v := os.Getenv("OPENAI_OAUTH_CLIENT_ID"); v != "" {
-		cfg.Auth.OpenAIOAuth.ClientID = v
-	}
-	if v := os.Getenv("OPENAI_OAUTH_REDIRECT_URI"); v != "" {
-		cfg.Auth.OpenAIOAuth.RedirectURI = v
-	}
-	if v := os.Getenv("OPENAI_CODEX_BASE_URL"); v != "" {
-		cfg.Auth.OpenAIOAuth.CodexBaseURL = v
-	}
-	if v := os.Getenv("OPENAI_OAUTH_CLIENT_VERSION"); v != "" {
-		cfg.Auth.OpenAIOAuth.ClientVersion = v
-	}
-	if v := os.Getenv("OPENAI_OAUTH_ORIGINATOR"); v != "" {
-		cfg.Auth.OpenAIOAuth.Originator = v
-	}
-	if v := os.Getenv("OPENAI_OAUTH_USER_AGENT"); v != "" {
-		cfg.Auth.OpenAIOAuth.UserAgent = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_AUTHORIZE_URL"); v != "" {
-		cfg.Auth.AnthropicOAuth.AuthorizeURL = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_TOKEN_URL"); v != "" {
-		cfg.Auth.AnthropicOAuth.TokenURL = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_CLIENT_ID"); v != "" {
-		cfg.Auth.AnthropicOAuth.ClientID = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_REDIRECT_URI"); v != "" {
-		cfg.Auth.AnthropicOAuth.RedirectURI = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_API_BASE_URL"); v != "" {
-		cfg.Auth.AnthropicOAuth.APIBaseURL = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_BETA"); v != "" {
-		cfg.Auth.AnthropicOAuth.OAuthBeta = v
-	}
-	if v := os.Getenv("ANTHROPIC_OAUTH_USER_AGENT"); v != "" {
-		cfg.Auth.AnthropicOAuth.UserAgent = v
-	}
-
-	// LinuxDo OAuth 配置覆盖
-	if v := os.Getenv("LINUXDO_CLIENT_ID"); v != "" {
-		cfg.Auth.LinuxDo.ClientID = v
-	}
-	if v := os.Getenv("LINUXDO_CLIENT_SECRET"); v != "" {
-		cfg.Auth.LinuxDo.ClientSecret = v
-	}
-	if v := os.Getenv("LINUXDO_REDIRECT_URL"); v != "" {
-		cfg.Auth.LinuxDo.RedirectURL = v
-	}
-
-	// Redis 覆盖
-	if v := os.Getenv("REDIS_ADDR"); v != "" {
-		cfg.Redis.Addr = v
-	}
-	if v := os.Getenv("REDIS_PASSWORD"); v != "" {
-		cfg.Redis.Password = v
-	}
-
-	// 全局上游代理覆盖
-	if v := os.Getenv("UPSTREAM_PROXY_URL"); v != "" {
-		cfg.Proxy.URL = v
-		cfg.Proxy.Enabled = true
-	}
-	if v := os.Getenv("UPSTREAM_NO_PROXY"); v != "" {
-		cfg.Proxy.NoProxy = v
-	}
-}
-
-// DefaultConfig 为开发环境返回默认配置。
-func DefaultConfig() *Config {
-	return &Config{
-		Scheduler: DefaultScheduler(),
-		Jobs:      defaultJobs(),
-		Responses: defaultResponses(),
-		Auth: AuthConfig{
-			OpenAIOAuth:    defaultOpenAIOAuth(),
-			AnthropicOAuth: defaultAnthropicOAuth(),
-		},
-		App: AppConfig{
-			Name: "ai-gateway",
-			Env:  "development",
-		},
-		Log: LogConfig{
-			Level:  "info",
-			Format: "console",
-		},
-		HTTP: HTTPConfig{
-			Addr:         ":8080",
-			ReadTimeout:  30 * time.Second,
-			WriteTimeout: 120 * time.Second,
-			SSEHeartbeat: 15 * time.Second,
-		},
-		Providers: []ProviderConfig{},
-		Models: ModelsConfig{
-			Routing:       make(map[string]ModelRoute),
-			PrefixRouting: make(map[string]PrefixRoute),
-			LoadBalancing: make(map[string]LoadBalanceConfig),
-		},
-		Redis: RedisConfig{
-			Addr: "localhost:6379",
-			DB:   0,
-		},
-		RateLimit: RateLimitConfig{
-			Enabled: false,
-			Rate:    100,
-			Window:  time.Minute,
-		},
-	}
+	return cfg, nil
 }

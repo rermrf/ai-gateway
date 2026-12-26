@@ -6,6 +6,7 @@ import { Activity, ArrowRightLeft, CheckCircle2, ChevronRight, RefreshCw, Server
 import { oauthProvidersApi } from '@/api'
 import { periods, useMonitoring } from '@/api/monitoring'
 import type { AlertReport, Channel, LiveMetrics, ModelPerformance, Overview, RuntimeSummary, Stats, TraceList } from '@/api/monitoring'
+import { MetricsNotice } from '@/components/monitoring/MetricsNotice'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -320,7 +321,7 @@ export function Monitoring() {
             {view === 'models' && models.data && <Models rows={models.data} />}
             {data && (
                 <>
-                    {!!data.channels.length && !data.metricsAvailable && <Alert variant="warn">Prometheus 暂不可用，历史指标缺失。仍可查看调度状态和渠道详情。</Alert>}
+                    {!!data.channels.length && !data.metricsAvailable && <MetricsNotice issue={data.metricsIssue} />}
                     {!!data.channels.length && !data.loadAvailable && <Alert variant="warn">无法获取调度快照，当前并发和可用状态可能缺失。</Alert>}
                     {view === 'quality' && <Summary data={data} />}
                     {view === 'accounts' && quotas.isError && <Alert variant="warn">暂时无法更新订阅额度。</Alert>}

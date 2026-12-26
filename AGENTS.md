@@ -40,7 +40,8 @@ Lint：
 运行服务：
 - `make run`（默认配置）
 - `make run-config`（指定 `config/config.yaml`）
-- `./scripts/start-with-env.sh`（读取 `.env`，强校验 `DB_PASSWORD` / `JWT_SECRET`）
+- `make dev-deps` + `make dev-run`（宿主机开发，`make dev-stop` 停止依赖）
+- `compose.yaml` 是唯一正式部署模板，改动后运行 `./scripts/sync-compose-readme.py` 和 `make test-compose`。
 
 构建：
 - `make build`（输出：`bin/ai-gateway`）

@@ -62,10 +62,11 @@ func (s *Service) Live(ctx context.Context) Live {
 }
 
 type Summary struct {
-	AsOf        time.Time          `json:"asOf"`
-	Totals      map[string]float64 `json:"totals"`
-	Trend       []Point            `json:"trend"`
-	StepSeconds int                `json:"stepSeconds"`
+	MetricsIssue string             `json:"metricsIssue,omitempty"`
+	AsOf         time.Time          `json:"asOf"`
+	Totals       map[string]float64 `json:"totals"`
+	Trend        []Point            `json:"trend"`
+	StepSeconds  int                `json:"stepSeconds"`
 }
 
 func points(w store.Window, samples []store.Sample, id int64) []Point {
@@ -93,6 +94,7 @@ func (s *Service) Summary(ctx context.Context, period string) (Summary, error) {
 	go func() {
 		defer wg.Done()
 		samples, e := s.store.Online(ctx, w, true)
+		out.MetricsIssue = metricsIssue(e)
 		s.report(ctx, "prometheus", e)
 		if e == nil {
 			out.Trend = points(w, samples, 0)
@@ -107,5 +109,8 @@ func (s *Service) Summary(ctx context.Context, period string) (Summary, error) {
 		}
 	}
 	wg.Wait()
+	if err != nil {
+		out.MetricsIssue = metricsIssue(err)
+	}
 	return out, ctx.Err()
 }

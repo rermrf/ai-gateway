@@ -1,4 +1,4 @@
-.PHONY: setup fmt tidy lint test test-monitoring run build clean dev-deps
+.PHONY: setup fmt tidy lint test test-monitoring run build clean dev-deps dev-run dev-stop test-compose docker-up docker-down docker-build
 
 # 初始化项目依赖
 setup:
@@ -26,7 +26,7 @@ test:
 PROMTOOL = docker run --rm --entrypoint /bin/promtool -v "$(CURDIR)/deploy/monitoring:/rules:ro" -w /rules prom/prometheus:v3.5.0
 
 test-monitoring:
-	@docker compose --profile monitoring config -q
+	@COMPOSE_PROFILES=monitoring docker compose --env-file /dev/null config -q
 	@docker run --rm -v "$(CURDIR)/deploy/monitoring/loki.yml:/etc/loki/aigw.yml:ro" grafana/loki:3.7.11 -config.file=/etc/loki/aigw.yml -verify-config=true
 	@docker run --rm -v "$(CURDIR)/deploy/monitoring/tempo.yml:/etc/tempo.yml:ro" grafana/tempo:3.1.2 -target=all -config.file=/etc/tempo.yml -config.verify=true
 	@$(PROMTOOL) check config prometheus.yml
@@ -34,9 +34,20 @@ test-monitoring:
 	@$(PROMTOOL) test rules ai-gateway-rules.test.yml
 
 # 本机运行 Go 后端时，单独启动依赖与监控，避免 Compose 自动拉起网关。
+DEV_COMPOSE = COMPOSE_PROFILES=monitoring docker compose --env-file /dev/null --project-directory .dev-data -p ai-gateway-dev -f compose.yaml -f deploy/compose.dev.yaml
+
 dev-deps:
-	@docker compose up -d --no-recreate mysql redis
-	@AIGW_PROMETHEUS_CONFIG=./deploy/monitoring/prometheus-host.yml docker compose --profile monitoring up -d --no-deps prometheus loki tempo grafana
+	@mkdir -p .dev-data
+	@$(DEV_COMPOSE) up -d --wait mysql redis prometheus loki tempo grafana
+
+dev-run:
+	@./scripts/dev-run.sh
+
+dev-stop:
+	@$(DEV_COMPOSE) stop
+
+test-compose:
+	@./scripts/test-compose.sh
 
 # 运行服务器
 run:
@@ -60,15 +71,15 @@ gen:
 
 # Docker 构建
 docker-build:
-	docker build -t ai-gateway:latest .
+	docker build -t ai-gateway:local .
 
 # Docker 运行 (使用 compose)
 docker-up:
-	docker-compose up -d
+	docker compose up -d --wait
 
 # Docker 停止
 docker-down:
-	docker-compose down
+	docker compose down
 
 
 # 帮助
@@ -82,6 +93,9 @@ help:
 	@echo "  run        - 使用默认配置运行服务器"
 	@echo "  run-config - 使用配置文件运行服务器"
 	@echo "  dev-deps   - 本机运行后端时启动 MySQL、Redis、Prometheus、Loki、Tempo 和 Grafana"
+	@echo "  dev-run    - 使用 dev-deps 的私有凭据在宿主机启动 Go"
+	@echo "  dev-stop   - 停止开发依赖，保留数据卷"
+	@echo "  test-compose - 在隔离目录验证单文件部署"
 	@echo "  build      - 编译二进制文件"
 	@echo "  clean      - 清理构建产物"
 	@echo "  docker-build - 构建 Docker 镜像"

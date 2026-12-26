@@ -5,6 +5,138 @@
 [![Go Version](https://img.shields.io/badge/Go-1.24.3-blue.svg)](https://golang.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+## 快速部署
+
+只需 Docker 和 [**compose.yaml**](compose.yaml)，无需克隆仓库或准备 `.env`。在空目录执行：
+
+```bash
+curl -fSL https://raw.githubusercontent.com/rermrf/ai-gateway/main/compose.yaml -o compose.yaml
+docker compose up -d --wait
+docker compose logs ai-gateway | grep initial_admin_password
+```
+
+打开 **[管理后台](http://127.0.0.1:8081)**，用 `admin` 和日志中的初始密码登录，立即修改密码。然后在「提供商管理」添加渠道，在「我的 API 密钥」创建密钥。
+
+<details>
+<summary>直接复制 compose.yaml（无需下载其他文件）</summary>
+
+<!-- compose:begin -->
+```yaml
+services:
+  ai-gateway:
+    image: &gateway ${AI_GATEWAY_IMAGE:-rermrf/ai-gateway:latest}
+    restart: unless-stopped
+    user: "10001:10001"
+    stop_grace_period: 60s
+    ports: ["${BIND_ADDR:-127.0.0.1}:${PORT:-8081}:8081"]
+    volumes:
+      - ./data/app:/app/data
+      - ./data/keys/app:/run/keys:ro
+    environment:
+      - AIGW_KEYS_DIR=/run/keys
+      - AIGW_PROFILE=${COMPOSE_PROFILES:-}
+      - LOG_LEVEL
+      - OPENAI_OAUTH_CLIENT_VERSION
+      - UPSTREAM_PROXY_URL
+      - UPSTREAM_NO_PROXY
+      - LINUXDO_ENABLED
+      - LINUXDO_CLIENT_ID
+      - LINUXDO_CLIENT_SECRET
+      - LINUXDO_REDIRECT_URL
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  # 首次生成随机密钥，后续复用。正常完成后自动退出。
+  init:
+    image: *gateway
+    command: ["/app/init.sh"]
+    healthcheck: {disable: true}
+    network_mode: none
+    volumes: ["./data:/state"]
+    environment: ["AIGW_PROFILE=${COMPOSE_PROFILES:-}"]
+
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    depends_on: &ready {init: {condition: service_completed_successfully}}
+    volumes: ["./data/mysql:/var/lib/mysql", "./data/keys/mysql:/run/keys:ro"]
+    environment:
+      MYSQL_DATABASE: ai_gateway
+      MYSQL_USER: ai_gateway
+      MYSQL_PASSWORD_FILE: /run/keys/password
+      MYSQL_ROOT_PASSWORD_FILE: /run/keys/root
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD=$$(cat /run/keys/password) mysql -h127.0.0.1 -uai_gateway ai_gateway -e "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    depends_on: *ready
+    volumes: ["./data/redis:/data", "./data/keys/redis:/run/keys:ro"]
+    command: ["redis-server", "/run/keys/redis.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH=$$(cat /run/keys/password) redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 可选：在同目录 .env 写入 COMPOSE_PROFILES=monitoring
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    command: ["--config.file=/settings/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=15d"]
+    volumes: ["./data/monitoring/config:/settings:ro", "./data/monitoring/prometheus:/prometheus"]
+
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    command: ["-config.file=/settings/loki.yml"]
+    volumes: ["./data/monitoring/config:/settings:ro", "./data/monitoring/loki:/loki"]
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    command: ["-config.file=/settings/tempo.yml"]
+    volumes: ["./data/monitoring/config:/settings:ro", "./data/monitoring/tempo:/var/tempo"]
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    profiles: [monitoring]
+    depends_on: *ready
+    restart: unless-stopped
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/keys/password
+      GF_PATHS_PROVISIONING: /settings/grafana/provisioning
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./data/keys/grafana:/run/keys:ro
+      - ./data/monitoring/grafana:/var/lib/grafana
+      - ./data/monitoring/config:/settings:ro
+      - ./data/monitoring/config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+```
+<!-- compose:end -->
+
+</details>
+
+- **更新**：`docker compose pull ai-gateway && docker compose up -d --wait`。
+- **数据**：自动保存在当前目录的 `data/`。密钥只生成一次，请和数据库一起备份，勿公开该目录或初始密码日志。
+- **远程访问**：默认只监听本机。使用 HTTPS 反代或 [SSH 转发](docs/deployment.md#访问和端口)。
+- **运行监控**：可选。[开启监控、修改端口和备份](docs/deployment.md)。
+
 ## ✨ 核心特性
 
 ### 🔄 协议转换
@@ -63,121 +195,9 @@
   - 费率配置
   - 使用统计报表
 
-## 🚀 快速开始
+## 初次使用
 
-### 前置要求
-
-- Go 1.24.3+
-- MySQL 8.0+
-- Node.js 20.19+（20.x）或 22.12+（如需构建前端）
-
-### 1. 克隆项目
-
-```bash
-git clone https://github.com/yourusername/ai-gateway.git
-cd ai-gateway
-```
-
-**⚡ 快速启动流程：**
-
-```bash
-# 1. 初始化数据库
-mysql -u root -p -e "CREATE DATABASE ai_gateway CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-
-# 2. 配置环境变量
-cp .env.example .env
-# 编辑 .env，设置数据库连接信息和 JWT_SECRET
-# 编辑 .env 文件，设置 DB_PASSWORD 和 JWT_SECRET
-
-# 3. 启动服务
-./scripts/start-with-env.sh
-```
-
-服务将在 `http://localhost:8081` 启动。访问管理后台进行配置。
-
-### 首次登录管理员
-
-网关首次连接空用户库时自动创建已激活的 `admin`。初始密码随机生成，数据库仅保存 bcrypt 哈希。请在**网关首次启动日志**中查找 `initial_admin_password`。本机运行 Go 时查看终端或 IDE 控制台。网关也在 Compose 中运行时，可执行：
-
-```bash
-docker compose logs ai-gateway | grep initial_admin_password
-```
-
-用 `admin` 和该密码登录，在「设置 → 修改密码」中立即改密。初始密码在改密前有效。请限制日志访问权限，避免将含有密码的日志转发到共享系统。
-
-密码仅在创建成功时输出一次。重启、升级已有用户的数据库或删除管理员都不会重置密码或重新创建管理员。多实例部署时请查看执行初始化的实例日志。
-
----
-
-**详细步骤：**
-
-### 2. 初始化数据库
-
-```bash
-# 创建数据库
-mysql -u root -p -e "CREATE DATABASE ai_gateway CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-
-# 网关启动时自动建表，无需执行历史 SQL 脚本
-```
-
-### 3. 配置服务
-
-#### 🔒 方式一: 使用环境变量（推荐）
-
-为了安全性，建议使用环境变量来配置敏感信息，如数据库密码和 JWT 密钥。
-
-```bash
-# 1. 创建环境变量配置文件
-cp .env.example .env
-
-# 2. 编辑 .env 文件，填入真��值
-# 至少需要设置：
-#   DB_PASSWORD=你的数据库密码
-#   JWT_SECRET=你的JWT密钥（建议使用: openssl rand -base64 32 生成）
-```
-
-**支持的环境变量:**
-- `DB_HOST`: 数据库主机（默认: localhost）
-- `DB_PORT`: 数据库端口（默认: 3306）
-- `DB_USER`: 数据库用户（默认: root）
-- `DB_PASSWORD`: 数据库密码 ⚠️ **必填**
-- `DB_NAME`: 数据库名称（默认: ai_gateway）
-- `JWT_SECRET`: JWT 密钥 ⚠️ **必填**
-
-> 💡 **安全提示**: 
-> - `.env` 文件已在 `.gitignore` 中，不会被提交到版本控制
-> - 生产环境建议使用密钥管理服务（AWS Secrets Manager, HashiCorp Vault 等）
-> - 确保 `.env` 文件权限: `chmod 600 .env`
-
-#### 方式二: 直接修改配置文件（仅用于开发测试）
-
-编辑 `config/config.yaml`：
-
-```yaml
-# HTTP 服务器
-http:
-  addr: ":8081"
-  readTimeout: 30s
-  writeTimeout: 120s
-
-# MySQL 数据库
-mysql:
-  host: "localhost"
-  port: 3306
-  user: "root"
-  password: ""  # 留空，使用环境变量 DB_PASSWORD
-  database: "ai_gateway"
-  charset: "utf8mb4"
-  maxIdle: 10
-  maxOpen: 100
-
-# 身份验证
-auth:
-  enabled: true
-  jwtSecret: ""  # 留空，使用环境变量 JWT_SECRET
-```
-
-### 4. 配置提供商
+### 配置提供商
 
 使用 API Key 时从「提供商管理 → 添加 API Key 渠道」创建渠道。使用订阅时从「OAuth 凭据 → 添加订阅」授权或导入。两种渠道都可在「所属供应商分组」中选择可用分组。通过 Admin API 创建时使用 `providerGroupIds`。直接写库的示例只用于初始化，已运行的网关需要重载后才能看到变更。
 
@@ -201,34 +221,7 @@ VALUES ('prefix', 'gpt-', 'openai-main', 10, 1),
        ('prefix', 'claude-', 'anthropic-main', 10, 1);
 ```
 
-### 5. 启动服务
-
-#### 🚀 推荐: 使用启动脚本（自动加载环境变量）
-
-```bash
-# 启动脚本会自动加载 .env 文件并验证必需的环境变量
-./scripts/start-with-env.sh
-```
-
-#### 其他启动方式
-
-```bash
-# 方式一：手动设置环境变量后运行
-export DB_PASSWORD="your_password"
-export JWT_SECRET="your_jwt_secret"
-go run cmd/server/main.go --config=./config/config.yaml
-
-# 方式二：使用 Makefile
-make run-config
-
-# 方式三：构建后运行
-make build
-./bin/ai-gateway --config=./config/config.yaml
-```
-
-服务将在 `http://localhost:8081` 启动。
-
-### 6. 创建用户和 API Key
+### 创建用户和 API Key
 
 ```bash
 # 注册普通用户，等待管理员审核通过后再登录
@@ -274,7 +267,7 @@ curl -X POST http://localhost:8081/api/keys \
 - 默认动态获取模型，超时 60 秒，跟随全局代理，不替换默认渠道。可展开「渠道设置」修改代理、并发和启用状态。模型、名称和其他渠道配置可在「提供商管理」编辑。
 - 新增接口仅管理员可用。网页授权先调用 `POST /api/admin/oauth-providers/start` 提交 `type`（`openai` 或 `anthropic`），再调用 `POST /api/admin/oauth-providers` 提交 `type`、`callbackURL`、`state` 和选填的 `providerGroupIds`。导入时直接向创建接口提交 `type` 和 `authInput`。成功响应包含 `id`、`name` 和 `reloaded`。如果重载失败，渠道已经保存，无需重复添加。
 
-在「OAuth 凭据」中查看绑定、刷新和隔离状态。部署时建议使用环境变量 `PROVIDER_ENCRYPTION_KEY`，所有实例使用同一份稳定的密钥。更换加密密钥前需要安排凭据迁移或重新授权。
+在「OAuth 凭据」中查看绑定、刷新和隔离状态。Compose 自动生成并保存加密密钥。独立运行时设置 `PROVIDER_ENCRYPTION_KEY`，所有实例使用同一份稳定的密钥。更换加密密钥前需要安排凭据迁移或重新授权。
 
 网关取令牌时从共享数据库读取当前绑定。刷新时使用版本校验和数据库租约，避免旧的刷新结果覆盖解绑或重新授权。配置 Redis 后，多个实例还会通过 Redis 协调刷新。获取 Redis 锁失败或等待超过 2 秒时，该次刷新返回失败。
 
@@ -306,7 +299,7 @@ curl -X POST http://localhost:8081/api/keys \
 
 「提供商管理」编辑 OAuth 渠道时读取同一份目录，使用**已保存**的地址和代理配置。刷新不会覆盖手动选择；「全选目录」不会勾选仅供参考的预设或已被上游拒绝的模型。停用渠道不在运行时目录中，编辑时仍可按渠道 ID 单独探测。
 
-Codex 目录查询的 `client_version` 和自动生成的 User-Agent 共用内置版本。可用 `auth.openaiOAuth.clientVersion` 配置，或用 `OPENAI_OAUTH_CLIENT_VERSION` 覆盖。使用旧版 Compose 部署时，需在 `services.ai-gateway.environment` 中补充 `OPENAI_OAUTH_CLIENT_VERSION: ${OPENAI_OAUTH_CLIENT_VERSION:-}` 才能透传 `.env` 中的值。更改后执行 `docker compose up -d --no-deps ai-gateway`，再点「刷新模型」避免复用之前的空目录结果。若仍无可见模型，查看网关日志 `empty codex model directory` 中的 `client_version`、`upstream_count`、`hidden_count` 和 `valid_count`，区分上游空列表与筛选后为空。
+Codex 目录查询的 `client_version` 和自动生成的 User-Agent 共用内置版本。可用 `auth.openaiOAuth.clientVersion` 配置，或用 `OPENAI_OAUTH_CLIENT_VERSION` 覆盖。更改后执行 `docker compose up -d --no-deps ai-gateway`，再点「刷新模型」避免复用之前的空目录结果。若仍无可见模型，查看网关日志 `empty codex model directory` 中的 `client_version`、`upstream_count`、`hidden_count` 和 `valid_count`，区分上游空列表与筛选后为空。
 
 - **动态获取**沿用上游返回的完整模型 ID。Codex 读取 `/models?client_version=...` 中可见的 `slug`，兼容标准 `data[].id`。Claude 使用 `/v1/models` 分页获取，兼容 OAuth 和 Setup Token。
 - **固定开放**只暴露勾选或手动填写的模型。保存只修改当前渠道的模型配置。即使上游不提供模型列表，固定模型也可参与路由。切回动态模式并保存会清空固定列表。
@@ -721,7 +714,7 @@ curl "http://localhost:8081/v1/responses/$RESPONSE_ID" \
 
 #### 周期任务配置
 
-在 [config/config.yaml](config/config.yaml) 顶层调整 `jobs` 和 `responses`，重启服务生效。旧配置未填写的字段使用下表默认值。
+源码开发时在 [config/config.yaml](config/config.yaml) 顶层添加或调整 `jobs` 和 `responses`，重启服务生效。旧配置未填写的字段使用下表默认值。
 
 | 任务 | 配置项 | 启用 | 启动时执行 | 周期 | 单轮超时 |
 | --- | --- | --- | --- | --- | --- |
@@ -1067,96 +1060,30 @@ npm run build
 go generate ./cmd/server/ioc
 ```
 
-## 🚢 部署
+## 开发与监控
 
-### 从 Docker Hub 在新服务器上部署
+部署只需 [compose.yaml](compose.yaml)。更多选项见[部署文档](docs/deployment.md)。
 
-支持 Linux AMD64 和 ARM64。服务器需要 Docker 和支持 `up --wait` 的 Docker Compose v2 或更新版本。以下命令在空目录初始化独立的 MySQL、Redis 和网关，适用于全新安装。需要同时启用 Prometheus、Grafana、Loki 和 Tempo 时，将下方的 `init-compose.sh` 换成 `init-monitoring.sh`。已有实例请跳到「为服务器启用监控」。
+### 从源码开发
 
-```bash
-mkdir ai-gateway-prod && cd ai-gateway-prod
-image=rermrf/ai-gateway:20261225-6856796-1
-docker pull "$image"
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD:/out" "$image" sh /app/init-compose.sh "$image"
-docker compose up -d --wait
-curl -fsS http://127.0.0.1:8081/health/ready
-```
-
-镜像内的[初始化脚本](deploy/init-compose.sh)会写入 [compose.yaml](deploy/compose.prod.yaml) 和权限为 `600` 的 `.env`，遇到已有文件时停止。请安全备份 `.env`、数据库和计费卷。丢失 `PROVIDER_ENCRYPTION_KEY` 会导致已保存的 OAuth 凭据无法解密。首次登录使用 `admin`，在服务器终端执行 `docker compose logs ai-gateway | grep initial_admin_password` 获取初始密码，登录后立即修改。
-
-默认只监听服务器的 `127.0.0.1:8081`，MySQL 和 Redis 不发布端口。可在服务器上配置 HTTPS 反向代理，或在自己的电脑上通过 `ssh -N -L 18081:127.0.0.1:8081 用户名@服务器` 转发，再打开 <http://127.0.0.1:18081>。需要调整监听地址或端口时，修改 `.env` 的 `BIND_ADDR` 和 `PORT`，随后重新执行 `docker compose up -d --wait`。
-
-升级前备份数据，仅修改 `.env` 中的 `AI_GATEWAY_IMAGE` 为目标版本，再运行 `docker compose pull ai-gateway` 和 `docker compose up -d --wait`。不要重新生成密钥或删除数据卷。
-
-#### 为服务器启用监控
-
-在包含 `compose.yaml` 和 `.env` 的服务器部署目录执行一次即可。旧版 `20261225-6856796` 的网关支持同一套监控接口，可以直接加装。启用监控时 Compose 会重建网关容器，建议避开正在处理长请求的时段。
+需要 Go 1.24.3+；构建前端需符合 [web/admin/package.json](web/admin/package.json) 的 Node.js 环境。宿主机开发复用相同的服务定义，只有开发专用的端口与抓取地址在 [开发覆盖文件](deploy/compose.dev.yaml) 中。
 
 ```bash
-image=rermrf/ai-gateway:20261225-6856796-1
-docker pull "$image"
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD:/out" "$image" sh /app/init-monitoring.sh "$image"
-docker compose up -d --wait
-docker compose ps
-```
-
-[监控初始化脚本](deploy/init-monitoring.sh)写入 [compose.override.yaml](deploy/compose.monitoring.yaml) 和 `monitoring/`，保留已有的 `compose.yaml`、`.env` 和数据卷。部署目录已有这些监控文件时脚本会停止。已有部署仍使用原来 `.env` 指定的网关镜像，如需升级请单独更新 `AI_GATEWAY_IMAGE`。后续直接运行 `docker compose up -d --wait` 即可自动合并这两个文件。显式指定 `-f` 时需要同时传入 `-f compose.yaml -f compose.override.yaml`。
-
-| 服务 | 访问方式 | 数据 |
-|---|---|---|
-| Prometheus | 服务器 `127.0.0.1:9090` | 每 15 秒抓取网关、评估 15 条告警规则，保留 15 天 |
-| Grafana | 服务器 `127.0.0.1:3000` | 自动加载 3 个数据源、运行监控、依赖和日志追踪看板 |
-| Loki | 仅 Compose 内网 | 筛选后的结构化日志，保留 7 天 |
-| Tempo | 仅 Compose 内网 | 默认采样 10% 的调用链，保留 7 天 |
-
-首次启动后等约一分钟，在网关后台打开 `/admin/monitoring`。要查看 Grafana 和 Prometheus，在自己的电脑执行 `ssh -N -L 13000:127.0.0.1:3000 -L 19090:127.0.0.1:9090 用户名@服务器`，访问 [Grafana 看板](http://127.0.0.1:13000/d/ai-gateway) 和 [Prometheus 抓取状态](http://127.0.0.1:19090/targets)。Grafana 初始账号为 `admin`，随机密码保存在服务器的 `monitoring/.env` 中，请单独备份。端口冲突时在部署目录的 `.env` 中设置 `GRAFANA_PORT`、`PROMETHEUS_PORT` 并调整 SSH 转发目标。告警默认在界面查看，未配置外部通知。
-
-暂停监控并保留数据时，执行 `docker compose stop grafana prometheus loki tempo`，将 `compose.override.yaml` 改名为 `compose.monitoring.disabled.yaml`，再执行 `docker compose up -d --wait` 关闭网关采集和导出。恢复文件名并重新执行启动命令即可启用。
-
-### Docker 部署
-
-```bash
-# 构建镜像
-docker build -t ai-gateway:latest .
-
-# 运行
-docker run -d \
-  -p 8081:8081 \
-  -e DB_HOST=mysql \
-  -e DB_PASSWORD=yourpassword \
-  -e JWT_SECRET=yoursecret \
-  --name ai-gateway \
-  ai-gateway:latest
-```
-
-### Docker Compose
-
-```bash
-docker-compose up -d
-```
-
-### 本机运行 Go 后端，容器运行依赖
-
-只需要数据库和缓存时，在仓库根目录执行 `docker compose up -d mysql redis`，再执行 `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT= OTEL_EXPORTER_OTLP_TRACES_ENDPOINT= make run-config` 关闭日志和追踪导出。配置文件使用本机 MySQL 端口 `13306` 和 Redis 端口 `16379`。
-
-在 macOS OrbStack 上同时运行监控时，首次启动 Grafana 前在根目录的 `.env` 中设置 `GF_SECURITY_ADMIN_PASSWORD`。已有数据卷沿用原密码，修改 `.env` 不会重置管理员密码。
-
-```bash
+git clone https://github.com/rermrf/ai-gateway.git
+cd ai-gateway
+(cd web/admin && npm ci && npm run build)
 make dev-deps
-make run-config
+make dev-run
+# 使用完执行 make dev-stop，保留卷
 ```
 
-`make dev-deps` 启动 MySQL、Redis、Prometheus、Loki、Tempo 和 Grafana，保留已运行的数据库与缓存容器，跳过网关容器。`make run-config` 等同于 `go run cmd/server/main.go --config=./config/config.yaml`。单独执行 Go 命令不会启动容器。配置文件在进程启动时读取，修改后需要重启后端。使用 IDE 时传入相同的 `--config` 参数即可。
+`make dev-deps` 使用独立项目 `ai-gateway-dev` 和 `.dev-data/` 目录，不启动网关容器。本机端口：MySQL 13306、Redis 16379、Prometheus 9090、Grafana 3000、Loki 3100、Tempo 3200 / 4318。`make dev-run` 将隔离开发目录中的应用凭据传入 Go 进程，使用 [config/config.yaml](config/config.yaml)；Prometheus 通过 `host.docker.internal:9091` 抓取，宿主机须支持容器访问该地址。不要与另一套占用相同端口的部署同时运行。
 
-后端业务端口为 `8081`，独立指标端口为 `9091`。Prometheus 从 `host.docker.internal:9091` 抓取。约 15 秒后可在 [Targets](http://127.0.0.1:9090/targets) 检查目标状态，在 [Grafana](http://127.0.0.1:3000/d/ai-gateway) 查看指标。其他容器运行时需要确认容器能访问宿主机回环地址。仅停止监控可执行 `docker compose --profile monitoring stop grafana prometheus loki tempo`。
-
-本机配置会向 Loki 导出筛选后的结构化日志，向 Tempo 导出调用链，开发环境的采样率为 100%。重启网关后，发起一次 API 请求，打开 [Grafana 日志与调用链](http://127.0.0.1:3000/d/ai-gateway-logs-traces)，按响应头 `X-Request-ID` 搜索日志。展开日志，点击 TraceID 旁的链接即可查看对应追踪。TraceQL 列表可能要等约 30 秒才显示新请求。详见[日志与追踪查询](docs/observability-review.md#9-loki-日志与-tempo-调用链)。
+若使用自备 MySQL 和 Redis，直接设置进程环境变量后 `make run-config`。Go 配置优先级为**进程环境变量 > 指定 YAML > 内置默认值**，不会自动读取 Compose 的 `.env`。要测试当前源码的容器版，执行 `make docker-build`，再用 `AI_GATEWAY_IMAGE=ai-gateway:local docker compose up -d --wait`。执行 `AI_GATEWAY_IMAGE=ai-gateway:local make test-compose` 在隔离项目校验 README 单文件部署。
 
 ### 从网关后台查看运行监控
 
-在 `web/admin` 安装依赖并执行 `npm run build`，从仓库根目录启动新版后端。使用网关管理员账号打开[运行监控](http://127.0.0.1:8081/admin/monitoring)，或从「提供商」点击近 1 小时的质量摘要。原仪表盘继续展示运营数据。该页面使用网关登录态，无需 Grafana 密码。
+启用监控后，使用网关管理员账号打开[运行监控](http://127.0.0.1:8081/admin/monitoring)，或从「提供商」点击近 1 小时的质量摘要。原仪表盘继续展示运营数据。该页面使用网关登录态，无需 Grafana 密码。
 
 - 「运行总览」默认展示近 1 小时的请求量与最终成功率，以及实时请求速率、词元速率和并发。点击趋势柱形可查看对应时段的链路。
 - [请求链路](http://127.0.0.1:8081/admin/monitoring?view=traces)支持按执行 ID 或追踪 ID 查询。点击记录可查看各阶段耗时、首字等待、重试与切换，并跳转审计日志。
@@ -1166,22 +1093,9 @@ make run-config
 
 ### 网关与监控全部运行在容器中
 
-在首次启动 Grafana 前设置环境变量 `GF_SECURITY_ADMIN_PASSWORD`。执行 `docker compose --profile monitoring up -d --build` 可同时启动 [Prometheus](http://127.0.0.1:9090/targets)、Loki、Tempo 和 [Grafana 运行监控](http://127.0.0.1:3000/d/ai-gateway)。监控端口仅绑定本机，网关指标端口仅供容器网络访问。若只启动网关和数据库，可在 `.env` 显式设置 `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=` 和 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=` 关闭导出，`METRICS_ADDR=` 关闭指标监听。
-
 运行 `make test-monitoring` 可单独校验 Loki、Tempo、Prometheus 抓取配置、告警触发和恢复。详见[指标口径、告警与排障](docs/observability-review.md#6-第一阶段的部署与验收)。示例未连接外部通知服务。
 
 [依赖与追踪看板](http://127.0.0.1:3000/d/ai-gateway-dependencies) 展示 Redis、GORM、MySQL 连接池和追踪导出指标。Compose 中网关通过服务名向 `tempo:4318` 和 `loki:3100` 导出，接入外部 OTLP/HTTP 服务时可覆盖上述两个环境变量。手工迁移的数据库在 030 后还需执行 [031_trace_links.sql](scripts/mysql/031_trace_links.sql)。详见[第二阶段配置和排障](docs/observability-review.md#8-第二阶段的依赖指标与分布式追踪)。
-
-### 系统服务
-
-```bash
-# 复制服务文件
-sudo cp scripts/systemd/ai-gateway.service /etc/systemd/system/
-
-# 启动服务
-sudo systemctl enable ai-gateway
-sudo systemctl start ai-gateway
-```
 
 ## 🛡️ 安全建议
 

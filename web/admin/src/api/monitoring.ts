@@ -35,7 +35,10 @@ export interface Channel {
     stats?: Stats
 }
 
+export type MetricsIssue = 'disabled' | 'timeout' | 'connection' | 'unavailable'
+
 export interface Overview {
+    metricsIssue?: MetricsIssue
     channels: Channel[]
     asOf: string
     metricsAvailable: boolean
@@ -56,6 +59,8 @@ export interface MonitoringEvent {
 }
 
 export interface ChannelDetail {
+    logsDisabled?: boolean
+    metricsIssue?: MetricsIssue
     trend: { at: number; stats: Stats }[] | null
     attempts: MonitoringEvent[] | null
     refreshes: MonitoringEvent[] | null
@@ -106,6 +111,7 @@ export interface LiveMetrics {
 }
 
 export interface RuntimeSummary {
+    metricsIssue?: MetricsIssue
     asOf: string
     stepSeconds: number
     totals: Stats | null
@@ -140,6 +146,7 @@ export interface AlertRecord {
 }
 
 export interface AlertReport {
+    metricsIssue?: MetricsIssue
     asOf: string
     stepSeconds: number
     rules: AlertRule[] | null
@@ -178,11 +185,13 @@ export interface Timeline extends Generation {
 }
 
 export interface TraceList {
+    disabled?: boolean
     available: boolean
     rows: Generation[] | null
 }
 
 export interface TraceDetail {
+    disabled?: boolean
     available: boolean
     timeline: Timeline | null
 }

@@ -5,6 +5,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 
 import { periods, useMonitoring } from '@/api/monitoring'
 import type { Channel, ChannelDetail, MonitoringEvent, Stats } from '@/api/monitoring'
+import { MetricsNotice } from '@/components/monitoring/MetricsNotice'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
@@ -38,7 +39,7 @@ function Trend({ data, oauth, period }: { data: ChannelDetail; oauth: boolean; p
             <SegmentedControl size="sm" className="flex-wrap" ariaLabel="趋势指标" value={metric} onChange={setMetric}
                 options={(Object.keys(series) as (keyof typeof series)[]).filter(k => oauth || k !== 'quota')
                     .map(value => ({ value, label: series[value].name }))} />
-            {!rows ? <Alert variant="warn">趋势指标暂不可用。</Alert> :
+            {!rows ? <MetricsNotice issue={data.metricsIssue} /> :
                 !rows.some((row: Stats) => keys.some(k => row[k] != null)) ? (
                     <p className="py-8 text-center text-tx-2">所选时段暂无{series[metric].name}样本</p>
                 ) : (
@@ -184,7 +185,7 @@ function Subscription({ data, channel }: { data: ChannelDetail; channel: Channel
                 })}
             </div>
             <h3 className="font-semibold">授权刷新记录 · 最近 40 条</h3>
-            <Events rows={data.refreshes} channels={[channel]} refresh />
+            {data.logsDisabled ? <Alert>未启用 Loki 日志。</Alert> : <Events rows={data.refreshes} channels={[channel]} refresh />}
         </>
     )
 }
@@ -237,7 +238,7 @@ export function ChannelDetails({ channel, channels, period, onClose }: Props) {
                     </div>
                     {section === 'attempts' && <>
                         <p className="text-xs text-tx-2">最近 40 条相关尝试，箭头表示渠道切换方向。未入库的请求可能查不到审计记录。</p>
-                        <Events rows={data.attempts} channels={channels} />
+                        {data.logsDisabled ? <Alert>未启用 Loki 日志，仍可查看入库请求。</Alert> : <Events rows={data.attempts} channels={channels} />}
                     </>}
                     {section === 'requests' && <>
                         <p className="text-xs text-tx-2">仅列出最终由本渠道处理的最近 20 条请求。</p>

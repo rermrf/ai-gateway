@@ -10,6 +10,8 @@ import (
 
 func TestCodexClientVersion(t *testing.T) {
 	t.Setenv("OPENAI_OAUTH_CLIENT_VERSION", "")
+	t.Setenv("DB_PASSWORD", "test-db")
+	t.Setenv("JWT_SECRET", "test-only")
 	require.Equal(t, DefaultCodexClientVersion, DefaultConfig().Auth.OpenAIOAuth.ClientVersion)
 	for _, path := range []string{"config.yaml", "../deploy/config.docker.yaml"} {
 		cfg, err := Load(path)
