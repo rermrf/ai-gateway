@@ -27,7 +27,7 @@ func TestPersonalUsageScope(t *testing.T) {
 		{"no identity", 0, "?userId=99", 401},
 		{"invalid page", 7, "?page=-1", 400},
 		{"invalid cache status", 7, "?cache=invalid", 400},
-		{"override ignored", 7, "?userId=99&apiKeyId=3&effort=high&pageSize=200", 200},
+		{"override ignored", 7, "?userId=99&apiKeyId=3&effort=high&pageSize=200&channelId=42&accountChannelId=7&subscriptionKey=fake", 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -38,7 +38,7 @@ func TestPersonalUsageScope(t *testing.T) {
 			}
 			if tc.status == 200 {
 				svc.EXPECT().ListLogs(gomock.Any(), 1, 100, map[string]any{
-					"user_id": int64(7), "api_key_id": int64(3), "reasoning_effort": "high",
+					"user_id": int64(7), "api_key_id": int64(3), "reasoning_effort": "high", "channel_id": int64(42),
 				}).Return([]*domain.UsageLog{}, int64(0), nil)
 			}
 			h.ListMyUsageLogs(c)

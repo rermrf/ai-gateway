@@ -58,6 +58,8 @@ func InitDB(cfg *config.Config, l logger.Logger, m *metrics.Meter) (*gorm.DB, er
 		&dao.ProviderGroup{}, &dao.ProviderGroupMember{}, &dao.UserProviderGroup{},
 		&dao.Provider{},
 		&dao.ProviderOAuthCredential{},
+		&dao.SubscriptionQuotaSnapshot{},
+		&dao.SubscriptionModelSnapshot{},
 		&dao.SystemSetting{},
 		&dao.ResponseRef{},
 		&dao.RoutingRule{},

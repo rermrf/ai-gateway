@@ -48,7 +48,7 @@ func TestSanitizeSubscriptionBody(t *testing.T) {
 		"store": true,
 		"stream": false
 	}`)
-	cleaned, err := sanitizeSubscriptionBody(raw)
+	cleaned, err := sanitizeSubscriptionBody(raw, nil)
 	require.NoError(t, err)
 
 	var fields map[string]any
@@ -65,7 +65,7 @@ func TestSanitizeSubscriptionBody(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, inputArr, 1)
 
-	// 数组中的 system 消息应提升到 instructions
+	// 数组中的系统消息原位改成 developer
 	withSystem := []byte(`{
 		"model": "gpt-5.3-codex",
 		"input": [
@@ -73,12 +73,13 @@ func TestSanitizeSubscriptionBody(t *testing.T) {
 			{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}
 		]
 	}`)
-	cleaned, err = sanitizeSubscriptionBody(withSystem)
+	cleaned, err = sanitizeSubscriptionBody(withSystem, nil)
 	require.NoError(t, err)
 	fields = nil
 	require.NoError(t, json.Unmarshal(cleaned, &fields))
-	require.Equal(t, "Be concise.", fields["instructions"])
-	require.Len(t, fields["input"].([]any), 1)
+	require.Equal(t, "", fields["instructions"])
+	require.Len(t, fields["input"].([]any), 2)
+	require.Equal(t, map[string]any{"type": "message", "role": "developer", "content": "Be concise."}, fields["input"].([]any)[0])
 }
 
 func TestSubscriptionChatAggregationAnd401Retry(t *testing.T) {
@@ -201,4 +202,37 @@ func TestSubscriptionListModels(t *testing.T) {
 	models, err := p.ListModels(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []string{"gpt-5.3-codex", "gpt-5.2"}, models)
+}
+
+func TestSubscriptionDeveloperPrefix(t *testing.T) {
+	clean := func(model, extra, instructions string) (map[string]json.RawMessage, [32]byte) {
+		t.Helper()
+		body := fmt.Sprintf(`{"model":%q,"instructions":%q,"client_metadata":{"session_id":"original","thread_id":"original","x-codex-turn-state":"bypass","extension":"preserve"},"input":[{"type":"configuration_update"},{"role":"system","content":[{"type":"input_text","text":"fixed"}],"extension":42},{"role":"developer","content":"rules"},{"role":"user","content":"question"}%s]}`, model, instructions, extra)
+		route := domain.CodexRouting{SessionID: "scope", ThreadID: "thread", CacheKey: "key"}
+		data, err := sanitizeSubscriptionBody([]byte(body), &route)
+		require.NoError(t, err)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(data, &fields))
+		require.JSONEq(t, `{"session_id":"scope","thread_id":"thread","extension":"preserve"}`, string(fields["client_metadata"]))
+		return fields, route.Prefix
+	}
+	for _, m := range []string{"gpt-6.2-sol", "gpt-6.3-astra"} {
+		_, initial := clean(m, "", "")
+		fields, continued := clean(m, `,{"type":"function_call_output","call_id":"id","output":"result"},{"role":"developer","content":"later"}`, "  extra  ")
+		require.Equal(t, initial, continued)
+		require.JSONEq(t, `"  extra  "`, string(fields["instructions"]))
+		require.JSONEq(t, `[{"type":"configuration_update"},{"role":"developer","content":[{"type":"input_text","text":"fixed"}],"extension":42},{"role":"developer","content":"rules"},{"role":"user","content":"question"},{"type":"function_call_output","call_id":"id","output":"result"},{"role":"developer","content":"later"}]`, string(fields["input"]))
+	}
+	raw, err := sanitizeSubscriptionBody([]byte(`{"model":"gpt-6.3-astra","input":[{"type":"additional_tools","role":"developer","tools":[]},{"role":"user","content":"hi"}]}`), nil)
+	require.NoError(t, err)
+	var fields struct {
+		Input        []struct{ Type, Role, Content string }
+		Instructions string
+	}
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	require.Len(t, fields.Input, 3)
+	require.Equal(t, "additional_tools", fields.Input[0].Type)
+	require.Equal(t, "developer", fields.Input[1].Role)
+	require.Equal(t, defaultCodexInstructions, fields.Input[1].Content)
+	require.Empty(t, fields.Instructions)
 }

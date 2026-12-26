@@ -12,11 +12,23 @@ import (
 )
 
 type pkceSession struct {
+	Vendor       string    `json:"vendor,omitempty"`
 	ProviderID   int64     `json:"providerId"`
 	AdminUserID  int64     `json:"adminUserId"`
 	CodeVerifier string    `json:"codeVerifier"`
 	RedirectURI  string    `json:"redirectUri"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+}
+
+// 旧会话没有 Vendor，仅允许在原有渠道上完成。新增订阅还必须匹配厂商和管理员。
+func (p pkceSession) matches(providerID, adminID int64, vendor string) bool {
+	if providerID != p.ProviderID || (p.Vendor != "" && p.Vendor != vendor) {
+		return false
+	}
+	if providerID == 0 {
+		return p.Vendor == vendor && adminID > 0 && p.AdminUserID == adminID
+	}
+	return adminID <= 0 || p.AdminUserID <= 0 || p.AdminUserID == adminID
 }
 
 type pkceStore interface {

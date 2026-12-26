@@ -6,6 +6,7 @@ package providermocks
 
 import (
 	domain "ai-gateway/internal/domain"
+	provider "ai-gateway/internal/service/provider"
 	context "context"
 	reflect "reflect"
 
@@ -47,6 +48,21 @@ func (m *MockService) Create(ctx context.Context, provider *domain.Provider) err
 func (mr *MockServiceMockRecorder) Create(ctx, provider interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockService)(nil).Create), ctx, provider)
+}
+
+// CreateSubscription mocks base method.
+func (m *MockService) CreateSubscription(ctx context.Context, adminUserID int64, options provider.SubscriptionOptions) (*domain.Provider, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateSubscription", ctx, adminUserID, options)
+	ret0, _ := ret[0].(*domain.Provider)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateSubscription indicates an expected call of CreateSubscription.
+func (mr *MockServiceMockRecorder) CreateSubscription(ctx, adminUserID, options interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSubscription", reflect.TypeOf((*MockService)(nil).CreateSubscription), ctx, adminUserID, options)
 }
 
 // Delete mocks base method.
@@ -121,6 +137,20 @@ func (m *MockService) List(ctx context.Context) ([]domain.Provider, error) {
 func (mr *MockServiceMockRecorder) List(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockService)(nil).List), ctx)
+}
+
+// SetSubscriptionModels mocks base method.
+func (m *MockService) SetSubscriptionModels(arg0 context.Context, arg1 int64, arg2 []string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetSubscriptionModels", arg0, arg1, arg2)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetSubscriptionModels indicates an expected call of SetSubscriptionModels.
+func (mr *MockServiceMockRecorder) SetSubscriptionModels(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetSubscriptionModels", reflect.TypeOf((*MockService)(nil).SetSubscriptionModels), arg0, arg1, arg2)
 }
 
 // Update mocks base method.

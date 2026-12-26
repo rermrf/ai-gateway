@@ -21,6 +21,7 @@ import (
 )
 
 type stubGWProviderRepo struct {
+	repository.ProviderRepository
 	providers []domain.Provider
 }
 
@@ -125,7 +126,7 @@ func TestGatewayReloadsOpenAIOAuthWithStableFingerprint(t *testing.T) {
 	providerRepo := &stubGWProviderRepo{
 		providers: []domain.Provider{
 			{ID: 1, Name: "unbound-sub", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstream.URL, Enabled: true},
-			{ID: 2, Name: "bound-sub", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstream.URL, IsDefault: true, Enabled: true},
+			{ID: 2, Models: []string{"gpt-5.3-codex"}, Name: "bound-sub", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstream.URL, IsDefault: true, Enabled: true},
 			{ID: 3, Name: "disabled-key", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-disabled", BaseURL: upstream.URL, IsDefault: true, Enabled: false},
 		},
 	}
@@ -190,7 +191,7 @@ func TestGatewayReloadsAnthropicOAuthAndRoutesClaude(t *testing.T) {
 	providerRepo := &stubGWProviderRepo{
 		providers: []domain.Provider{
 			{ID: 10, Name: "claude-unbound", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: upstream.URL, Enabled: true},
-			{ID: 11, Name: "claude-bound", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: upstream.URL, IsDefault: true, Enabled: true},
+			{ID: 11, Models: []string{"claude-sonnet-4-5"}, Name: "claude-bound", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: upstream.URL, IsDefault: true, Enabled: true},
 		},
 	}
 	oauthSvc := &stubGWOAuthSvc{
@@ -238,7 +239,7 @@ func TestGatewayReloadsAnthropicOAuthAndRoutesClaude(t *testing.T) {
 
 func TestReloadPreservesRoutesOnOAuthLookupFailure(t *testing.T) {
 	repo := &stubGWProviderRepo{providers: []domain.Provider{
-		{ID: 1, Name: "subscription", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, Enabled: true},
+		{ID: 1, Models: []string{"gpt-4"}, Name: "subscription", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, Enabled: true},
 	}}
 	oauth := &stubGWOAuthSvc{statuses: map[int64]*domain.ProviderOAuthStatus{
 		1: {Connected: true, Status: domain.OAuthStatusActive},
@@ -290,7 +291,7 @@ func TestGatewayOfficialOnlyGateBlocksSDKAndFallsBackInLB(t *testing.T) {
 
 	// 1. 单节点 official_only OAuth 渠道：拒绝 Go SDK，不向上游发请求；放行官方 Claude Code
 	singleRepo := &stubGWProviderRepo{providers: []domain.Provider{{
-		ID: 1, Name: "claude-oauth-only", Type: domain.ProtocolAnthropic,
+		ID: 1, Models: []string{"claude-sonnet-4-5"}, Name: "claude-oauth-only", Type: domain.ProtocolAnthropic,
 		AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: oauthUpstream.URL,
 		HeaderPolicy: domain.HeaderPolicy{Mode: headers.OfficialOnly},
 		IsDefault:    true, Enabled: true,
@@ -328,12 +329,12 @@ func TestGatewayOfficialOnlyGateBlocksSDKAndFallsBackInLB(t *testing.T) {
 	// 2. 混合负载均衡组（failover: official_only OAuth + API Key 备选）：Go SDK 自动跳过 OAuth 落到 API Key 渠道
 	lbProviders := &stubGWProviderRepo{providers: []domain.Provider{
 		{
-			ID: 1, Name: "claude-oauth-only", Type: domain.ProtocolAnthropic,
+			ID: 1, Models: []string{"claude-sonnet-4-5"}, Name: "claude-oauth-only", Type: domain.ProtocolAnthropic,
 			AuthType: domain.AuthTypeAnthropicOAuth, BaseURL: oauthUpstream.URL,
 			HeaderPolicy: domain.HeaderPolicy{Mode: headers.OfficialOnly}, Enabled: true,
 		},
 		{
-			ID: 2, Name: "claude-apikey-backup", Type: domain.ProtocolAnthropic,
+			ID: 2, Models: []string{"claude-sonnet-4-5"}, Name: "claude-apikey-backup", Type: domain.ProtocolAnthropic,
 			AuthType: domain.AuthTypeAPIKey, APIKey: "sk-api-fallback", BaseURL: apiKeyUpstream.URL,
 			Enabled: true,
 		},

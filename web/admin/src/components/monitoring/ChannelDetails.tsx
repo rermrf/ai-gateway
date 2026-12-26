@@ -172,12 +172,16 @@ function Subscription({ data, channel }: { data: ChannelDetail; channel: Channel
                 <Link to={'/oauth-credentials?channel=' + channel.id} className="text-acc hover:underline">管理授权</Link>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-                {[quota?.fiveHour, quota?.sevenDay].map((window, i) => (
-                    <Card variant="nested" className="p-3" key={i}>
-                        {i === 0 ? '5 小时' : '7 天'}已用 {percent(window?.usedPercent)}
-                        <div className="mt-1 text-xs text-tx-2">重置时间 {date(window?.resetAt)}</div>
-                    </Card>
-                ))}
+                {(['fiveHour', 'sevenDay'] as const).map((key, i) => {
+                    const window = quota?.[key] ?? quota?.lastKnown?.[key]
+                    return (
+                        <Card variant="nested" className="p-3" key={i}>
+                            {i === 0 ? '5 小时' : '7 天'}{!quota?.[key] && window ? '上次记录' : '已用'} {percent(window?.usedPercent)}
+                            <div className="mt-1 text-xs text-tx-2">重置时间 {date(window?.resetAt)}</div>
+                            {window && <div className="text-xs text-tx-2">采集时间 {date(window.observedAt)}</div>}
+                        </Card>
+                    )
+                })}
             </div>
             <h3 className="font-semibold">授权刷新记录 · 最近 40 条</h3>
             <Events rows={data.refreshes} channels={[channel]} refresh />

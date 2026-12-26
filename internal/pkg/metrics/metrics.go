@@ -23,7 +23,7 @@ type Meter struct {
 	channelMu                   sync.RWMutex
 	channels                    map[int64]bool
 	channelEvents, online       *prometheus.CounterVec
-	channelTokens               *prometheus.CounterVec
+	channelTokens, codexCache   *prometheus.CounterVec
 	channelFirst                *prometheus.HistogramVec
 	streamTokens, streamSeconds *prometheus.CounterVec
 	quota, quotaUntil           *prometheus.GaugeVec
@@ -58,6 +58,7 @@ func New(models []string, channels ...int64) *Meter {
 	}
 	m := &Meter{registry: r, models: make(map[string]bool), channels: make(map[int64]bool),
 		online:        counter("online_requests_total", "Online generations by terminal result, including rejected requests before an upstream call.", "result"),
+		codexCache:    counter("codex_cache_requests_total", "Native subscription requests by scoped prefix comparison and validated turn routing, independent of reported cached tokens.", "channel", "prefix", "turn"),
 		channelTokens: counter("channel_tokens_total", "Reported context and output tokens on the final channel. Cache reads are a subset of cache input.", "channel", "token_type"),
 		channelEvents: counter("channel_events_total", "Online channel events. Generation outcomes belong to the first attempted channel.", "channel", "event"),
 		channelFirst:  histogram("channel_first_output_seconds", "Time from the current upstream attempt to first meaningful stream output.", "channel"),

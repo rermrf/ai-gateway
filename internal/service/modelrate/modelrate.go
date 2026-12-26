@@ -56,12 +56,21 @@ func validPrice(price float64) bool {
 	return len(fraction) <= 8
 }
 
+func validCachePrices(prices ...*float64) bool {
+	for _, price := range prices {
+		if price != nil && !validPrice(*price) {
+			return false
+		}
+	}
+	return true
+}
+
 func validateRate(rate *domain.ModelRate) error {
 	rate.ModelPattern = strings.TrimSpace(rate.ModelPattern)
 	if rate.ModelPattern == "" || utf8.RuneCountInString(rate.ModelPattern) > 128 || strings.Contains(strings.TrimSuffix(rate.ModelPattern, "*"), "*") {
 		return errs.New(errs.CodeInvalidParameter, "请填写模型 ID 或以单个 * 结尾的前缀规则，最长 128 个字符")
 	}
-	if !validPrice(rate.PromptPrice) || !validPrice(rate.CompletionPrice) {
+	if !validPrice(rate.PromptPrice) || !validPrice(rate.CompletionPrice) || !validCachePrices(rate.CacheReadPrice, rate.CacheWrite5mPrice, rate.CacheWrite1hPrice) {
 		return errs.New(errs.CodeInvalidParameter, "单价必须非负，最多 12 位整数和 8 位小数")
 	}
 	return normalizeTiers(rate.Tiers)
@@ -74,7 +83,7 @@ func normalizeTiers(tiers []domain.RateTier) error {
 		if tier.AboveTokens <= previous || tier.AboveTokens > 9007199254740991 {
 			return errs.New(errs.CodeInvalidParameter, "阶梯阈值必须是互不重复的正整数且不超过安全整数范围")
 		}
-		if !validPrice(tier.PromptPrice) || !validPrice(tier.CompletionPrice) {
+		if !validPrice(tier.PromptPrice) || !validPrice(tier.CompletionPrice) || !validCachePrices(tier.CacheReadPrice, tier.CacheWrite5mPrice, tier.CacheWrite1hPrice) {
 			return errs.New(errs.CodeInvalidParameter, "阶梯单价必须非负，最多 12 位整数和 8 位小数")
 		}
 		previous = tier.AboveTokens

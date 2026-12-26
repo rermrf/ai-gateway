@@ -138,10 +138,29 @@ type oaiChoice struct {
 	FinishReason string     `json:"finish_reason"`
 }
 
+type promptTokenDetails struct {
+	CachedTokens int `json:"cached_tokens"`
+}
+
+func chatUsage(u *domain.TokenUsage) *oaiUsage {
+	if u == nil {
+		return nil
+	}
+	out := &oaiUsage{PromptTokens: u.ContextTokens(), CompletionTokens: u.CompletionTokens, TotalTokens: u.TotalTokens}
+	if u.SeparateCache {
+		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	}
+	if u.CachedTokens != nil && *u.CachedTokens >= 0 && *u.CachedTokens <= out.PromptTokens {
+		out.Details = &promptTokenDetails{CachedTokens: *u.CachedTokens}
+	}
+	return out
+}
+
 type oaiUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	Details          *promptTokenDetails `json:"prompt_tokens_details,omitempty"`
+	PromptTokens     int                 `json:"prompt_tokens"`
+	CompletionTokens int                 `json:"completion_tokens"`
+	TotalTokens      int                 `json:"total_tokens"`
 }
 
 // 流式传输类型
@@ -399,13 +418,7 @@ func (c *OpenAIConverter) EncodeResponse(resp *domain.ChatResponse) ([]byte, err
 		ToolCalls: toolCalls,
 	}
 
-	if resp.Usage != nil {
-		oaiResp.Usage = &oaiUsage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		}
-	}
+	oaiResp.Usage = chatUsage(resp.Usage)
 
 	return json.Marshal(oaiResp)
 }
@@ -453,13 +466,7 @@ func (c *OpenAIConverter) EncodeStreamChunk(delta *domain.StreamDelta, id, model
 		}
 	case "done":
 		chunk.Choices[0].FinishReason = string(delta.FinishReason)
-		if delta.Usage != nil {
-			chunk.Usage = &oaiUsage{
-				PromptTokens:     delta.Usage.PromptTokens,
-				CompletionTokens: delta.Usage.CompletionTokens,
-				TotalTokens:      delta.Usage.TotalTokens,
-			}
-		}
+		chunk.Usage = chatUsage(delta.Usage)
 	}
 
 	return json.Marshal(chunk)

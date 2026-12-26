@@ -4,19 +4,25 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import {
     Activity,
+    Boxes,
+    Gauge,
     KeyRound,
     Power,
     PowerOff,
     RefreshCw,
-    Server,
+    Plus,
     Settings2,
     X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { oauthProvidersApi, providerApi } from '@/api'
+import { subscriptionModelsApi } from '@/api/subscriptionModels'
+import { SubscriptionModelsDialog } from '@/components/SubscriptionModelsDialog'
 import { AnthropicOAuthPanel } from '@/components/AnthropicOAuthPanel'
 import { OpenAIOAuthPanel } from '@/components/OpenAIOAuthPanel'
+import { AddSubscriptionDialog } from '@/components/AddSubscriptionDialog'
+import { useTodayUsage } from '@/api/channelUsage'
 import { OAuthCredentialRow } from '@/components/OAuthCredentialRow'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -28,6 +34,7 @@ import { EmptyState, LoadingState, PageHeader } from '@/components/ui/empty-stat
 import { SearchInput } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { classifyProvider, formatDateTime, type HealthCategory } from '@/lib/oauthStatus'
+import { useQuotaRefresh } from '@/lib/useQuotaRefresh'
 import { cn } from '@/lib/utils'
 import type {
     AccountQuota,
@@ -39,7 +46,11 @@ import type {
 
 import './OAuthCredentials.css'
 
-type QuotaState = AccountQuota['state']
+type QuotaState = AccountQuota['state'] | 'history'
+
+function quotaStatus(account?: AccountQuota): QuotaState | undefined {
+    return account?.state === 'unknown' && account.lastKnown ? 'history' : account?.state
+}
 
 function getErrorMessage(err: unknown, fallback: string): string {
     if (isAxiosError<{ error?: string; msg?: string }>(err)) {
@@ -86,13 +97,23 @@ function StatusFilters<T extends string>({ label, options, value, onChange }: {
 export function OAuthCredentials() {
     const [params, setParams] = useSearchParams()
     const channel = params.get('channel')
+    const adding = params.get('create') === '1'
+    const showAdd = (open: boolean) => {
+        const next = new URLSearchParams(params)
+        if (open) next.set('create', '1')
+        else next.delete('create')
+        setParams(next, { replace: true })
+    }
     const [quotaFilter, setQuotaFilter] = useState<QuotaState | null>(null)
     const queryClient = useQueryClient()
+    const today = useTodayUsage()
     const [vendorFilter, setVendorFilter] = useState<'all' | 'openai' | 'anthropic'>('all')
     const [statusFilter, setStatusFilter] = useState<HealthCategory | null>(null)
     const [search, setSearch] = useState('')
+    const [createdId, setCreatedId] = useState<number>()
     const [selectedIds, setSelectedIds] = useState<number[]>([])
     const [managingProvider, setManagingProvider] = useState<Provider | null>(null)
+    const [modelChannel, setModelChannel] = useState<Provider | null>(null)
     const [rowRefreshingId, setRowRefreshingId] = useState<number | null>(null)
     const [rowProbingId, setRowProbingId] = useState<number | null>(null)
     const [rowTogglingId, setRowTogglingId] = useState<number | null>(null)
@@ -110,6 +131,13 @@ export function OAuthCredentials() {
         queryFn: oauthProvidersApi.overview,
     })
 
+    const directories = useQuery({
+        queryKey: ['subscription-models', 'list'],
+        queryFn: ({ signal }) => subscriptionModelsApi.list(signal),
+        select: rows => new Map(rows.map(row => [row.id, row])),
+        refetchInterval: 60_000, retry: false,
+    })
+
     const report = useQuery({
         queryKey: ['subscription-quotas'],
         queryFn: ({ signal }) => oauthProvidersApi.quotas(signal),
@@ -119,6 +147,9 @@ export function OAuthCredentials() {
     })
 
     const invalidateAll = () => {
+        for (const key of ['subscription-models', 'key-editor-models', 'available-models']) {
+            void queryClient.invalidateQueries({ queryKey: [key] })
+        }
         queryClient.invalidateQueries({ queryKey: ['oauth-providers'] })
         queryClient.invalidateQueries({ queryKey: ['subscription-quotas'] })
         queryClient.invalidateQueries({ queryKey: ['providers'] })
@@ -152,6 +183,28 @@ export function OAuthCredentials() {
         onError: (err) => {
             toast.error(getErrorMessage(err, '批量探测失败'))
         },
+    })
+
+    const refreshModels = useMutation({
+        mutationFn: async (ids: number[]) => {
+            let success = 0
+            for (let i = 0; i < ids.length; i += 12) {
+                const res = await oauthProvidersApi.batchProbe(ids.slice(i, i + 12))
+                success += res.ok
+            }
+            return success
+        },
+        onSuccess: (success, ids) => {
+            const message = '模型同步成功 ' + success + ' 个渠道，共 ' + ids.length + ' 个'
+            if (success === ids.length) toast.success(message)
+            else toast.warning(message + '，请查看各渠道的模型状态')
+        },
+        onError: () => toast.error('部分模型未能同步，保留上次结果'),
+        onSettled: invalidateAll,
+    })
+    const warmup = useMutation({
+        mutationFn: (id: number) => subscriptionModelsApi.load(id),
+        onSettled: invalidateAll,
     })
 
     const batchEnabledMutation = useMutation({
@@ -221,7 +274,11 @@ export function OAuthCredentials() {
         onSettled: () => setRowTogglingId(null),
     })
 
-    const items = useMemo(() => data?.items ?? [], [data?.items])
+    const items = useMemo(() => {
+        const rows = data?.items ?? []
+        const created = rows.find((row) => row.id === createdId)
+        return created ? [created, ...rows.filter((row) => row.id !== createdId)] : rows
+    }, [data?.items, createdId])
     const job = data?.job
     const quotas = report.data
     const byChannel = useMemo(() => {
@@ -243,7 +300,7 @@ export function OAuthCredentials() {
             if (channel && String(p.id) !== channel) return false
             if (vendorFilter !== 'all' && p.type !== vendorFilter) return false
             if (statusFilter && category !== statusFilter) return false
-            if (quotaFilter && quota?.state !== quotaFilter) return false
+            if (quotaFilter && quotaStatus(quota) !== quotaFilter) return false
             if (!q) return true
             return [p.id, p.name, p.type, p.baseURL, p.oauth?.email, p.oauth?.accountId]
                 .join(' ').toLowerCase().includes(q)
@@ -260,6 +317,8 @@ export function OAuthCredentials() {
     const validSelectedIds = useMemo(() => selectedIds.filter((id) => names.has(id)), [names, selectedIds])
     const selectedSet = useMemo(() => new Set(validSelectedIds), [validSelectedIds])
     const visibleIds = useMemo(() => filtered.map(({ provider }) => provider.id), [filtered])
+    const quotaRefresh = useQuotaRefresh(quotas?.accounts, visibleIds, validSelectedIds,
+        report.isFetchedAfterMount && report.isSuccess && !report.isFetching && !adding && !quotas?.historyUnavailable)
     const allVisibleSelected =
         visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id))
 
@@ -293,7 +352,10 @@ export function OAuthCredentials() {
         invalidateAll()
     }
 
+    const modelTargets = (validSelectedIds.length ? validSelectedIds : visibleIds)
+        .filter(id => directories.data?.has(id))
     const batchBusy =
+        refreshModels.isPending ||
         batchRefreshMutation.isPending ||
         batchProbeMutation.isPending ||
         batchEnabledMutation.isPending
@@ -342,12 +404,7 @@ export function OAuthCredentials() {
                             />
                             {batchRefreshMutation.isPending ? '刷新中…' : '刷新临期及异常令牌'}
                         </Button>
-                        <Button asChild>
-                            <Link to="/providers">
-                                <Server />
-                                提供商管理
-                            </Link>
-                        </Button>
+                        <Button onClick={() => showAdd(true)}><Plus />添加订阅</Button>
                     </>
                 }
             />
@@ -379,22 +436,28 @@ export function OAuthCredentials() {
                             <p>
                                 {quotas.monitorOnly ? '额度不影响调度' : `${quotas.warningPercent}% 预警，耗尽后暂停分配`}
                                 {quotas.autoRefresh ? ' · 定时查询已开启' : ' · 定时查询已关闭'}
-                                {' · 每 15 秒同步缓存 · 每个账号每分钟可主动查询一次'}
+                                {' · 每 15 秒同步快照，首次缺失或已重置时按需补查 · 每账号每分钟最多查询一次'}
                             </p>
                         )}
                     </div>
                 </details>
-                <div className="flex gap-1">
+                <div className="flex flex-wrap gap-1">
+                    <Button variant="ghost" size="sm" asChild>
+                        <Link to="/providers">提供商管理</Link>
+                    </Button>
                     <Button variant="ghost" size="sm" asChild>
                         <Link to="/settings?tab=scheduler"><Settings2 />调度设置</Link>
                     </Button>
                     <Button size="sm" variant="ghost" disabled={isFetching}
-                        onClick={() => { refetch(); report.refetch() }}>
+                        onClick={() => { refetch(); report.refetch(); today.refetch(); directories.refetch() }}>
                         <RefreshCw className={isFetching ? 'animate-spin' : undefined} />
                         刷新列表
                     </Button>
                 </div>
             </div>
+            {quotas?.historyUnavailable && (
+                <p role="alert" className="text-xs text-warn">暂时无法读取历史额度，当前仅显示调度缓存中的记录。</p>
+            )}
             {(isError || report.isError) && (
                 <div role="alert" className="flex flex-wrap items-center gap-3 text-[13px] text-err">
                     {isError ? '凭据加载失败' : '额度加载失败'}
@@ -502,6 +565,12 @@ export function OAuthCredentials() {
                                                       ? '跳过'
                                                       : `失败 (${it.latencyMs}ms)`}
                                             </Badge>
+                                            {!!it.models?.length && <details className="w-full text-xs text-tx-2">
+                                                <summary className="cursor-pointer text-acc">查看模型 ID</summary>
+                                                <div className="mt-1 flex flex-wrap gap-1.5">
+                                                    {it.models.map(id => <code className="break-all rounded-md bg-surface px-2 py-1" key={id}>{id}</code>)}
+                                                </div>
+                                            </details>}
                                             {it.outcome !== 'ok' && it.message && (
                                                 <span className="text-tx-2">{it.message}</span>
                                             )}
@@ -571,10 +640,25 @@ export function OAuthCredentials() {
                                     ['normal', '正常', quotas.accounts.filter((a) => a.state === 'normal').length, 'text-ok'],
                                     ['warning', '预警', quotas.accounts.filter((a) => a.state === 'warning').length, 'text-warn'],
                                     ['exhausted', '耗尽', quotas.accounts.filter((a) => a.state === 'exhausted').length, 'text-err'],
-                                    ['unknown', '未知', quotas.accounts.filter((a) => a.state === 'unknown').length, 'text-tx'],
+                                    ['history', '历史', quotas.accounts.filter((a) => quotaStatus(a) === 'history').length, 'text-tx-2'],
+                                    ['unknown', '未知', quotas.accounts.filter((a) => quotaStatus(a) === 'unknown').length, 'text-tx'],
                                 ]}
                             />
                         )}
+                        <Button size="sm" variant="light" className="sm:ml-auto"
+                            disabled={!modelTargets.length || batchBusy}
+                            onClick={() => refreshModels.mutate(modelTargets)}>
+                            <Boxes className={refreshModels.isPending ? 'animate-pulse' : undefined} />
+                            {refreshModels.isPending ? '同步中…' : validSelectedIds.length ? '同步所选模型' : '批量同步模型'}
+                        </Button>
+                        <Button size="sm" variant="light"
+                            disabled={quotaRefresh.pending || !quotaRefresh.count || batchBusy}
+                            title="按订阅账号去重，仅查询支持主动查询且未处于退避中的账号"
+                            onClick={quotaRefresh.refresh}>
+                            <Gauge className={quotaRefresh.pending ? 'animate-pulse' : undefined} />
+                            {quotaRefresh.pending ? quotaRefresh.filling ? '补查缺失额度中…' : '正在刷新额度…'
+                                : (validSelectedIds.length ? '刷新所选额度' : '批量刷新额度') + '（' + quotaRefresh.count + '）'}
+                        </Button>
                     </div>
                 </div>
                 {/* Selection Bulk Action Bar */}
@@ -664,18 +748,13 @@ export function OAuthCredentials() {
                         description={
                             items.length
                                 ? '尝试切换筛选条件或清空搜索关键词。'
-                                : '前往「提供商管理」添加 OpenAI 或 Anthropic 渠道并选择订阅 OAuth 登录方式。'
+                                : '登录 ChatGPT、Claude 或导入已有凭据，授权后自动创建并命名渠道。'
                         }
                         action={
                             items.length ? (
                                 <Button variant="plain" onClick={clearFilters}>清除筛选</Button>
                             ) : (
-                                <Button asChild>
-                                    <Link to="/providers">
-                                        <Server />
-                                        前往添加订阅渠道
-                                    </Link>
-                                </Button>
+                                <Button onClick={() => showAdd(true)}><Plus />添加订阅</Button>
                             )
                         }
                     />
@@ -704,10 +783,14 @@ export function OAuthCredentials() {
                         <ul className="divide-y divide-line">
                             {filtered.map(({ provider, category, quota }) => (
                                 <OAuthCredentialRow
+                                    today={today}
+                                    directory={directories.data?.get(provider.id)}
+                                    onModels={() => setModelChannel(provider)}
                                     key={provider.id}
                                     provider={provider}
                                     category={category}
                                     quota={quota}
+                                    quotaRefreshing={quotaRefresh.refreshing.has(quota?.queryChannel ?? 0)}
                                     warning={quotas?.warningPercent}
                                     loading={report.isLoading}
                                     failed={report.isError}
@@ -729,7 +812,23 @@ export function OAuthCredentials() {
                 )}
             </Card>
 
-            {/* In-place OAuth Authorization Dialog */}
+            {modelChannel && <SubscriptionModelsDialog provider={modelChannel} onClose={() => setModelChannel(null)} />}
+            {adding && (
+                <AddSubscriptionDialog
+                    initialVendor={vendorFilter === 'anthropic' ? 'anthropic' : 'openai'}
+                    onClose={() => showAdd(false)}
+                    onCreated={(id) => {
+                        setCreatedId(id)
+                        warmup.mutate(id)
+                        clearFilters()
+                        invalidateAll()
+                        for (const key of ['provider-groups', 'monitoring', 'channel-loads', 'key-editor-models', 'available-models']) {
+                            queryClient.invalidateQueries({ queryKey: [key] })
+                        }
+                    }}
+                />
+            )}
+
             <Dialog
                 open={!!managingProvider}
                 onClose={() => setManagingProvider(null)}

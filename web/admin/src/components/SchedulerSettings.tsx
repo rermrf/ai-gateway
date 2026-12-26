@@ -270,7 +270,7 @@ export function SchedulerSettings() {
                         </div>
                         <CardDescription>
                             从 Codex 和 Claude 返回的额度信息识别 5 小时和 7
-                            天窗口。没有数据的账号沿用原调度策略。
+                            天窗口。历史读数仅供查看，不参与调度。
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
@@ -291,7 +291,7 @@ export function SchedulerSettings() {
                             <div>
                                 <div className="text-[13px] font-medium">定时查询额度</div>
                                 <p className="mt-1 text-[12px] text-tx-2">
-                                    每 5 分钟检查一次，按需向官方订阅地址查询。自定义地址只采集响应头。
+                                    每 5 分钟按需查询官方订阅。关闭后，打开凭据页仍会补查缺失或已重置的额度。自定义地址只采集响应头。
                                 </p>
                             </div>
                             <Switch

@@ -96,7 +96,7 @@ func (ownerKeys) ValidateAPIKey(ctx context.Context, key string) (*domain.APIKey
 }
 func savedEngine(base string, handlers ...gin.HandlerFunc) (*gin.Engine, responseLogs, *testRefs) {
 	l := logger.NewNopLogger()
-	p := domain.Provider{ID: 3, Type: "openai", BaseURL: base, APIKey: "upstream", Name: "test", Enabled: true}
+	p := domain.Provider{ID: 3, Models: []string{"upstream-model"}, Type: "openai", BaseURL: base, APIKey: "upstream", Name: "test", Enabled: true}
 	gw := gateway.NewGatewayService(responseProviders{provider: p}, responseRules{}, responseGroups{}, l)
 	logs := responseLogs{logs: make(chan domain.UsageLog, 20)}
 	refs := &testRefs{rows: make(map[string]domain.ResponseRef)}

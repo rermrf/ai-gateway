@@ -13,6 +13,8 @@ import (
 
 // ProviderRepository 定义 Provider 实体的存储库接口。
 type ProviderRepository interface {
+	UpdateSubscriptionModels(context.Context, *domain.Provider) error
+	CreateSubscription(ctx context.Context, provider *domain.Provider, credential *domain.ProviderOAuthCredential) error
 	Create(ctx context.Context, provider *domain.Provider) error
 	Update(ctx context.Context, provider *domain.Provider) error
 	Delete(ctx context.Context, id int64) error
@@ -45,6 +47,7 @@ func (r *providerRepository) toDAO(p *domain.Provider) *dao.Provider {
 		ProviderGroupIDs:   p.ProviderGroupIDs,
 		ID:                 p.ID,
 		Name:               p.Name,
+		CostMultiplier:     p.CostMultiplier,
 		Type:               p.Type,
 		AuthType:           authType,
 		OpenAIProtocol:     p.OpenAIProtocol,
@@ -89,6 +92,7 @@ func (r *providerRepository) toDomain(p *dao.Provider) *domain.Provider {
 	return &domain.Provider{
 		ID:                 p.ID,
 		Name:               p.Name,
+		CostMultiplier:     p.CostMultiplier,
 		Type:               p.Type,
 		AuthType:           authType,
 		OpenAIProtocol:     p.OpenAIProtocol,
@@ -106,6 +110,19 @@ func (r *providerRepository) toDomain(p *dao.Provider) *domain.Provider {
 		CreatedAt:          p.CreatedAt,
 		UpdatedAt:          p.UpdatedAt,
 	}
+}
+
+func (r *providerRepository) CreateSubscription(ctx context.Context, p *domain.Provider, cred *domain.ProviderOAuthCredential) error {
+	row := r.toDAO(p)
+	if err := r.dao.CreateSubscription(ctx, row, oauthCredentialRow(cred)); err != nil {
+		return err
+	}
+	p.ID, p.CreatedAt, p.UpdatedAt = row.ID, row.CreatedAt, row.UpdatedAt
+	cred.ProviderID = p.ID
+	if r.cache != nil {
+		_ = r.cache.Invalidate(ctx)
+	}
+	return nil
 }
 
 func (r *providerRepository) Create(ctx context.Context, p *domain.Provider) error {
@@ -190,4 +207,13 @@ func (r *providerRepository) GetDefaultByType(ctx context.Context, providerType 
 		return nil, err
 	}
 	return r.toDomain(daoProvider), nil
+}
+
+func (r *providerRepository) UpdateSubscriptionModels(ctx context.Context, p *domain.Provider) error {
+	row := r.toDAO(p)
+	err := r.dao.UpdateSubscriptionModels(ctx, p.ID, p.OAuth.BindingID, row.AuthType, row.Models)
+	if err == nil && r.cache != nil {
+		_ = r.cache.Invalidate(ctx)
+	}
+	return err
 }

@@ -23,6 +23,8 @@ func observeFailure(ctx context.Context, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		x.Outcome("cancelled", "client_cancelled")
+	case errors.Is(err, errs.ErrSubscriptionQuotaExhausted):
+		x.Outcome("failed", "quota")
 	case errors.As(err, &upstream):
 		switch upstream.Status {
 		case 400, 404, 422:
@@ -46,8 +48,6 @@ func observeFailure(ctx context.Context, err error) {
 			x.Outcome("failed", "capacity")
 		case errs.CodeSchedulerUnavailable:
 			x.Outcome("failed", "scheduler")
-		case errs.CodeSubscriptionQuotaExhausted:
-			x.Outcome("failed", "quota")
 		case errs.CodeProviderTimeout:
 			x.Outcome("failed", "upstream_timeout")
 		case errs.CodeProviderUnavailable, errs.CodeProviderNotFound, errs.CodeModelNotFound:

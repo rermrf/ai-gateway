@@ -120,12 +120,17 @@ func (s *service) StartAnthropicPKCE(ctx context.Context, providerID, adminUserI
 	if _, err := s.requireAnthropicOAuthProvider(ctx, providerID); err != nil {
 		return nil, err
 	}
+	return s.startAnthropicPKCE(ctx, providerID, adminUserID)
+}
+
+func (s *service) startAnthropicPKCE(ctx context.Context, providerID, adminUserID int64) (*PKCEStartResult, error) {
 	verifier, challenge, state, err := generatePKCE()
 	if err != nil {
 		s.logger.Error("failed to generate Anthropic PKCE challenge", logger.Error(err))
 		return nil, errs.New(errs.CodeInternalError, "生成 OAuth 授权参数失败")
 	}
 	sess := pkceSession{
+		Vendor:       domain.ProtocolAnthropic,
 		ProviderID:   providerID,
 		AdminUserID:  adminUserID,
 		CodeVerifier: verifier,
@@ -195,9 +200,21 @@ func (s *service) CompleteAnthropicPKCE(ctx context.Context, providerID, adminUs
 	if err != nil {
 		return nil, err
 	}
+	cred, err := s.completeAnthropic(ctx, prov, adminUserID, callbackInput, code, state)
+	if err != nil {
+		return nil, err
+	}
+	return s.saveCredential(ctx, cred, nil)
+}
+
+func (s *service) completeAnthropic(ctx context.Context, prov *domain.Provider, adminUserID int64, callbackInput, code, state string) (*domain.ProviderOAuthCredential, error) {
+	providerID := prov.ID
 	parsedCode, parsedState, err := parseAnthropicCallbackInput(callbackInput, code, state)
 	if err != nil {
 		return nil, err
+	}
+	if providerID == 0 && state != "" && parsedState != state {
+		return nil, errs.New(errs.CodeInvalidParameter, "回调与当前登录链接不匹配，请复制本次登录的回调")
 	}
 	sess, err := s.store.Consume(ctx, parsedState)
 	if err != nil {
@@ -207,7 +224,7 @@ func (s *service) CompleteAnthropicPKCE(ctx context.Context, providerID, adminUs
 	if sess == nil {
 		return nil, errs.New(errs.CodeInvalidParameter, "授权会话已过期或无效，请重新生成登录链接")
 	}
-	if sess.ProviderID != providerID || (adminUserID > 0 && sess.AdminUserID > 0 && sess.AdminUserID != adminUserID) {
+	if !sess.matches(providerID, adminUserID, prov.Type) {
 		return nil, errs.New(errs.CodeInvalidParameter, "授权状态与当前供应商或管理员不匹配，请重新发起授权")
 	}
 
@@ -228,11 +245,15 @@ func (s *service) CompleteAnthropicPKCE(ctx context.Context, providerID, adminUs
 	if err != nil {
 		return nil, err
 	}
-	return s.persistAnthropicToken(ctx, providerID, domain.OAuthMethodPKCE, tok, "", "", "", "", time.Time{}, nil)
+	return s.buildAnthropicCredential(providerID, domain.OAuthMethodPKCE, tok, "", "", "", "", time.Time{})
 }
 
 type importedAnthropicCreds struct {
-	ClaudeAiOAuth *struct {
+	OrganizationID   string `json:"organization_id"`
+	OrganizationUUID string `json:"organization_uuid"`
+	AccountUUID      string `json:"account_uuid"`
+	ClaudeAiOAuth    *struct {
+		OrganizationID   string          `json:"organizationId"`
 		AccessToken      string          `json:"accessToken"`
 		RefreshToken     string          `json:"refreshToken"`
 		ExpiresAt        json.RawMessage `json:"expiresAt"`
@@ -285,6 +306,15 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 	if err != nil {
 		return nil, err
 	}
+	cred, err := s.importAnthropic(ctx, prov, rawInput)
+	if err != nil {
+		return nil, err
+	}
+	return s.saveCredential(ctx, cred, nil)
+}
+
+func (s *service) importAnthropic(ctx context.Context, prov *domain.Provider, rawInput string) (*domain.ProviderOAuthCredential, error) {
+	providerID := prov.ID
 	rawInput = strings.TrimSpace(rawInput)
 	if rawInput == "" {
 		return nil, errs.New(errs.CodeInvalidParameter, "请提供 setup-token 或 .credentials.json 凭据内容")
@@ -296,9 +326,9 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 			return nil, errs.New(errs.CodeInvalidParameter, "无效的 Claude setup-token（应以 sk-ant-oat 开头），若为 JSON 请粘贴完整对象")
 		}
 		tok := &anthropicTokenResponse{AccessToken: rawInput}
-		return s.persistAnthropicToken(
-			ctx, providerID, domain.OAuthMethodSetupToken, tok,
-			"", "", "", "", time.Now().Add(defaultAnthropicSetupTokenTTL), nil,
+		return s.buildAnthropicCredential(
+			providerID, domain.OAuthMethodSetupToken, tok,
+			"", "", "", "", time.Now().Add(defaultAnthropicSetupTokenTTL),
 		)
 	}
 
@@ -311,7 +341,8 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 	accessToken := firstNonEmpty(payload.AccessToken, payload.AccessTokenAlt)
 	refreshToken := firstNonEmpty(payload.RefreshToken, payload.RefreshTokenAlt)
 	planType := firstNonEmpty(payload.SubscriptionType, payload.SubTypeAlt, payload.PlanType)
-	accountID := firstNonEmpty(payload.AccountID, payload.AccountIDAlt)
+	accountID := firstNonEmpty(payload.AccountID, payload.AccountIDAlt, payload.AccountUUID)
+	organizationID := firstNonEmpty(payload.OrganizationID, payload.OrganizationUUID)
 	email := strings.TrimSpace(payload.Email)
 	expiresAt := parseFlexibleExpiry(payload.ExpiresAt)
 	if expiresAt.IsZero() {
@@ -324,6 +355,7 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 		planType = firstNonEmpty(payload.ClaudeAiOAuth.SubscriptionType, planType)
 		accountID = firstNonEmpty(payload.ClaudeAiOAuth.AccountID, accountID)
 		email = firstNonEmpty(payload.ClaudeAiOAuth.Email, email)
+		organizationID = firstNonEmpty(payload.ClaudeAiOAuth.OrganizationID, organizationID)
 		if t := parseFlexibleExpiry(payload.ClaudeAiOAuth.ExpiresAt); !t.IsZero() {
 			expiresAt = t
 		}
@@ -349,7 +381,7 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 		if tok.RefreshToken == "" {
 			tok.RefreshToken = refreshToken
 		}
-		return s.persistAnthropicToken(ctx, providerID, domain.OAuthMethodImport, tok, accountID, "", email, planType, time.Time{}, nil)
+		return s.buildAnthropicCredential(providerID, domain.OAuthMethodImport, tok, accountID, organizationID, email, planType, time.Time{})
 	}
 
 	if expiresAt.IsZero() {
@@ -367,18 +399,16 @@ func (s *service) ImportAnthropicAuth(ctx context.Context, providerID int64, raw
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}
-	return s.persistAnthropicToken(ctx, providerID, method, tok, accountID, "", email, planType, expiresAt, nil)
+	return s.buildAnthropicCredential(providerID, method, tok, accountID, organizationID, email, planType, expiresAt)
 }
 
-func (s *service) persistAnthropicToken(
-	ctx context.Context,
+func (s *service) buildAnthropicCredential(
 	providerID int64,
 	authMethod string,
 	tok *anthropicTokenResponse,
 	explicitAccountID, organizationID, explicitEmail, explicitPlanType string,
 	explicitExpiresAt time.Time,
-	previous *domain.ProviderOAuthCredential,
-) (*domain.ProviderOAuthStatus, error) {
+) (*domain.ProviderOAuthCredential, error) {
 	var respAccountID, respEmail string
 	if tok.Organization != nil {
 		organizationID = firstNonEmpty(tok.Organization.UUID, organizationID)
@@ -427,7 +457,7 @@ func (s *service) persistAnthropicToken(
 		RetryCount:       0,
 		NextRefreshAfter: nil,
 	}
-	return s.saveCredential(ctx, cred, previous)
+	return cred, nil
 }
 
 func (s *service) requestAnthropicRefreshToken(ctx context.Context, client *http.Client, proxyLabel, refreshToken string) (*anthropicTokenResponse, bool, error) {

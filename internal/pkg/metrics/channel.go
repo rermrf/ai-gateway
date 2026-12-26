@@ -132,3 +132,17 @@ func (m *Meter) ObserveQuota(id int64, q domain.SubscriptionQuota) {
 	save("5h", q.FiveHour)
 	save("7d", q.SevenDay)
 }
+
+// CodexCache 不使用请求内容、缓存键、会话 ID 或其摘要作为指标标签。
+func (m *Meter) CodexCache(id int64, prefix string, reused, supplied bool) {
+	if m == nil {
+		return
+	}
+	turn := "absent"
+	if reused {
+		turn = "reused"
+	} else if supplied {
+		turn = "dropped"
+	}
+	m.codexCache.WithLabelValues(m.channel(id), prefix, turn).Inc()
+}

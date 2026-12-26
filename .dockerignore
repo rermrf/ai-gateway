@@ -1,0 +1,16 @@
+.git
+.idea
+.vscode
+**/.env
+**/.env.*
+config/config.yaml
+**/.npmrc
+**/*.pem
+**/*.key
+**/node_modules
+**/dist
+**/*.log
+bin
+data
+ai-gateway
+main

@@ -11,14 +11,17 @@ import (
 
 // ModelRate 模型费率数据库模型
 type ModelRate struct {
-	Tiers           []domain.RateTier `gorm:"type:json;serializer:json" json:"tiers"`
-	ID              int64             `gorm:"primaryKey;autoIncrement" json:"id"`
-	ModelPattern    string            `gorm:"size:128;not null;uniqueIndex" json:"modelPattern"`
-	PromptPrice     float64           `gorm:"type:decimal(20,8);default:0" json:"promptPrice"`
-	CompletionPrice float64           `gorm:"type:decimal(20,8);default:0" json:"completionPrice"`
-	Enabled         *bool             `gorm:"default:true" json:"enabled"`
-	CreatedAt       time.Time         `gorm:"autoCreateTime" json:"createdAt"`
-	UpdatedAt       time.Time         `gorm:"autoUpdateTime" json:"updatedAt"`
+	Tiers             []domain.RateTier `gorm:"type:json;serializer:json" json:"tiers"`
+	ID                int64             `gorm:"primaryKey;autoIncrement" json:"id"`
+	ModelPattern      string            `gorm:"size:128;not null;uniqueIndex" json:"modelPattern"`
+	CacheReadPrice    *float64          `gorm:"type:decimal(20,8)" json:"cacheReadPrice,omitempty"`
+	CacheWrite5mPrice *float64          `gorm:"column:cache_write_5m_price;type:decimal(20,8)" json:"cacheWrite5mPrice,omitempty"`
+	CacheWrite1hPrice *float64          `gorm:"column:cache_write_1h_price;type:decimal(20,8)" json:"cacheWrite1hPrice,omitempty"`
+	PromptPrice       float64           `gorm:"type:decimal(20,8);default:0" json:"promptPrice"`
+	CompletionPrice   float64           `gorm:"type:decimal(20,8);default:0" json:"completionPrice"`
+	Enabled           *bool             `gorm:"default:true" json:"enabled"`
+	CreatedAt         time.Time         `gorm:"autoCreateTime" json:"createdAt"`
+	UpdatedAt         time.Time         `gorm:"autoUpdateTime" json:"updatedAt"`
 }
 
 func (ModelRate) TableName() string {
@@ -50,7 +53,7 @@ func (d *GormModelRateDAO) Create(ctx context.Context, rate *ModelRate) error {
 }
 
 func (d *GormModelRateDAO) Update(ctx context.Context, rate *ModelRate) error {
-	return d.db.WithContext(ctx).Model(rate).Select("ModelPattern", "PromptPrice", "CompletionPrice", "Tiers", "Enabled").Updates(rate).Error
+	return d.db.WithContext(ctx).Model(rate).Select("ModelPattern", "PromptPrice", "CacheReadPrice", "CacheWrite5mPrice", "CacheWrite1hPrice", "CompletionPrice", "Tiers", "Enabled").Updates(rate).Error
 }
 
 func (d *GormModelRateDAO) Delete(ctx context.Context, id int64) error {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -21,6 +22,7 @@ func subscriptionKey(p domain.Provider, st *domain.ProviderOAuthStatus) string {
 func (g *gatewayService) observeQuota(id int64, key string) func(context.Context, domain.SubscriptionQuota) {
 	return func(ctx context.Context, q domain.SubscriptionQuota) {
 		g.meter.ObserveQuota(id, q)
+		g.enqueueQuota(key, q)
 		if err := g.store.SaveQuota(ctx, key, q); err != nil && ctx.Err() == nil {
 			g.logger.Warn("failed to share subscription quota", logger.Error(err))
 		}
@@ -96,27 +98,33 @@ func preferQuota(nodes []*providerNode, quota map[string]domain.SubscriptionQuot
 type ManagedGateway interface {
 	GatewayService
 	QuotaManager
+	DrainQuotaSnapshots(context.Context) error
 }
 
 type QuotaManager interface {
 	SubscriptionQuotas(context.Context) (QuotaReport, error)
 	RefreshQuota(context.Context, int64) error
 	RefreshQuotas(context.Context) error
+	RefreshQuotaBatch(context.Context, []int64, bool) (QuotaRefreshResult, error)
 }
 
 type QuotaReport struct {
-	Accounts       []AccountQuota `json:"accounts"`
-	MonitorOnly    bool           `json:"monitorOnly"`
-	AutoRefresh    bool           `json:"autoRefresh"`
-	WarningPercent int            `json:"warningPercent"`
+	HistoryUnavailable bool           `json:"historyUnavailable,omitempty"`
+	Accounts           []AccountQuota `json:"accounts"`
+	MonitorOnly        bool           `json:"monitorOnly"`
+	AutoRefresh        bool           `json:"autoRefresh"`
+	WarningPercent     int            `json:"warningPercent"`
 }
 
 type AccountQuota struct {
 	domain.SubscriptionQuota
-	Channels     []int64    `json:"channels"`
-	QueryChannel int64      `json:"queryChannel,omitempty"`
-	State        string     `json:"state"`
-	ResumeAt     *time.Time `json:"resumeAt,omitempty"`
+	NeedsQuery   bool                      `json:"needsQuery,omitempty"`
+	RetryAt      *time.Time                `json:"retryAt,omitempty"`
+	LastKnown    *domain.SubscriptionQuota `json:"lastKnown,omitempty"`
+	Channels     []int64                   `json:"channels"`
+	QueryChannel int64                     `json:"queryChannel,omitempty"`
+	State        string                    `json:"state"`
+	ResumeAt     *time.Time                `json:"resumeAt,omitempty"`
 }
 
 func (g *gatewayService) subscriptionNodes() []*providerNode {
@@ -144,30 +152,53 @@ func (g *gatewayService) SubscriptionQuotas(ctx context.Context) (QuotaReport, e
 	}
 	nodes := g.subscriptionNodes()
 	samples := g.quotaSamples(ctx, nodes)
+	history, err := g.quotaHistory(ctx, samples)
+	if err != nil {
+		g.logger.Warn("failed to load quota history", logger.Error(err))
+		report.HistoryUnavailable = true
+	}
+	retries := g.store.QuotaRetries(ctx, slices.Collect(maps.Keys(samples)))
+	now := time.Now()
 	index := make(map[string]int)
 	for _, n := range nodes {
 		i, ok := index[n.quotaKey]
 		if !ok {
 			i = len(report.Accounts)
 			index[n.quotaKey] = i
-			q := samples[n.quotaKey]
+			live := samples[n.quotaKey]
+			latest := live.Merge(history[n.quotaKey])
+			q := latest.Current(now)
 			account := AccountQuota{SubscriptionQuota: q, State: q.State()}
-			if !cfg.QuotaMonitorOnly {
-				for _, w := range []*domain.QuotaWindow{q.FiveHour, q.SevenDay} {
-					if w != nil && w.UsedPercent >= 100 {
-						until := w.ValidUntil()
-						if account.ResumeAt == nil || until.After(*account.ResumeAt) {
-							account.ResumeAt = &until
-						}
-					}
+			if retry, ok := retries[n.quotaKey]; ok {
+				account.RetryAt = &retry
+			} else if !report.HistoryUnavailable {
+				account.NeedsQuery = needsQuotaQuery(latest, now)
+			}
+			if latest.FiveHour != q.FiveHour || latest.SevenDay != q.SevenDay {
+				old := domain.SubscriptionQuota{}
+				if q.FiveHour == nil {
+					old.FiveHour = latest.FiveHour
 				}
+				if q.SevenDay == nil {
+					old.SevenDay = latest.SevenDay
+				}
+				account.LastKnown = &old
+			}
+			if resume := live.ResumeAt(); !cfg.QuotaMonitorOnly && !resume.IsZero() {
+				account.ResumeAt = &resume
 			}
 			report.Accounts = append(report.Accounts, account)
 		}
 		row := &report.Accounts[i]
 		row.Channels = append(row.Channels, n.channelID)
-		if row.QueryChannel == 0 && g.canQueryQuota(n) {
+		if g.canQueryQuota(n) && (row.QueryChannel == 0 || !g.health.isAvailable(row.QueryChannel)) {
 			row.QueryChannel = n.channelID
+		}
+	}
+	for i := range report.Accounts {
+		account := &report.Accounts[i]
+		if account.QueryChannel == 0 || !g.health.isAvailable(account.QueryChannel) {
+			account.NeedsQuery = false
 		}
 	}
 	return report, ctx.Err()

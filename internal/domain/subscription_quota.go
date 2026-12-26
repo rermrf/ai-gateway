@@ -18,8 +18,10 @@ const (
 )
 
 // SubscriptionQuota 只表示上游订阅的通用额度，模型专属或额外付费额度不参与账号调度。
-// 两个窗口独立更新，nil 表示没有可靠数据。
+// 各窗口独立更新，nil 表示没有可靠数据。
 type SubscriptionQuota struct {
+	// 仅用于未注明具体窗口的账号级统一拒绝。
+	Unified  *QuotaWindow `json:"unified,omitempty"`
 	FiveHour *QuotaWindow `json:"fiveHour,omitempty"`
 	SevenDay *QuotaWindow `json:"sevenDay,omitempty"`
 }
@@ -62,7 +64,9 @@ func (w *QuotaWindow) ValidUntil() time.Time {
 	return until
 }
 
-func (q SubscriptionQuota) Empty() bool { return q.FiveHour == nil && q.SevenDay == nil }
+func (q SubscriptionQuota) Empty() bool {
+	return q.FiveHour == nil && q.SevenDay == nil && q.Unified == nil
+}
 
 // Merge 只接受各窗口的新样本，防止较早开始的慢查询覆盖新结果。
 func (q SubscriptionQuota) Merge(next SubscriptionQuota) SubscriptionQuota {
@@ -72,10 +76,13 @@ func (q SubscriptionQuota) Merge(next SubscriptionQuota) SubscriptionQuota {
 		}
 		return prev
 	}
-	return SubscriptionQuota{FiveHour: newer(q.FiveHour, next.FiveHour), SevenDay: newer(q.SevenDay, next.SevenDay)}
+	return SubscriptionQuota{Unified: newer(q.Unified, next.Unified), FiveHour: newer(q.FiveHour, next.FiveHour), SevenDay: newer(q.SevenDay, next.SevenDay)}
 }
 
 func (q SubscriptionQuota) Current(now time.Time) SubscriptionQuota {
+	if q.Unified != nil && !now.Before(q.Unified.ValidUntil()) {
+		q.Unified = nil
+	}
 	if q.FiveHour != nil && !now.Before(q.FiveHour.ValidUntil()) {
 		q.FiveHour = nil
 	}
@@ -91,7 +98,7 @@ func (q SubscriptionQuota) State() string {
 		return QuotaUnknown
 	}
 	var peak float64
-	for _, w := range []*QuotaWindow{q.FiveHour, q.SevenDay} {
+	for _, w := range []*QuotaWindow{q.FiveHour, q.SevenDay, q.Unified} {
 		if w != nil {
 			peak = max(peak, w.UsedPercent)
 		}
@@ -103,4 +110,15 @@ func (q SubscriptionQuota) State() string {
 		return QuotaWarning
 	}
 	return QuotaNormal
+}
+
+// ResumeAt 多个窗口都耗尽时等到较晚者恢复。未知重置时间时返回样本过期时间。
+func (q SubscriptionQuota) ResumeAt() time.Time {
+	var resume time.Time
+	for _, w := range []*QuotaWindow{q.FiveHour, q.SevenDay, q.Unified} {
+		if w != nil && w.UsedPercent >= 100 && w.ValidUntil().After(resume) {
+			resume = w.ValidUntil()
+		}
+	}
+	return resume
 }

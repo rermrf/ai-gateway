@@ -110,6 +110,9 @@ func TestBackgroundPricingSnapshotSurvivesRestart(t *testing.T) {
 			{AboveTokens: 100000, PromptPrice: 2, CompletionPrice: 10},
 		}}, 0.6, map[string]float64{"web_search_call": 0.01}),
 	}
+	zero := 0.0
+	ref.Pricing.CostMultiplier = &zero
+	ref.Pricing.SubscriptionKey = "background"
 	require.NoError(t, repository.NewResponseRefRepository(dao.NewResponseRefDAO(db)).Create(ctx, &ref))
 	// 模拟进程重启，管理员已修改模型单价、工具单价和密钥分组。
 	require.NoError(t, db.Create(&dao.ModelRate{ModelPattern: "priced", PromptPrice: 200, CompletionPrice: 100}).Error)
@@ -127,6 +130,8 @@ func TestBackgroundPricingSnapshotSurvivesRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, 0.1900012, *rows[0].Cost)
+	require.Equal(t, "background", rows[0].SubscriptionKey)
+	require.Equal(t, 0.01, *rows[0].UpstreamCost)
 	require.Equal(t, 0.6, *rows[0].PriceMultiplier)
 	require.Equal(t, 0.01, *rows[0].ToolCost)
 	require.Equal(t, 100000, *rows[0].TierAboveTokens)
@@ -170,7 +175,7 @@ func TestPriceChangeDuringRequest(t *testing.T) {
 			close(release)
 		}
 	}()
-	p := &domain.Provider{Name: "test", Type: "openai", BaseURL: server.URL, APIKey: "test", Enabled: true}
+	p := &domain.Provider{Name: "test", Models: []string{"target"}, Type: "openai", BaseURL: server.URL, APIKey: "test", Enabled: true}
 	require.NoError(t, repo.Create(ctx, p))
 	group := &domain.ProviderGroup{Name: "pricing", Enabled: true, PriceMultiplier: 0.6, ProviderIDs: []int64{p.ID}, UserIDs: []int64{1}}
 	require.NoError(t, groups.Save(ctx, group))

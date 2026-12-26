@@ -3,8 +3,10 @@ package dao
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -13,6 +15,7 @@ import (
 
 // Provider 是提供商配置的数据库模型。
 type Provider struct {
+	CostMultiplier     *float64  `gorm:"type:decimal(12,6)"`
 	ProviderGroupIDs   []int64   `gorm:"-"`
 	MaxConcurrency     int       `gorm:"not null;default:0"`
 	ConcurrencyGroupID int64     `gorm:"not null;default:0;index"`
@@ -41,6 +44,8 @@ func (Provider) TableName() string {
 
 // ProviderDAO 定义 Provider 的数据访问操作。
 type ProviderDAO interface {
+	UpdateSubscriptionModels(context.Context, int64, string, string, string) error
+	CreateSubscription(ctx context.Context, provider *Provider, credential *ProviderOAuthCredential) error
 	Create(ctx context.Context, provider *Provider) error
 	Update(ctx context.Context, provider *Provider) error
 	Delete(ctx context.Context, id int64) error
@@ -62,31 +67,50 @@ func NewGormProviderDAO(db *gorm.DB) ProviderDAO {
 
 func (d *GormProviderDAO) Create(ctx context.Context, p *Provider) error {
 	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if p.ProviderGroupIDs != nil {
-			if err := lockGroups(tx); err != nil {
-				return err
-			}
-		}
-		if err := checkConcurrencyGroup(tx, p.ConcurrencyGroupID); err != nil {
-			return err
-		}
-		if p.IsDefault {
-			// Unset other defaults for this type
-			if err := tx.Model(&Provider{}).Where("type = ? AND is_default = ?", p.Type, true).Update("is_default", false).Error; err != nil {
-				return err
-			}
-		}
-		enabled := p.Enabled
-		if err := tx.Create(p).Error; err != nil {
-			return err
-		}
-		if !enabled {
-			if err := tx.Model(p).Update("enabled", false).Error; err != nil {
-				return err
-			}
-		}
-		return setProviderGroups(tx, p.ID, p.ProviderGroupIDs)
+		return insertProvider(tx, p)
 	})
+}
+
+// 创建和授权只在一个事务中落库。使用 INSERT，不覆盖现有绑定。
+func (d *GormProviderDAO) CreateSubscription(ctx context.Context, p *Provider, cred *ProviderOAuthCredential) error {
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := insertProvider(tx, p); err != nil {
+			return err
+		}
+		cred.ProviderID = p.ID
+		return tx.Create(cred).Error
+	})
+}
+
+func insertProvider(tx *gorm.DB, p *Provider) error {
+	if p.ProviderGroupIDs != nil {
+		if err := lockGroups(tx); err != nil {
+			return err
+		}
+	}
+	if err := checkConcurrencyGroup(tx, p.ConcurrencyGroupID); err != nil {
+		return err
+	}
+	if p.IsDefault {
+		// Unset other defaults for this type
+		if err := tx.Model(&Provider{}).Where("type = ? AND is_default = ?", p.Type, true).Update("is_default", false).Error; err != nil {
+			return err
+		}
+	}
+	enabled := p.Enabled
+	if err := tx.Create(p).Error; err != nil {
+		var dbErr *mysql.MySQLError
+		if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &dbErr) && dbErr.Number == 1062) {
+			return errs.ErrProviderNameTaken
+		}
+		return err
+	}
+	if !enabled {
+		if err := tx.Model(p).Update("enabled", false).Error; err != nil {
+			return err
+		}
+	}
+	return setProviderGroups(tx, p.ID, p.ProviderGroupIDs)
 }
 
 func (d *GormProviderDAO) Update(ctx context.Context, p *Provider) error {
@@ -168,3 +192,24 @@ func (d *GormProviderDAO) GetDefaultByType(ctx context.Context, providerType str
 }
 
 var _ ProviderDAO = (*GormProviderDAO)(nil)
+
+// UpdateSubscriptionModels 只更新模型列，防止覆盖同时修改的并发、代理或凭据设置。
+func (d *GormProviderDAO) UpdateSubscriptionModels(ctx context.Context, id int64, binding, authType, models string) error {
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var p Provider
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "auth_type").Where("id = ?", id).Limit(1).Find(&p).Error; err != nil {
+			return err
+		}
+		if p.ID == 0 || p.AuthType != authType {
+			return errs.ErrProviderNotFound
+		}
+		var cred ProviderOAuthCredential
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("provider_id", "binding_id").Where("provider_id = ?", id).Limit(1).Find(&cred).Error; err != nil {
+			return err
+		}
+		if cred.ProviderID != id || cred.BindingID != binding {
+			return errs.ErrProviderUnavailable
+		}
+		return tx.Model(&p).Select("Models", "UpdatedAt").Updates(&Provider{Models: models, UpdatedAt: time.Now()}).Error
+	})
+}

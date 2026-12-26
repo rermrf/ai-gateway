@@ -14,6 +14,7 @@ import type {
     OpenAIPKCEStartResult,
     OAuthProvidersOverview,
     QuotaReport,
+    QuotaRefreshResult,
     BatchRefreshResult,
     BatchProbeResult,
     CreateProviderRequest,
@@ -188,11 +189,11 @@ export const providerApi = {
         return res.data.data.models
     },
 
-    fetchModelsById: async (id: number, signal: AbortSignal): Promise<string[]> => {
+    fetchModelsById: async (id: number, signal: AbortSignal, refresh = true): Promise<string[]> => {
         const res = await apiClient.post<ApiResponse<{ models: string[] }>>(
             `/admin/providers/${id}/fetch-models`,
             {},
-            { signal },
+            { signal, params: { refresh: refresh ? 1 : 0 }, timeout: 15000 },
         )
         return res.data.data.models
     },
@@ -298,11 +299,40 @@ export const providerApi = {
 
 // ========== Admin API (OAuth Credentials Center) ==========
 
+export interface NewSubscription {
+    costMultiplier?: number | null
+    type: 'openai' | 'anthropic'
+    callbackURL?: string
+    state?: string
+    authInput?: string
+    providerGroupIds: number[]
+    proxyMode: ProviderProxyMode
+    proxyURL?: string
+    maxConcurrency: number
+    enabled: boolean
+}
+
 export const oauthProvidersApi = {
+    start: async (type: NewSubscription['type']) => {
+        const res = await apiClient.post<ApiResponse<OpenAIPKCEStartResult>>('/admin/oauth-providers/start', { type })
+        return res.data.data
+    },
+    create: async (input: NewSubscription) => {
+        const res = await apiClient.post<ApiResponse<{ id: number; name: string; reloaded: boolean }>>(
+            '/admin/oauth-providers', input, { timeout: 45000 },
+        )
+        return res.data.data
+    },
     quotas: async (signal: AbortSignal) =>
         (await apiClient.get<ApiResponse<QuotaReport>>('/admin/oauth-providers/quota', { signal })).data.data,
     refreshQuota: async (id: number) => {
         await apiClient.post(`/admin/oauth-providers/${id}/quota`)
+    },
+    batchQuota: async (providerIds: number[], missingOnly: boolean) => {
+        const res = await apiClient.post<ApiResponse<QuotaRefreshResult>>(
+            '/admin/oauth-providers/batch-quota', { providerIds, missingOnly }, { timeout: 60000 },
+        )
+        return res.data.data
     },
     overview: async (): Promise<OAuthProvidersOverview> => {
         const res = await apiClient.get<ApiResponse<OAuthProvidersOverview>>('/admin/oauth-providers')

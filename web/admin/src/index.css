@@ -187,7 +187,7 @@
   .rate-coverage-table thead { display: none; }
   .rate-coverage-table tr {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
     align-items: center;
     gap: 0.5rem;
     padding: 1rem;
@@ -198,7 +198,7 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .rate-coverage-table td:nth-child(5) { grid-column: 1; }
+  .rate-coverage-table td:nth-child(6) { grid-column: 1; }
   .rate-coverage-table td:last-child { grid-column: 2 / -1; }
   .rate-coverage-table .rate-mobile-title { display: block; }
 }
@@ -294,6 +294,27 @@
 .provider-table .row-title > div > div { overflow-wrap: anywhere; }
 .provider-table .row-actions, .users-table .row-actions { white-space: nowrap; }
 .users-table .user-email { max-width: 13rem; white-space: normal; overflow-wrap: anywhere; }
+
+/* 渠道用量弹窗挂载在 body 下，窄屏按每个维度展示明细。 */
+@media (max-width: 639px) {
+  .channel-usage-breakdown, .channel-usage-breakdown tbody { display: block; }
+  .channel-usage-breakdown thead { display: none; }
+  .channel-usage-breakdown tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .channel-usage-breakdown td:first-child { grid-column: 1 / -1; max-width: none; }
+  .channel-usage-breakdown td[data-label]::before {
+    display: block;
+    margin-bottom: 3px;
+    content: attr(data-label);
+    font-size: 11px;
+    color: rgb(var(--tx3));
+  }
+}
 
 /* 列表随内容区宽度切换，侧栏展开时同样能直接操作每一行。 */
 @container workspace (max-width: 959px) {

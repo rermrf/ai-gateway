@@ -56,7 +56,7 @@ func TestScheduleHTTPProjectionAndAudit(t *testing.T) {
 	}))
 	defer upstream.Close()
 	cfg := config.DefaultConfig()
-	p := domain.Provider{ID: 7, Type: "openai", Name: "test", APIKey: "test", Enabled: true, MaxConcurrency: 1, BaseURL: upstream.URL}
+	p := domain.Provider{ID: 7, Type: "openai", Name: "test", APIKey: "test", Enabled: true, Models: []string{"example"}, MaxConcurrency: 1, BaseURL: upstream.URL}
 	l := logger.NewNopLogger()
 	g := gateway.NewManagedGateway(responseProviders{provider: p}, scheduleRules{}, schedulePool{}, nil, nil, l, cfg, client, nil, turnRates{})
 	engine := gin.New()
@@ -102,6 +102,48 @@ func (k *changingGroupKeys) ValidateAPIKey(ctx context.Context, raw string) (*do
 	return key, err
 }
 
+func TestChannelModelsRestrictUnlistedRequests(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, "/responses/input_tokens", r.URL.Path)
+		_, _ = fmt.Fprint(w, `{"object":"response.input_tokens","input_tokens":2}`)
+	}))
+	defer upstream.Close()
+	p := domain.Provider{
+		ID: 7, Type: "openai", Name: "test", APIKey: "test", Enabled: true, BaseURL: upstream.URL,
+		Models: []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6.3-astra"},
+	}
+	l := logger.NewNopLogger()
+	g := gateway.NewGatewayService(responseProviders{provider: p}, scheduleRules{}, responseGroups{}, l)
+	keys := &changingGroupKeys{}
+	keys.group.Store(&domain.ProviderGroup{ID: 6, Enabled: true, ProviderIDs: []int64{7}, PriceMultiplier: 1})
+	logs := responseLogs{logs: make(chan domain.UsageLog, 8)}
+	svc := chat.NewService(g, nil, logs, l)
+	engine := gin.New()
+	NewOpenAIHandler(g, svc, keys, l).RegisterRoutes(engine)
+	NewAnthropicHandler(svc, keys, l).RegisterRoutes(engine)
+	for _, tc := range []struct{ path, body string }{
+		{"chat/completions", `{"model":"5.6sol","messages":[{"role":"user","content":"hi"}]}`},
+		{"chat/completions", `{"model":"gpt-5.6-sol","stream":true,"messages":[]}`},
+		{"responses", `{"model":"gpt-5.6-sol","input":"hi"}`},
+		{"responses/input_tokens", `{"model":"gpt-5.6-sol","input":"hi"}`},
+		{"messages", `{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"hi"}],"max_tokens":16}`},
+	} {
+		body := serveResponse(t, engine, tc.path, tc.body, http.StatusNotFound)
+		if tc.path != "messages" {
+			require.Contains(t, body, `"code":"model_not_found"`)
+		}
+		log := logs.next(t)
+		require.Zero(t, log.ChannelID)
+		require.Equal(t, http.StatusNotFound, log.StatusCode)
+	}
+	require.Zero(t, calls.Load())
+	// 白名单为空且不涉及历史响应时，仍允许不指定模型的输入计数。
+	serveResponse(t, engine, "responses/input_tokens", `{"input":"hi"}`, http.StatusOK)
+	require.EqualValues(t, 1, calls.Load())
+}
+
 type turnRates struct {
 	modelrate.Service
 }
@@ -120,7 +162,7 @@ func TestWebSocketCapacityPerTurn(t *testing.T) {
 	}))
 	defer upstream.Close()
 	cfg := config.DefaultConfig()
-	p := domain.Provider{ID: 7, Type: "openai", Name: "test", APIKey: "test", Enabled: true, MaxConcurrency: 1, BaseURL: upstream.URL}
+	p := domain.Provider{ID: 7, Type: "openai", Name: "test", APIKey: "test", Enabled: true, Models: []string{"example"}, MaxConcurrency: 1, BaseURL: upstream.URL}
 	l := logger.NewNopLogger()
 	g := gateway.NewManagedGateway(responseProviders{provider: p}, scheduleRules{}, schedulePool{}, nil, nil, l, cfg, client, nil, turnRates{})
 	engine := gin.New()
@@ -163,6 +205,18 @@ func TestWebSocketCapacityPerTurn(t *testing.T) {
 	var denied map[string]any
 	require.NoError(t, conn.ReadJSON(&denied))
 	require.Equal(t, float64(403), denied["status"])
+	// 放宽分组白名单后，下一轮生成仍受渠道模型限制。
+	unrestricted := *access
+	unrestricted.AllowedModels = nil
+	keys.group.Store(&unrestricted)
+	require.NoError(t, conn.WriteJSON(gin.H{"type": "response.create", "input": "hi", "model": "other"}))
+	var missing map[string]any
+	require.NoError(t, conn.ReadJSON(&missing))
+	require.Equal(t, float64(404), missing["status"])
+	require.Contains(t, missing["error"], "code")
+	require.Equal(t, "model_not_found", missing["error"].(map[string]any)["code"])
+	require.Zero(t, logs.next(t).ChannelID)
+	keys.group.Store(access)
 	// 同一 WebSocket 连接的下一轮会读取新的上限。空闲期间不占用用户及密钥名额。
 	store := scheduling.New(client, cfg.Scheduler)
 	_, other, err := store.Acquire(t.Context(), []redislease.Bucket{{Key: scheduling.User(8)}, {Key: scheduling.APIKey(11)}}, redislease.Affinity{})

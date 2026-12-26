@@ -83,6 +83,20 @@ export function TokenBreakdown({ log }: { log: UsageLog }) {
                     </div>
                 ))}
             </div>
+            {log.provider === 'anthropic' && (log.claudePrefixStatus || write != null) && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-tx-2">
+                    {write != null && write > 0 && (
+                        log.cacheWrite5mTokens == null && log.cacheWrite1hTokens == null
+                            ? <span>上游未区分写入时长</span>
+                            : <span>写入明细 · 5 分钟 {count(log.cacheWrite5mTokens)} · 1 小时 {count(log.cacheWrite1hTokens)}</span>
+                    )}
+                    {log.claudePrefixStatus && (
+                        <span title="仅比较本实例最近 30 分钟同一会话的工具定义和系统指令，实际命中以上游报告为准">
+                            工具与系统前缀 · {{ first: '首次观测', same: '相同', changed: '已变化', unknown: '缺少会话标识' }[log.claudePrefixStatus]}
+                        </span>
+                    )}
+                </div>
+            )}
             <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-2.5 text-xs text-tx-2">
                 <span>总输入 {count(context)}</span>
                 <span>输出 {count(log.outputTokens)}</span>

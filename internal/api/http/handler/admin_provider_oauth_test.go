@@ -17,6 +17,7 @@ import (
 	"ai-gateway/config"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/repositorytest"
 	"ai-gateway/internal/service/auth"
 	"ai-gateway/internal/service/catalog"
@@ -27,6 +28,7 @@ import (
 )
 
 type memProviderRepo struct {
+	repository.ProviderRepository
 	mu    sync.RWMutex
 	seq   int64
 	items map[int64]*domain.Provider
@@ -50,6 +52,12 @@ func (r *memProviderRepo) Update(_ context.Context, p *domain.Provider) error {
 	defer r.mu.Unlock()
 	cp := *p
 	r.items[p.ID] = &cp
+	return nil
+}
+func (r *memProviderRepo) UpdateSubscriptionModels(_ context.Context, p *domain.Provider) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.items[p.ID].Models = p.Models
 	return nil
 }
 func (r *memProviderRepo) Delete(_ context.Context, id int64) error {
@@ -347,6 +355,26 @@ func TestAdminAnthropicProviderOAuthLifecycleAndRedaction(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "claude-sonnet-4-5")
 
+	// 目录、提供商设置和推理路由必须共享变更，目录不得泄露凭据和内部身份。
+	const modelsPath = "/api/admin/oauth-providers/1/models"
+	rec = doReq(http.MethodPost, modelsPath, gin.H{"action": "load"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"source":"upstream"`)
+	require.NotContains(t, rec.Body.String(), setupTok)
+	require.NotContains(t, rec.Body.String(), "bindingId")
+	rec = doReq(http.MethodPut, modelsPath, gin.H{"models": []string{"*"}})
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = doReq(http.MethodPut, modelsPath, gin.H{"models": []string{"claude-manual"}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	ids, err := gwSvc.ListModels(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"claude-manual"}, ids)
+	rec = doReq(http.MethodPut, modelsPath, gin.H{"models": []string{}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	ids, err = gwSvc.ListModels(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"claude-sonnet-4-5"}, ids)
+
 	// 4. 解绑
 	rec = doReq(http.MethodDelete, "/api/admin/providers/1/oauth/anthropic", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -557,7 +585,7 @@ func TestProviderSwitchToAPIKeyRemovesOldBinding(t *testing.T) {
 	oauth, err := provideroauth.NewService(repo, newMemOAuthRepo(), nil, cfg, l)
 	require.NoError(t, err)
 	svc := provider.NewService(repo, oauth, l)
-	p := &domain.Provider{Name: "one", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAnthropicOAuth, Enabled: true}
+	p := &domain.Provider{Models: []string{"claude-sonnet"}, Name: "one", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAnthropicOAuth, Enabled: true}
 	require.NoError(t, svc.Create(ctx, p))
 	_, err = oauth.ImportAnthropicAuth(ctx, p.ID, "sk-ant-oat-test")
 	require.NoError(t, err)

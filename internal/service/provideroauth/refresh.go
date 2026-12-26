@@ -147,7 +147,11 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 		if tok.RefreshToken == "" {
 			tok.RefreshToken = refreshToken
 		}
-		status, err := s.persistAnthropicToken(ctx, providerID, cred.AuthMethod, tok, cred.AccountID, cred.OrganizationID, cred.Email, cred.PlanType, time.Time{}, cred)
+		next, err := s.buildAnthropicCredential(providerID, cred.AuthMethod, tok, cred.AccountID, cred.OrganizationID, cred.Email, cred.PlanType, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		status, err := s.saveCredential(ctx, next, cred)
 		if err != nil {
 			return nil, err
 		}
@@ -173,9 +177,13 @@ func (s *service) refreshLocked(ctx context.Context, initial *domain.ProviderOAu
 		tok.RefreshToken = refreshToken
 	}
 
-	status, err := s.persistToken(ctx, providerID, cred.AuthMethod, tok, jwtClaims{
+	next, err := s.buildOpenAICredential(providerID, cred.AuthMethod, tok, jwtClaims{
 		AccountID: cred.AccountID, Email: cred.Email, PlanType: cred.PlanType,
-	}, cred)
+	})
+	if err != nil {
+		return nil, err
+	}
+	status, err := s.saveCredential(ctx, next, cred)
 	if err != nil {
 		return nil, err
 	}

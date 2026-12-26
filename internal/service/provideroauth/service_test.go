@@ -19,10 +19,12 @@ import (
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
+	"ai-gateway/internal/repository"
 	"ai-gateway/internal/repository/repositorytest"
 )
 
 type stubProviderRepo struct {
+	repository.ProviderRepository
 	mu        sync.RWMutex
 	providers map[int64]*domain.Provider
 }

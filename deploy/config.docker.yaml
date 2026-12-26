@@ -1,0 +1,25 @@
+# 容器使用服务名连接数据库和缓存。密钥由 Compose 通过环境变量注入。
+app:
+  name: ai-gateway
+  env: production
+log:
+  level: info
+  format: json
+http:
+  addr: ":8081"
+mysql:
+  host: mysql
+  port: 3306
+  user: ai_gateway
+  database: ai_gateway
+  charset: utf8mb4
+  maxIdle: 10
+  maxOpen: 100
+redis:
+  addr: redis:6379
+auth:
+  enabled: true
+proxy:
+  noProxy: "localhost,127.0.0.1"
+monitoring:
+  discoverChannels: true

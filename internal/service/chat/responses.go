@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ai-gateway/config"
+	"ai-gateway/internal/converter"
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
@@ -61,6 +62,9 @@ func (s *service) ownedResponse(ctx context.Context, id string, meta RequestMeta
 
 func (s *service) prepare(ctx context.Context, req *domain.ChatRequest, meta RequestMeta) error {
 	req.Scheduling = domain.ScheduleMeta{Limits: meta.Limits, Group: meta.Group, UserID: meta.UserID, Protocol: meta.ClientProtocol, SessionID: meta.SessionID, ThreadID: meta.ThreadID}
+	if meta.ClientProtocol == domain.ProtocolAnthropic && req.Scheduling.SessionID == "" && req.Inbound != nil {
+		req.Scheduling.SessionID = converter.ClaudeSessionID(req.Inbound.Fields["metadata"])
+	}
 	if meta.APIKeyID != nil {
 		req.Scheduling.APIKeyID = *meta.APIKeyID
 	}

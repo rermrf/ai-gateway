@@ -265,51 +265,6 @@ func (mr *MockUsageLogRepositoryMockRecorder) GetStatsByUserID(arg0, arg1 interf
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetStatsByUserID", reflect.TypeOf((*MockUsageLogRepository)(nil).GetStatsByUserID), arg0, arg1)
 }
 
-// GetTopAPIKeys mocks base method.
-func (m *MockUsageLogRepository) GetTopAPIKeys(arg0 context.Context, arg1, arg2 int) ([]domain.UsageLeaderboardEntry, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTopAPIKeys", arg0, arg1, arg2)
-	ret0, _ := ret[0].([]domain.UsageLeaderboardEntry)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetTopAPIKeys indicates an expected call of GetTopAPIKeys.
-func (mr *MockUsageLogRepositoryMockRecorder) GetTopAPIKeys(arg0, arg1, arg2 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTopAPIKeys", reflect.TypeOf((*MockUsageLogRepository)(nil).GetTopAPIKeys), arg0, arg1, arg2)
-}
-
-// GetTopClientIPs mocks base method.
-func (m *MockUsageLogRepository) GetTopClientIPs(arg0 context.Context, arg1, arg2 int) ([]domain.UsageLeaderboardEntry, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTopClientIPs", arg0, arg1, arg2)
-	ret0, _ := ret[0].([]domain.UsageLeaderboardEntry)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetTopClientIPs indicates an expected call of GetTopClientIPs.
-func (mr *MockUsageLogRepositoryMockRecorder) GetTopClientIPs(arg0, arg1, arg2 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTopClientIPs", reflect.TypeOf((*MockUsageLogRepository)(nil).GetTopClientIPs), arg0, arg1, arg2)
-}
-
-// GetTopUsers mocks base method.
-func (m *MockUsageLogRepository) GetTopUsers(arg0 context.Context, arg1, arg2 int) ([]domain.UsageLeaderboardEntry, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTopUsers", arg0, arg1, arg2)
-	ret0, _ := ret[0].([]domain.UsageLeaderboardEntry)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetTopUsers indicates an expected call of GetTopUsers.
-func (mr *MockUsageLogRepositoryMockRecorder) GetTopUsers(arg0, arg1, arg2 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTopUsers", reflect.TypeOf((*MockUsageLogRepository)(nil).GetTopUsers), arg0, arg1, arg2)
-}
-
 // List mocks base method.
 func (m *MockUsageLogRepository) List(arg0 context.Context, arg1, arg2 int, arg3 map[string]interface{}) ([]*domain.UsageLog, int64, error) {
 	m.ctrl.T.Helper()
@@ -338,6 +293,21 @@ func (m *MockUsageLogRepository) Transaction(arg0 context.Context, arg1 func(con
 func (mr *MockUsageLogRepositoryMockRecorder) Transaction(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Transaction", reflect.TypeOf((*MockUsageLogRepository)(nil).Transaction), arg0, arg1)
+}
+
+// UsageReport mocks base method.
+func (m *MockUsageLogRepository) UsageReport(arg0 context.Context, arg1 domain.UsageQuery) ([]domain.UsageLeaderboardEntry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UsageReport", arg0, arg1)
+	ret0, _ := ret[0].([]domain.UsageLeaderboardEntry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UsageReport indicates an expected call of UsageReport.
+func (mr *MockUsageLogRepositoryMockRecorder) UsageReport(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UsageReport", reflect.TypeOf((*MockUsageLogRepository)(nil).UsageReport), arg0, arg1)
 }
 
 // MockAPIKeyRepository is a mock of APIKeyRepository interface.

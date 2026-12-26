@@ -34,7 +34,7 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 		tracing.Finish(routeSpan, err)
 		return execution{}, err
 	}
-	plan, err := g.routePlan(req)
+	plan, err := g.resolveRoute(routeCtx, req)
 	tracing.Finish(routeSpan, err)
 	if err == nil && g.rates != nil && req.Scheduling.UserID > 0 && req.ResponseOperation != domain.CountResponseTokens {
 		// 路由决定实际计费模型。所有故障转移和后续异步结算共用这份不可变快照。
@@ -53,9 +53,6 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 			return execution{}, errs.New(errs.CodeInternalError, "暂时无法获取模型价格")
 		}
 		req.Scheduling.Pricing = domain.NewPriceSnapshot(rate, multiplier, g.toolPrices)
-	}
-	if err == nil {
-		plan, err = g.filterInherited(ctx, plan, req)
 	}
 	req.Scheduling.ScheduleMs = time.Since(start).Milliseconds()
 	if err != nil {
@@ -77,6 +74,7 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 			if lastErr != nil && ctx.Err() == nil && !requestLimitHit(err) && !errors.Is(err, errs.ErrSchedulerUnavailable) {
 				return execution{}, lastErr
 			}
+			req.Scheduling.LocalReject = true
 			copyRouteMeta(req, &base)
 			return execution{}, err
 		}
@@ -85,6 +83,14 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 			slot.ctx = trace.ContextWithSpan(slot.ctx, trace.SpanFromContext(ctx))
 		}
 		base.Scheduling.Failovers = i
+		base.Scheduling.SubscriptionKey = slot.node.quotaKey
+		if req.Scheduling.Pricing != nil {
+			// 分组报价在所有尝试间保持不变，账号和采购倍率取最终渠道。
+			price := *req.Scheduling.Pricing
+			price.CostMultiplier = slot.node.costMultiplier
+			price.SubscriptionKey = slot.node.quotaKey
+			base.Scheduling.Pricing = &price
+		}
 		base.Scheduling.SharedKey = ""
 		if len(slot.node.buckets) > 1 {
 			base.Scheduling.SharedKey = slot.node.buckets[1].Key
@@ -95,15 +101,21 @@ func (g *gatewayService) dispatch(ctx context.Context, req *domain.ChatRequest, 
 		req.Scheduling = attempt.Scheduling
 		copyRouteMeta(req, &attempt)
 		if !started || errors.Is(err, errs.ErrSchedulerUnavailable) {
+			req.Scheduling.LocalReject = !started
 			return execution{}, err
 		}
 		if err == nil {
-			g.recordOutcome(slot.node, lb, nil, false)
+			g.recordOutcome(slot.node, plan.model, lb, nil, false)
+			g.observeCodex(ctx, &attempt)
+			g.observeClaudePrefix(&attempt, slot.node)
 			*req = attempt
 			return result, nil
 		}
+		if req.ResponseOperation == domain.CreateResponse {
+			slot.node.recordModelRejection(ctx, plan.model, start.UTC(), err)
+		}
 		lastErr = err
-		canRetry := g.recordOutcome(slot.node, lb, err, requiresSingleExecution(&attempt))
+		canRetry := g.recordOutcome(slot.node, plan.model, lb, err, requiresSingleExecution(&attempt))
 		if lb == nil || !canRetry || ctx.Err() != nil {
 			break
 		}
@@ -125,6 +137,7 @@ func (g *gatewayService) executeAttempt(ctx context.Context, slot admission, req
 	if err != nil {
 		return result, err, false
 	}
+	g.prepareCodex(slot.ctx, req, slot.node)
 	if stream {
 		result.stream, err = g.timedStream(ctx, slot, req)
 	} else {

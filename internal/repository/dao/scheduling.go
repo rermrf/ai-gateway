@@ -8,6 +8,10 @@ import (
 )
 
 type SchedulingDAO interface {
+	ModelSnapshots(context.Context, []string) ([]SubscriptionModelSnapshot, error)
+	MergeModelSnapshot(context.Context, string, func(string) (string, error)) error
+	SaveQuotaSnapshots(context.Context, []SubscriptionQuotaSnapshot) error
+	QuotaSnapshots(context.Context, []string) ([]SubscriptionQuotaSnapshot, error)
 	UsageBuckets(ctx context.Context, from, to time.Time) ([]UsageBucket, error)
 	ConcurrencyLimits(ctx context.Context, ownerID int64, keys bool) ([]User, []APIKey, error)
 }

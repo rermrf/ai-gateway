@@ -18,15 +18,18 @@ import (
 
 // CatalogPrice 包含文本基础价与上下文阶梯价，单位为美元 / 百万 Token。
 type CatalogPrice struct {
-	ProviderID string            `json:"providerId"`
-	Provider   string            `json:"provider"`
-	ModelID    string            `json:"modelId"`
-	Name       string            `json:"name"`
-	Input      float64           `json:"input"`
-	Output     float64           `json:"output"`
-	Tiers      []domain.RateTier `json:"tiers,omitempty"`
-	Tiered     bool              `json:"tiered,omitempty"`
-	Deprecated bool              `json:"deprecated,omitempty"`
+	ProviderID        string            `json:"providerId"`
+	Provider          string            `json:"provider"`
+	ModelID           string            `json:"modelId"`
+	Name              string            `json:"name"`
+	CacheReadPrice    *float64          `json:"cacheReadPrice,omitempty"`
+	CacheWrite5mPrice *float64          `json:"cacheWrite5mPrice,omitempty"`
+	CacheWrite1hPrice *float64          `json:"cacheWrite1hPrice,omitempty"`
+	Input             float64           `json:"input"`
+	Output            float64           `json:"output"`
+	Tiers             []domain.RateTier `json:"tiers,omitempty"`
+	Tiered            bool              `json:"tiered,omitempty"`
+	Deprecated        bool              `json:"deprecated,omitempty"`
 }
 
 // Catalog 仅在管理员请求时读取公开目录，不携带本地的密钥、模型或渠道信息。
@@ -78,8 +81,11 @@ type catalogTier struct {
 		Type string `json:"type"`
 		Size int    `json:"size"`
 	} `json:"tier"`
-	Input  *float64 `json:"input"`
-	Output *float64 `json:"output"`
+	CacheReadPrice    *float64 `json:"cache_read"`
+	CacheWrite5mPrice *float64 `json:"cache_write"`
+	CacheWrite1hPrice *float64 `json:"cache_write_1h"`
+	Input             *float64 `json:"input"`
+	Output            *float64 `json:"output"`
 }
 
 func catalogTiers(rows []catalogTier, legacy *catalogTier) ([]domain.RateTier, error) {
@@ -94,7 +100,7 @@ func catalogTiers(rows []catalogTier, legacy *catalogTier) ([]domain.RateTier, e
 		if row.Tier.Type != "context" || row.Input == nil || row.Output == nil {
 			return nil, errors.New("incomplete context tier")
 		}
-		tiers = append(tiers, domain.RateTier{AboveTokens: row.Tier.Size, PromptPrice: *row.Input, CompletionPrice: *row.Output})
+		tiers = append(tiers, domain.RateTier{AboveTokens: row.Tier.Size, CacheReadPrice: row.CacheReadPrice, CacheWrite5mPrice: row.CacheWrite5mPrice, CacheWrite1hPrice: row.CacheWrite1hPrice, PromptPrice: *row.Input, CompletionPrice: *row.Output})
 	}
 	return tiers, normalizeTiers(tiers)
 }
@@ -121,13 +127,16 @@ func parseCatalog(data []byte) ([]CatalogPrice, error) {
 				continue
 			}
 			var cost struct {
-				Input       *float64      `json:"input"`
-				Output      *float64      `json:"output"`
-				Tiers       []catalogTier `json:"tiers"`
-				LongContext *catalogTier  `json:"context_over_200k"`
+				CacheReadPrice    *float64      `json:"cache_read"`
+				CacheWrite5mPrice *float64      `json:"cache_write"`
+				CacheWrite1hPrice *float64      `json:"cache_write_1h"`
+				Input             *float64      `json:"input"`
+				Output            *float64      `json:"output"`
+				Tiers             []catalogTier `json:"tiers"`
+				LongContext       *catalogTier  `json:"context_over_200k"`
 			}
 			// 明确的零价与缺失报价必须区分，单条异常不影响其他模型。
-			if json.Unmarshal(m.Cost, &cost) != nil || cost.Input == nil || cost.Output == nil || !validPrice(*cost.Input) || !validPrice(*cost.Output) {
+			if json.Unmarshal(m.Cost, &cost) != nil || cost.Input == nil || cost.Output == nil || !validPrice(*cost.Input) || !validPrice(*cost.Output) || !validCachePrices(cost.CacheReadPrice, cost.CacheWrite5mPrice, cost.CacheWrite1hPrice) {
 				continue
 			}
 			tiers, err := catalogTiers(cost.Tiers, cost.LongContext)
@@ -136,7 +145,7 @@ func parseCatalog(data []byte) ([]CatalogPrice, error) {
 			}
 			prices = append(prices, CatalogPrice{
 				ProviderID: providerID, Provider: p.Name, ModelID: id, Name: m.Name,
-				Input: *cost.Input, Output: *cost.Output,
+				CacheReadPrice: cost.CacheReadPrice, CacheWrite5mPrice: cost.CacheWrite5mPrice, CacheWrite1hPrice: cost.CacheWrite1hPrice, Input: *cost.Input, Output: *cost.Output,
 				Tiers: tiers, Tiered: len(tiers) > 0,
 				Deprecated: m.Status == "deprecated",
 			})

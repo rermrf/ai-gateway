@@ -283,3 +283,22 @@ func TestApplyOAuthProtectsIdentityFromNonOfficialSDK(t *testing.T) {
 	require.Equal(t, "arm64", outLock.Get("X-Stainless-Arch"))
 	require.Equal(t, "interleaved-thinking-2025-05-14", outLock.Get("Anthropic-Beta"))
 }
+
+func TestCodexTurnStateCapture(t *testing.T) {
+	for _, tc := range []struct {
+		headers http.Header
+		want    string
+	}{
+		{http.Header{"X-Codex-Turn-State": {"opaque"}}, "opaque"},
+		{http.Header{"X-Codex-Turn-State": {"opaque", "other"}}, ""},
+		{http.Header{"X-Codex-Turn-State": {"opaque"}, "Connection": {"close, X-Codex-Turn-State"}}, ""},
+		{http.Header{"X-Codex-Turn-State": {"opaque"}, "Upgrade": {"websocket"}}, ""},
+		{http.Header{"X-Codex-Turn-State": {"bad\r\nvalue"}}, ""},
+		{http.Header{"X-Codex-Turn-State": {strings.Repeat("x", 8193)}}, ""},
+	} {
+		req := &domain.InboundRequest{Protocol: domain.ProtocolResponses}
+		Capture(tc.headers, req)
+		require.Equal(t, tc.want, req.CodexTurnState)
+		require.Empty(t, req.Headers)
+	}
+}

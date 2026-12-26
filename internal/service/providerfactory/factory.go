@@ -133,6 +133,7 @@ func (f *Factory) Build(p domain.Provider, status *domain.ProviderOAuthStatus, o
 			client,
 			f.logger,
 			anthropic.SubscriptionOptions{
+				ConvertedCacheTTL:       oauthCfg.ConvertedCacheTTL,
 				ObserveQuota:            observer,
 				OAuthBeta:               oauthCfg.OAuthBeta,
 				UserAgent:               oauthCfg.UserAgent,

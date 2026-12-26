@@ -35,14 +35,17 @@ func (r *modelRateRepository) toDomain(daoRate *dao.ModelRate) *domain.ModelRate
 		return nil
 	}
 	return &domain.ModelRate{
-		Tiers:           daoRate.Tiers,
-		ID:              daoRate.ID,
-		ModelPattern:    daoRate.ModelPattern,
-		PromptPrice:     daoRate.PromptPrice,
-		CompletionPrice: daoRate.CompletionPrice,
-		Enabled:         daoRate.Enabled != nil && *daoRate.Enabled,
-		CreatedAt:       daoRate.CreatedAt,
-		UpdatedAt:       daoRate.UpdatedAt,
+		Tiers:             daoRate.Tiers,
+		ID:                daoRate.ID,
+		ModelPattern:      daoRate.ModelPattern,
+		CacheReadPrice:    daoRate.CacheReadPrice,
+		CacheWrite5mPrice: daoRate.CacheWrite5mPrice,
+		CacheWrite1hPrice: daoRate.CacheWrite1hPrice,
+		PromptPrice:       daoRate.PromptPrice,
+		CompletionPrice:   daoRate.CompletionPrice,
+		Enabled:           daoRate.Enabled != nil && *daoRate.Enabled,
+		CreatedAt:         daoRate.CreatedAt,
+		UpdatedAt:         daoRate.UpdatedAt,
 	}
 }
 
@@ -51,14 +54,17 @@ func (r *modelRateRepository) toDAO(domainRate *domain.ModelRate) *dao.ModelRate
 		return nil
 	}
 	return &dao.ModelRate{
-		Tiers:           domainRate.Tiers,
-		ID:              domainRate.ID,
-		ModelPattern:    domainRate.ModelPattern,
-		PromptPrice:     domainRate.PromptPrice,
-		CompletionPrice: domainRate.CompletionPrice,
-		Enabled:         &domainRate.Enabled,
-		CreatedAt:       domainRate.CreatedAt,
-		UpdatedAt:       domainRate.UpdatedAt,
+		Tiers:             domainRate.Tiers,
+		ID:                domainRate.ID,
+		ModelPattern:      domainRate.ModelPattern,
+		CacheReadPrice:    domainRate.CacheReadPrice,
+		CacheWrite5mPrice: domainRate.CacheWrite5mPrice,
+		CacheWrite1hPrice: domainRate.CacheWrite1hPrice,
+		PromptPrice:       domainRate.PromptPrice,
+		CompletionPrice:   domainRate.CompletionPrice,
+		Enabled:           &domainRate.Enabled,
+		CreatedAt:         domainRate.CreatedAt,
+		UpdatedAt:         domainRate.UpdatedAt,
 	}
 }
 

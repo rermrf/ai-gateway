@@ -7,9 +7,25 @@ import (
 
 // UsageLog 使用记录领域实体。
 type UsageLog struct {
-	SettlementID      *string        `json:"-"`
-	Pricing           *PriceSnapshot `json:"-"`
-	PriceMultiplier   *float64       `json:"priceMultiplier,omitempty"`
+	SubscriptionKey string   `json:"-"`
+	UpstreamCost    *float64 `json:"-"`
+	LocalReject     bool     `json:"localReject,omitempty"`
+
+	CacheWrite5mTokens    *int     `json:"cacheWrite5mTokens,omitempty"`
+	CacheWrite1hTokens    *int     `json:"cacheWrite1hTokens,omitempty"`
+	CacheWrite5mUnitPrice *float64 `json:"cacheWrite5mUnitPrice,omitempty"`
+	CacheWrite1hUnitPrice *float64 `json:"cacheWrite1hUnitPrice,omitempty"`
+	CacheWrite5mCost      *float64 `json:"cacheWrite5mCost,omitempty"`
+	CacheWrite1hCost      *float64 `json:"cacheWrite1hCost,omitempty"`
+	ClaudePrefixStatus    string   `json:"claudePrefixStatus,omitempty"`
+
+	SettlementID    *string        `json:"-"`
+	Pricing         *PriceSnapshot `json:"-"`
+	PriceMultiplier *float64       `json:"priceMultiplier,omitempty"`
+
+	CacheReadUnitPrice *float64 `json:"cacheReadUnitPrice,omitempty"`
+	CacheReadCost      *float64 `json:"cacheReadCost,omitempty"`
+
 	InputUnitPrice    *float64       `json:"inputUnitPrice,omitempty"`
 	OutputUnitPrice   *float64       `json:"outputUnitPrice,omitempty"`
 	BaseCost          *float64       `json:"baseCost,omitempty"`
@@ -59,12 +75,13 @@ type UsageLog struct {
 
 // Billable 表示需要根据报价核算的用量，单价为零的请求也会保留报价审计。
 func (u *UsageLog) Billable() bool {
-	return u.UserID > 0 && (u.InputTokens != 0 || u.OutputTokens != 0 || len(u.ToolCalls) != 0)
+	return u.UserID > 0 && (u.InputTokens != 0 || u.OutputTokens != 0 || len(u.ToolCalls) != 0 ||
+		(u.Provider == ProtocolAnthropic && ((u.CachedTokens != nil && *u.CachedTokens > 0) || (u.CacheWriteTokens != nil && *u.CacheWriteTokens > 0))))
 }
 
 // TotalTokens 返回总 Token 数。
 func (u *UsageLog) TotalTokens() int {
-	return u.InputTokens + u.OutputTokens
+	return int(u.CacheStats().ContextTokens) + u.OutputTokens
 }
 
 // IsSuccess 判断请求是否成功。
@@ -123,8 +140,27 @@ type UsageTrendPoint struct {
 
 // UsageLeaderboardEntry 排行榜条目。
 type UsageLeaderboardEntry struct {
-	Dimension    string `json:"dimension"` // user_id, api_key_id, client_ip
-	Value        string `json:"value"`     // 具体值 (User ID, API Key Name/ID, IP)
+	CacheStats
+	Name               string   `json:"name,omitempty"`
+	SuccessCount       int64    `json:"successCount"`
+	ErrorCount         int64    `json:"errorCount"`
+	LimitedCount       int64    `json:"limitedCount"`
+	FailoverCount      int64    `json:"failoverCount"`
+	UncachedTokens     int64    `json:"uncachedTokens"`
+	UnknownInputTokens int64    `json:"unknownInputTokens"`
+	CacheWrite5mTokens int64    `json:"cacheWrite5mTokens"`
+	CacheWrite1hTokens int64    `json:"cacheWrite1hTokens"`
+	AvgLatencyMs       *float64 `json:"avgLatencyMs"`
+	AvgFirstMs         *float64 `json:"avgFirstMs"`
+	Cost               float64  `json:"cost"`
+	StandardCost       *float64 `json:"standardCost"`
+	UpstreamCost       *float64 `json:"upstreamCost"`
+	Profit             *float64 `json:"profit"`
+	PricedRequests     int64    `json:"pricedRequests"`
+	EstimatedRequests  int64    `json:"estimatedRequests"`
+
+	Dimension    string `json:"dimension"`
+	Value        string `json:"value"` // 具体值 (User ID, API Key Name/ID, IP)
 	RequestCount int64  `json:"requestCount"`
 	InputTokens  int64  `json:"inputTokens"`
 	OutputTokens int64  `json:"outputTokens"`

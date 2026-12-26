@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"slices"
+	"sort"
 	"strings"
 
 	"ai-gateway/internal/domain"
@@ -130,30 +132,42 @@ func (g routingSnapshot) match(group *domain.ProviderGroup, model string) (route
 		}
 	}
 	kind := detectProviderType(model)
-	n := g.providers[g.typeDefaults[kind]]
-	if !allowed(n) {
-		n = nil
+	preferred := g.providers[g.typeDefaults[kind]]
+	if allowed(preferred) && (model == "" || preferred.catalog.supports(model)) {
+		return routePlan{model: model, nodes: []*providerNode{preferred}}, nil
 	}
-	// 优先使用组内明确支持该模型的渠道。未知模型仍按原来的类型默认值路由。
-	if group != nil && (n == nil || !n.catalog.supports(model)) {
-		var supported *providerNode
-		for _, candidate := range g.providers {
-			if candidate.providerType != kind || !allowed(candidate) {
-				continue
-			}
-			if (supported == nil || candidate.channelID < supported.channelID) && candidate.catalog.supports(model) {
-				supported = candidate
-			}
-			if n == nil || (n.name != g.typeDefaults[kind] && candidate.channelID < n.channelID) {
-				n = candidate
-			}
+	// 优先选择已确认支持的同类型渠道。没有命中时，在同一份快照内探测候选的动态目录。
+	var supported *providerNode
+	var pending []*providerNode
+	unknown := false
+	for _, n := range g.providers {
+		if n.providerType != kind || !allowed(n) {
+			continue
 		}
-		if supported != nil {
-			n = supported
+		ids, valid := n.catalog.cached()
+		if valid && len(ids) == 0 && n.catalog.unavailable() {
+			unknown = true
+		}
+		if model != "" && !valid {
+			pending = append(pending, n)
+		} else if (supported == nil || n.channelID < supported.channelID) && (model == "" || slices.Contains(ids, model)) {
+			supported = n
 		}
 	}
-	if n == nil {
-		return routePlan{}, errs.ErrProviderNotFound
+	if supported != nil {
+		return routePlan{model: model, nodes: []*providerNode{supported}}, nil
 	}
-	return routePlan{model: model, nodes: []*providerNode{n}}, nil
+	if len(pending) == 0 {
+		if unknown {
+			return routePlan{}, errs.ErrProviderUnavailable
+		}
+		return routePlan{}, errs.ErrModelNotFound
+	}
+	sort.Slice(pending, func(i, j int) bool {
+		if pending[i] == preferred || pending[j] == preferred {
+			return i != j && pending[i] == preferred
+		}
+		return pending[i].channelID < pending[j].channelID
+	})
+	return routePlan{model: model, nodes: pending}, nil
 }

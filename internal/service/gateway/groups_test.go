@@ -189,6 +189,9 @@ func TestGroupInheritModels(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
+	for i := range 3 {
+		providers.providers[i].Models = nil
+	}
 	providers.providers[0].BaseURL = upstream.URL + "/outside"
 	providers.providers[1].BaseURL = upstream.URL + "/failed"
 	providers.providers[2].BaseURL = upstream.URL + "/dynamic"
@@ -205,9 +208,7 @@ func TestGroupInheritModels(t *testing.T) {
 		{"gpt-demo", 3}, {"gpt-other", 4}, {"gpt-demo", 3}, {"gpt-unknown", 0},
 	} {
 		req := groupedRequest(group, tc.model)
-		plan, err := g.routePlan(req)
-		require.NoError(t, err)
-		plan, err = g.filterInherited(ctx, plan, req)
+		plan, err := g.resolveRoute(ctx, req)
 		if tc.channel == 0 {
 			require.ErrorIs(t, err, errs.ErrModelNotFound)
 		} else {
@@ -219,6 +220,116 @@ func TestGroupInheritModels(t *testing.T) {
 	require.EqualValues(t, 1, probes.Load())
 	require.EqualValues(t, 1, failed.Load())
 	require.Zero(t, outside.Load())
+}
+
+func TestChannelModelCheckBeforePricingAndAdmission(t *testing.T) {
+	ctx := t.Context()
+	g, _, providers, _ := schedulerFixture(t, 1, "failover", "soft")
+	group := &domain.ProviderGroup{ID: 8, Enabled: true, ProviderIDs: []int64{1}, PriceMultiplier: 1}
+	g.routingRuleRepo = stubRoutingRuleRepo{rules: []domain.RoutingRule{
+		{Enabled: true, RuleType: "exact", Pattern: "alias", ActualModel: "gpt-demo", ProviderName: "p1"},
+		{Enabled: true, RuleType: "prefix", Pattern: "prefix-", ProviderName: "p1"},
+		{Enabled: true, RuleType: "wildcard", Pattern: "wild-*", ProviderName: "p1"},
+	}}
+	require.NoError(t, g.Reload(ctx))
+	first := groupedRequest(group, "alias")
+	_, err := g.Chat(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, "gpt-demo", first.Model)
+	ref := &domain.ResponseRef{
+		ChannelID: first.ChannelID, ChannelFingerprint: first.ChannelFingerprint,
+		ProviderGroupID: group.ID, ActualModel: first.Model,
+	}
+
+	// 即使渠道仍列出别名，也必须校验重载后的实际模型。满载不能掩盖模型错误。
+	providers.providers[0].Models = []string{"alias", "gpt-other"}
+	require.NoError(t, g.Reload(ctx))
+	occupy(t, g, 1)
+	rates := &snapshotRates{err: errors.New("unexpected price lookup")}
+	g.rates = rates
+	for _, model := range []string{"alias", "prefix-demo", "wild-demo", "gpt-demo", "gpt-OTHER", "unknown"} {
+		req := groupedRequest(group, model)
+		_, err := g.Chat(ctx, req)
+		require.ErrorIs(t, err, errs.ErrModelNotFound, model)
+		require.Zero(t, req.Scheduling.CapacitySkips)
+		require.Nil(t, req.Scheduling.Pricing)
+	}
+	next := groupedRequest(group, "alias")
+	next.Previous = ref
+	_, _, err = g.ChatStream(ctx, next)
+	require.ErrorIs(t, err, errs.ErrModelNotFound)
+	require.Empty(t, rates.model)
+	_, _, err = g.GetProvider("alias")
+	require.ErrorIs(t, err, errs.ErrModelNotFound)
+}
+
+func TestChannelModelCheckFiltersFailover(t *testing.T) {
+	g, _, providers, _ := schedulerFixture(t, 3, "failover", "soft")
+	var first, unsupported atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/primary/chat/completions" {
+			first.Add(1)
+		} else {
+			unsupported.Add(1)
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+	providers.providers[0].BaseURL = upstream.URL + "/primary"
+	providers.providers[1].BaseURL = upstream.URL + "/unsupported"
+	providers.providers[1].Models = []string{"gpt-other"}
+	require.NoError(t, g.Reload(t.Context()))
+	req := groupedRequest(&domain.ProviderGroup{ID: 8, Enabled: true, ProviderIDs: []int64{1, 2, 3}}, "gpt-demo")
+	_, err := g.Chat(t.Context(), req)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, req.ChannelID)
+	require.Equal(t, 1, req.Scheduling.Failovers)
+	require.EqualValues(t, 1, first.Load())
+	require.Zero(t, unsupported.Load())
+}
+
+func TestDefaultRouteDiscoversOnlyGroupModels(t *testing.T) {
+	g, repo, providers, _ := schedulerFixture(t, 4, "round-robin", "soft")
+	repo.stubDynamicLBRepo.groups = nil
+	var probes, failed, calls, other atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /dynamic/models":
+			probes.Add(1)
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"gpt-dynamic"}]}`)
+		case "GET /failed/models":
+			failed.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "POST /dynamic/chat/completions":
+			calls.Add(1)
+			_, _ = fmt.Fprint(w, `{"model":"gpt-dynamic","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		default:
+			other.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer upstream.Close()
+	for i, path := range []string{"/fixed", "/failed", "/dynamic", "/outside"} {
+		providers.providers[i].BaseURL = upstream.URL + path
+		if i > 0 {
+			providers.providers[i].Models = nil
+		}
+	}
+	ctx := t.Context()
+	require.NoError(t, g.Reload(ctx))
+	group := &domain.ProviderGroup{ID: 8, Enabled: true, ProviderIDs: []int64{1, 2, 3}}
+	for range 2 {
+		req := groupedRequest(group, "gpt-dynamic")
+		_, err := g.Chat(ctx, req)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, req.ChannelID)
+		_, err = g.Chat(ctx, groupedRequest(group, "gpt-not-listed"))
+		require.ErrorIs(t, err, errs.ErrModelNotFound)
+	}
+	require.EqualValues(t, 1, probes.Load())
+	require.EqualValues(t, 1, failed.Load())
+	require.EqualValues(t, 2, calls.Load())
+	require.Zero(t, other.Load())
 }
 
 type snapshotRates struct {
@@ -234,7 +345,8 @@ func (s *snapshotRates) Resolve(_ context.Context, model string) (domain.ModelRa
 }
 
 func TestRequestPriceUsesRoutedModel(t *testing.T) {
-	g, _, _, _ := schedulerFixture(t, 1, "failover", "soft")
+	g, _, providers, _ := schedulerFixture(t, 1, "failover", "soft")
+	providers.providers[0].Models = []string{"actual"}
 	g.routingRuleRepo = stubRoutingRuleRepo{rules: []domain.RoutingRule{
 		{Enabled: true, RuleType: "exact", Pattern: "public", ActualModel: "actual", ProviderName: "p1"},
 	}}

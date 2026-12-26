@@ -98,8 +98,11 @@ func (meta RequestMeta) newLog(req *domain.ChatRequest, stream bool) *domain.Usa
 }
 
 func setRoute(log *domain.UsageLog, req *domain.ChatRequest) {
+	log.ClaudePrefixStatus = req.ClaudePrefixStatus
 	log.Pricing = req.Scheduling.Pricing
 	log.SharedKey = req.Scheduling.SharedKey
+	log.LocalReject = req.Scheduling.LocalReject
+	log.SubscriptionKey = req.Scheduling.SubscriptionKey
 	log.StickyHit, log.CapacitySkips = req.Scheduling.StickyHit, req.Scheduling.CapacitySkips
 	log.Failovers, log.ScheduleMs = req.Scheduling.Failovers, req.Scheduling.ScheduleMs
 	log.Model, log.Provider = req.Model, req.ChannelType
@@ -110,6 +113,7 @@ func setUsage(log *domain.UsageLog, u *domain.TokenUsage) {
 	log.ToolCalls = u.ToolCalls
 	log.InputTokens, log.OutputTokens = u.PromptTokens, u.CompletionTokens
 	log.CachedTokens, log.CacheWriteTokens = u.CachedTokens, u.CacheWriteTokens
+	log.CacheWrite5mTokens, log.CacheWrite1hTokens = u.CacheWrite5mTokens, u.CacheWrite1hTokens
 }
 
 func (s *service) recordFailure(ctx context.Context, log *domain.UsageLog, err error) {
@@ -136,6 +140,10 @@ func (s *service) recordFailure(ctx context.Context, log *domain.UsageLog, err e
 		log.ErrorMessage = "上游订阅额度已耗尽"
 	case errs.CodeSchedulerUnavailable:
 		log.ErrorMessage = "网关调度服务不可用"
+	}
+	var paused *errs.QuotaPause
+	if errors.As(err, &paused) && paused.ModelOnly {
+		log.ErrorMessage = "上游模型专属额度已耗尽"
 	}
 	var upstream *errs.UpstreamError
 	if errors.As(err, &upstream) {

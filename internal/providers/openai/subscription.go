@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/providers/native"
 )
 
@@ -139,14 +142,14 @@ func (p *Provider) sendSubscriptionResponses(ctx context.Context, req *domain.Ch
 	if err != nil {
 		return nil, err
 	}
-	body, err := sanitizeSubscriptionBody(raw)
+	body, err := sanitizeSubscriptionBody(raw, &req.Codex)
 	if err != nil {
 		return nil, err
 	}
 	return p.doSubscriptionRequest(ctx, http.MethodPost, p.baseURL+"/responses", body, req, true)
 }
 
-func sanitizeSubscriptionBody(raw []byte) ([]byte, error) {
+func sanitizeSubscriptionBody(raw []byte, routing *domain.CodexRouting) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, errs.ErrInvalidRequest
@@ -156,111 +159,132 @@ func sanitizeSubscriptionBody(raw []byte) ([]byte, error) {
 	}
 	fields["store"] = json.RawMessage("false")
 	fields["stream"] = json.RawMessage("true")
+	var instructions, model string
+	_ = json.Unmarshal(fields["model"], &model)
+	_ = json.Unmarshal(fields["instructions"], &instructions)
+	cacheable := model == "gpt-6.2" || model == "gpt-6.3" || strings.HasPrefix(model, "gpt-6.2-") || strings.HasPrefix(model, "gpt-6.3-")
 
-	var instructions string
-	if rawInst, ok := fields["instructions"]; ok && len(rawInst) > 0 && string(rawInst) != "null" {
-		_ = json.Unmarshal(rawInst, &instructions)
-		instructions = strings.TrimSpace(instructions)
+	var items []json.RawMessage
+	input := bytes.TrimSpace(fields["input"])
+	if len(input) > 0 && input[0] == '"' {
+		var text string
+		if json.Unmarshal(input, &text) != nil {
+			return nil, errs.ErrInvalidRequest
+		}
+		msg, _ := json.Marshal(map[string]any{
+			"type": "message", "role": "user",
+			"content": []map[string]string{{"type": "input_text", "text": text}},
+		})
+		items = []json.RawMessage{msg}
+	} else if json.Unmarshal(input, &items) != nil {
+		return nil, errs.ErrInvalidRequest
 	}
 
-	// ChatGPT 订阅后端要求 input 为数组，且将 system/developer 消息归并到 instructions。
-	if rawInput, ok := fields["input"]; ok && len(rawInput) > 0 && string(rawInput) != "null" {
-		trimmed := bytes.TrimSpace(rawInput)
-		if len(trimmed) > 0 && trimmed[0] == '"' {
-			var text string
-			if err := json.Unmarshal(trimmed, &text); err != nil {
+	// Codex 不支持 system 角色。原位改成 developer，保留消息边界、内容块和工具顺序。
+	// 把历史 developer 合并到顶层会改变指令语义，6.2/6.3 也不会缓存顶层指令。
+	hasPrefixInstruction := false
+	startsWithUser := false
+	prefixEnd := 0
+	for i, item := range items {
+		var kind struct{ Type, Role string }
+		if json.Unmarshal(item, &kind) != nil {
+			return nil, errs.ErrInvalidRequest
+		}
+		if (kind.Type == "" || kind.Type == "message") && kind.Role == "system" {
+			var msg map[string]json.RawMessage
+			if json.Unmarshal(item, &msg) != nil {
 				return nil, errs.ErrInvalidRequest
 			}
-			normalized, err := json.Marshal([]map[string]any{{
-				"type": "message",
-				"role": "user",
-				"content": []map[string]any{{
-					"type": "input_text",
-					"text": text,
-				}},
-			}})
-			if err != nil {
-				return nil, err
-			}
-			fields["input"] = normalized
-		} else if len(trimmed) > 0 && trimmed[0] == '[' {
-			var items []json.RawMessage
-			if err := json.Unmarshal(trimmed, &items); err == nil {
-				kept := make([]json.RawMessage, 0, len(items))
-				var hoisted []string
-				for _, item := range items {
-					if sysText, ok := extractSystemInstruction(item); ok {
-						if sysText != "" {
-							hoisted = append(hoisted, sysText)
-						}
-						continue
-					}
-					kept = append(kept, item)
-				}
-				if len(hoisted) > 0 && len(kept) > 0 {
-					joined := strings.Join(hoisted, "\n")
-					if instructions == "" {
-						instructions = joined
-					} else {
-						instructions = joined + "\n" + instructions
-					}
-					if normalized, err := json.Marshal(kept); err == nil {
-						fields["input"] = normalized
-					}
-				}
+			msg["role"] = json.RawMessage(`"developer"`)
+			items[i], _ = json.Marshal(msg)
+			kind.Role = "developer"
+		}
+		if i == prefixEnd {
+			switch {
+			case kind.Type == "additional_tools" || kind.Type == "configuration_update":
+				prefixEnd++
+			case kind.Role == "developer":
+				hasPrefixInstruction = true
+				prefixEnd++
+			case kind.Role == "user":
+				startsWithUser = true
 			}
 		}
 	}
-
-	if instructions == "" {
-		instructions = defaultCodexInstructions
+	if strings.TrimSpace(instructions) == "" {
+		instructions = ""
+		if !hasPrefixInstruction {
+			if cacheable && startsWithUser {
+				msg, _ := json.Marshal(map[string]string{"type": "message", "role": "developer", "content": defaultCodexInstructions})
+				items = slices.Insert(items, prefixEnd, json.RawMessage(msg))
+				prefixEnd++
+			} else {
+				instructions = defaultCodexInstructions
+			}
+		}
 	}
-	encodedInst, err := json.Marshal(instructions)
-	if err != nil {
-		return nil, err
-	}
-	fields["instructions"] = encodedInst
+	fields["instructions"], _ = json.Marshal(instructions)
+	fields["input"], _ = json.Marshal(items)
 
+	if routing != nil {
+		applyCodexRouting(fields, routing)
+		if routing.SessionID != "" {
+			routing.Prefix = codexPrefix(fields, items[:min(prefixEnd+1, len(items))], cacheable)
+		}
+	}
 	return json.Marshal(fields)
 }
 
-func extractSystemInstruction(raw json.RawMessage) (string, bool) {
-	var item struct {
-		Type    string          `json:"type"`
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
+func applyCodexRouting(fields map[string]json.RawMessage, routing *domain.CodexRouting) {
+	if routing.CacheKey != "" {
+		fields["prompt_cache_key"], _ = json.Marshal(routing.CacheKey)
 	}
-	if json.Unmarshal(raw, &item) != nil {
-		return "", false
+	// 不允许通过 client_metadata 绕过轮次校验。会话别名与请求头使用同一份隔离后的 ID。
+	raw := fields["client_metadata"]
+	if len(raw) == 0 {
+		return
 	}
-	if item.Type != "" && item.Type != "message" {
-		return "", false
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(raw, &meta) != nil || meta == nil {
+		return
 	}
-	if item.Role != "system" && item.Role != "developer" {
-		return "", false
-	}
-	if len(item.Content) == 0 || string(item.Content) == "null" {
-		return "", true
-	}
-	trimmed := bytes.TrimSpace(item.Content)
-	if len(trimmed) > 0 && trimmed[0] == '"' {
-		var text string
-		_ = json.Unmarshal(trimmed, &text)
-		return strings.TrimSpace(text), true
-	}
-	var parts []struct {
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(trimmed, &parts) == nil {
-		var texts []string
-		for _, part := range parts {
-			if t := strings.TrimSpace(part.Text); t != "" {
-				texts = append(texts, t)
-			}
+	for key := range meta {
+		var id string
+		switch strings.ToLower(key) {
+		case "session_id", "session-id":
+			id = routing.SessionID
+		case "thread_id", "thread-id":
+			id = routing.ThreadID
+		case "x-codex-turn-state", "x_codex_turn_state":
+			// 轮次状态只能通过已验证的专用请求头转发。
+		default:
+			continue
 		}
-		return strings.Join(texts, "\n"), true
+		if id == "" {
+			delete(meta, key)
+		} else {
+			meta[key], _ = json.Marshal(id)
+		}
 	}
-	return "", true
+	fields["client_metadata"], _ = json.Marshal(meta)
+}
+
+// 观测工具、固定指令与首个交互项。追加后续历史不改变此摘要。
+func codexPrefix(fields map[string]json.RawMessage, prefix []json.RawMessage, turnInstructions bool) [32]byte {
+	h := sha256.New()
+	for _, key := range []string{"tools", "tool_choice", "parallel_tool_calls", "prompt_cache_key"} {
+		h.Write(fields[key])
+		h.Write([]byte{0})
+	}
+	if !turnInstructions {
+		h.Write(fields["instructions"])
+	}
+	for _, item := range prefix {
+		h.Write(item)
+	}
+	var digest [32]byte
+	copy(digest[:], h.Sum(nil))
+	return digest
 }
 
 func (p *Provider) doSubscriptionRequest(
@@ -304,19 +328,32 @@ func (p *Provider) doSubscriptionRequest(
 			p.logger.Warn("subscription upstream request failed", logger.Error(err))
 			return nil, errs.ErrProviderError
 		}
-		if p.observeQuota != nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusTooManyRequests) {
-			if q := codexQuotaHeaders(resp.Header, quotaStarted); !q.Empty() {
+		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusTooManyRequests {
+			q := codexQuotaHeaders(resp.Header, quotaStarted)
+			if p.observeQuota != nil && !q.Empty() {
 				p.observeQuota(ctx, q)
+			}
+			if resp.StatusCode == http.StatusTooManyRequests {
+				return nil, p.codexRateLimit(resp, q)
 			}
 		}
 		if resp.StatusCode == http.StatusOK {
+			if req != nil && req.Codex.SessionID != "" {
+				req.Codex.ResponseTurnState = headers.CodexTurnState(resp.Header)
+			}
 			return resp.Body, nil
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			_ = resp.Body.Close()
 			p.logger.Info("subscription upstream returned 401, refreshing oauth token and retrying")
 			refreshed, refreshErr := p.tokenSource.Refresh(ctx, cred.AccessToken)
-			if refreshErr != nil {
+			if refreshErr != nil || refreshed == nil || refreshed.AccessToken == "" {
+				if method == http.MethodGet && req == nil {
+					return nil, &errs.UpstreamError{Status: http.StatusUnauthorized, Reason: "订阅授权失效", Cause: errs.New(errs.CodeProviderError, "订阅授权失效，请重新授权")}
+				}
+				if refreshErr == nil {
+					return nil, errs.ErrProviderUnavailable
+				}
 				return nil, refreshErr
 			}
 			cred = refreshed
@@ -363,6 +400,15 @@ func (p *Provider) setSubscriptionHeaders(
 		r.Header.Set("Accept", "application/json")
 	}
 	p.headerPolicy.ApplyOAuth(r.Header, req, domain.ProtocolOpenAI, p.defaultSubscriptionHeaders())
+	if req != nil && req.Codex.SessionID != "" {
+		r.Header.Set("Session-Id", req.Codex.SessionID)
+		if req.Codex.ThreadID != "" {
+			r.Header.Set("Thread-Id", req.Codex.ThreadID)
+		}
+		if req.Codex.TurnState != "" {
+			r.Header.Set("X-Codex-Turn-State", req.Codex.TurnState)
+		}
+	}
 	r.Header.Set("Authorization", "Bearer "+cred.AccessToken)
 	if cred.AccountID != "" {
 		r.Header.Set("ChatGPT-Account-Id", cred.AccountID)
@@ -530,7 +576,7 @@ func collectSubscriptionResponse(body io.ReadCloser, nativeResponses bool) (*dom
 	return result, nil
 }
 
-func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error) {
+func (p *Provider) SubscriptionModels(ctx context.Context) ([]domain.SubscriptionModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -547,64 +593,72 @@ func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error)
 		return nil, errs.New(errs.CodeProviderError, "订阅后端返回的模型列表过大或读取失败")
 	}
 
-	var codexResp struct {
+	var manifest struct {
 		Models []struct {
-			Slug       string `json:"slug"`
-			Visibility string `json:"visibility"`
-			Priority   int    `json:"priority"`
+			Slug             string `json:"slug"`
+			Visibility       string `json:"visibility"`
+			Priority         int    `json:"priority"`
+			DisplayName      string `json:"display_name"`
+			ContextWindow    int    `json:"context_window"`
+			MaxContextWindow int    `json:"max_context_window"`
+			DefaultReasoning string `json:"default_reasoning_level"`
+			Levels           []struct {
+				Effort string `json:"effort"`
+			} `json:"supported_reasoning_levels"`
+			Modalities       []string `json:"input_modalities"`
+			ParallelTools    bool     `json:"supports_parallel_tool_calls"`
+			ReasoningSummary bool     `json:"supports_reasoning_summary_parameter"`
+			Verbosity        bool     `json:"support_verbosity"`
+			SearchTool       bool     `json:"supports_search_tool"`
+			ApplyPatch       string   `json:"apply_patch_tool_type"`
 		} `json:"models"`
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(raw, &codexResp) != nil {
+	if json.Unmarshal(raw, &manifest) != nil || (manifest.Models == nil && manifest.Data == nil) {
 		return nil, errs.New(errs.CodeProviderError, "订阅后端返回的模型列表格式无效")
 	}
-
-	if codexResp.Models != nil {
-		type entry struct {
-			slug     string
-			priority int
+	seen := make(map[string]bool)
+	models := make([]domain.SubscriptionModel, 0)
+	add := func(m domain.SubscriptionModel) {
+		m = m.Normalized()
+		if domain.ValidSubscriptionModelID(m.ID) && !seen[m.ID] {
+			seen[m.ID] = true
+			models = append(models, m)
 		}
-		seen := make(map[string]bool)
-		entries := make([]entry, 0, len(codexResp.Models))
-		for _, m := range codexResp.Models {
-			slug := strings.TrimSpace(m.Slug)
-			if slug == "" || seen[slug] {
-				continue
+	}
+	if manifest.Models != nil {
+		sort.SliceStable(manifest.Models, func(i, j int) bool {
+			a, b := manifest.Models[i], manifest.Models[j]
+			if a.Priority != b.Priority {
+				return a.Priority < b.Priority
 			}
-			if m.Visibility != "" && m.Visibility != "list" {
-				continue
-			}
-			seen[slug] = true
-			entries = append(entries, entry{slug: slug, priority: m.Priority})
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			if entries[i].priority != entries[j].priority {
-				return entries[i].priority < entries[j].priority
-			}
-			return entries[i].slug < entries[j].slug
+			return a.Slug < b.Slug
 		})
-		models := make([]string, len(entries))
-		for i, e := range entries {
-			models[i] = e.slug
-		}
-		return models, nil
-	}
-
-	if codexResp.Data != nil {
-		seen := make(map[string]bool)
-		models := make([]string, 0, len(codexResp.Data))
-		for _, m := range codexResp.Data {
-			id := strings.TrimSpace(m.ID)
-			if id != "" && !seen[id] {
-				seen[id] = true
-				models = append(models, id)
+		for _, entry := range manifest.Models {
+			if entry.Visibility != "" && entry.Visibility != "list" {
+				continue
 			}
+			m := domain.SubscriptionModel{
+				ID: entry.Slug, DisplayName: entry.DisplayName, ContextWindow: entry.ContextWindow,
+				MaxContextWindow: entry.MaxContextWindow, DefaultReasoning: entry.DefaultReasoning, InputModalities: entry.Modalities,
+				ParallelTools: entry.ParallelTools, ReasoningSummary: entry.ReasoningSummary,
+				Verbosity: entry.Verbosity, SearchTool: entry.SearchTool, ApplyPatch: entry.ApplyPatch == "freeform",
+			}
+			for _, l := range entry.Levels {
+				m.ReasoningLevels = append(m.ReasoningLevels, l.Effort)
+			}
+			add(m)
 		}
-		sort.Strings(models)
-		return models, nil
+	} else {
+		for _, entry := range manifest.Data {
+			add(domain.SubscriptionModel{ID: entry.ID})
+		}
+		sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
 	}
-
-	return nil, errs.New(errs.CodeProviderError, "订阅后端未返回有效的模型列表")
+	if len(models) > 2048 {
+		return nil, errs.ErrProviderError
+	}
+	return models, nil
 }

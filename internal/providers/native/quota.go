@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"time"
 
 	"ai-gateway/internal/errs"
 )
@@ -19,7 +20,8 @@ func ReadQuota(client *http.Client, req *http.Request, result any) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return errs.ErrRateLimited
+		return &errs.UpstreamError{Status: resp.StatusCode, Cause: errs.ErrRateLimited, Reason: "额度查询限流",
+			RetryAfter: retryDelay(resp.Header, time.Now(), 7*24*time.Hour)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return errs.ErrProviderError

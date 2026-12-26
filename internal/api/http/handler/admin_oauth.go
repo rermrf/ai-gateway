@@ -233,7 +233,7 @@ func (h *AdminHandler) BatchProbeOAuthProviders(c *gin.Context) {
 			defer cancel()
 
 			start := time.Now()
-			models, probeErr := h.providerSvc.FetchModelsByProviderID(probeCtx, prov.ID)
+			models, probeErr := h.fetchChannelModels(probeCtx, prov.ID, true)
 			latency := time.Since(start).Milliseconds()
 
 			item := batchProbeItem{

@@ -28,7 +28,7 @@ func NewProviderOAuthRepository(d dao.ProviderOAuthDAO) ProviderOAuthRepository 
 	return &providerOAuthRepository{dao: d}
 }
 
-func (r *providerOAuthRepository) toDAO(c *domain.ProviderOAuthCredential) *dao.ProviderOAuthCredential {
+func oauthCredentialRow(c *domain.ProviderOAuthCredential) *dao.ProviderOAuthCredential {
 	return &dao.ProviderOAuthCredential{
 		Revision:         c.Revision,
 		ProviderID:       c.ProviderID,
@@ -80,7 +80,7 @@ func (r *providerOAuthRepository) toDomain(c *dao.ProviderOAuthCredential) *doma
 }
 
 func (r *providerOAuthRepository) Upsert(ctx context.Context, cred *domain.ProviderOAuthCredential) error {
-	row := r.toDAO(cred)
+	row := oauthCredentialRow(cred)
 	if err := r.dao.Upsert(ctx, row); err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (r *providerOAuthRepository) TryLeaseRefresh(ctx context.Context, providerI
 }
 
 func (r *providerOAuthRepository) UpdateIfCurrent(ctx context.Context, cred *domain.ProviderOAuthCredential, revision string) (bool, error) {
-	return r.dao.UpdateIfCurrent(ctx, r.toDAO(cred), revision)
+	return r.dao.UpdateIfCurrent(ctx, oauthCredentialRow(cred), revision)
 }
 
 func (r *providerOAuthRepository) DeleteByProviderID(ctx context.Context, providerID int64) error {

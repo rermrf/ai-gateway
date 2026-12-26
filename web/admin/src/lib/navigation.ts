@@ -52,7 +52,7 @@ export function navigationGroups(admin: boolean): { title: string; items: NavIte
                 dashboard,
                 { path: '/admin/monitoring', label: '运行监控', icon: Activity, keywords: 'monitoring' },
                 { path: '/admin/audit-logs', label: '审计日志', icon: Shield, keywords: 'audit usage 全局日志 计费补偿' },
-                { path: '/admin/leaderboard', label: '用量排行', icon: Trophy, keywords: 'rank top usage 排行榜 消耗排行' },
+                { path: '/admin/leaderboard', label: '用量排行', icon: Trophy, keywords: 'rank top usage 排行榜 消耗排行 渠道用量 分组用量' },
             ],
         },
         {
@@ -85,7 +85,8 @@ export function shortcuts(admin: boolean) {
             path: '/settings?tab=' + s.id, label: s.label, group: '系统设置', icon: s.icon,
         })),
         ...(admin ? [
-            { path: '/providers?create=1', label: '添加提供商', group: '快捷操作', keywords: '新建 渠道 供应商', icon: Plus },
+            { path: '/providers?create=1', label: '添加 API Key 渠道', group: '快捷操作', keywords: '新建 渠道 提供商 供应商', icon: Plus },
+            { path: '/oauth-credentials?create=1', label: '添加 OAuth 订阅', group: '快捷操作', keywords: '订阅 授权 登录 ChatGPT Codex Claude 导入', icon: Plus },
             ...monitoringViews.map(v => ({
                 path: '/admin/monitoring?view=' + v.value, label: v.label, group: '运行监控', icon: Activity,
             })),

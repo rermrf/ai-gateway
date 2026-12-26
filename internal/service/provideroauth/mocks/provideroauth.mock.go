@@ -257,6 +257,21 @@ func (mr *MockServiceMockRecorder) OpenAIConfig() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OpenAIConfig", reflect.TypeOf((*MockService)(nil).OpenAIConfig))
 }
 
+// PrepareSubscription mocks base method.
+func (m *MockService) PrepareSubscription(ctx context.Context, p *domain.Provider, adminUserID int64, input provideroauth.SubscriptionInput) (*domain.ProviderOAuthCredential, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PrepareSubscription", ctx, p, adminUserID, input)
+	ret0, _ := ret[0].(*domain.ProviderOAuthCredential)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PrepareSubscription indicates an expected call of PrepareSubscription.
+func (mr *MockServiceMockRecorder) PrepareSubscription(ctx, p, adminUserID, input interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PrepareSubscription", reflect.TypeOf((*MockService)(nil).PrepareSubscription), ctx, p, adminUserID, input)
+}
+
 // RefreshExpiring mocks base method.
 func (m *MockService) RefreshExpiring(ctx context.Context) error {
 	m.ctrl.T.Helper()
@@ -325,4 +340,19 @@ func (m *MockService) StartOpenAIPKCE(ctx context.Context, providerID, adminUser
 func (mr *MockServiceMockRecorder) StartOpenAIPKCE(ctx, providerID, adminUserID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartOpenAIPKCE", reflect.TypeOf((*MockService)(nil).StartOpenAIPKCE), ctx, providerID, adminUserID)
+}
+
+// StartSubscription mocks base method.
+func (m *MockService) StartSubscription(ctx context.Context, vendor string, adminUserID int64) (*provideroauth.PKCEStartResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StartSubscription", ctx, vendor, adminUserID)
+	ret0, _ := ret[0].(*provideroauth.PKCEStartResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartSubscription indicates an expected call of StartSubscription.
+func (mr *MockServiceMockRecorder) StartSubscription(ctx, vendor, adminUserID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartSubscription", reflect.TypeOf((*MockService)(nil).StartSubscription), ctx, vendor, adminUserID)
 }

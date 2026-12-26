@@ -5,6 +5,8 @@ import { isAxiosError } from 'axios'
 import { Activity, Gauge, Globe, KeyRound, Pencil, Plus, RefreshCw, Server, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { useTodayUsage } from '@/api/channelUsage'
+import { TodayUsage } from '@/components/ChannelUsage'
 import { useMonitoring } from '@/api/monitoring'
 import type { Overview } from '@/api/monitoring'
 import { cacheRate, sampledCacheRate } from '@/lib/cacheUsage'
@@ -13,6 +15,7 @@ import { AnthropicOAuthPanel } from '@/components/AnthropicOAuthPanel'
 import { ModelSelector } from '@/components/ModelSelector'
 import { OpenAIOAuthPanel } from '@/components/OpenAIOAuthPanel'
 import { ProviderHeaders } from '@/components/ProviderHeaders'
+import { ChannelCostField } from '@/components/ChannelCostField'
 import { ChannelCapacity } from '@/components/ChannelCapacity'
 import { providerApi, providerGroupApi, proxySettingsApi, schedulingApi } from '@/api'
 import { GroupPicker } from '@/components/GroupPicker'
@@ -90,6 +93,7 @@ function isOAuthProvider(p: { type: string; authType?: ProviderAuthType }): bool
 
 export function Providers() {
     const queryClient = useQueryClient()
+    const today = useTodayUsage()
     const [params, setParams] = useSearchParams()
     const creating = params.get('create') === '1'
     const [status, setStatus] = useState('all')
@@ -152,54 +156,23 @@ export function Providers() {
     }
 
     const refreshProviders = () => {
-        for (const key of ['providers', 'provider-groups', 'monitoring', 'channel-loads', 'key-editor-models', 'available-models']) {
+        for (const key of ['providers', 'provider-groups', 'monitoring', 'channel-loads', 'key-editor-models', 'available-models', 'oauth-providers', 'subscription-quotas', 'subscription-models']) {
             queryClient.invalidateQueries({ queryKey: [key] })
         }
     }
 
     const createMutation = useMutation({
         mutationFn: providerApi.create,
-        onSuccess: (created) => {
+        onSuccess: () => {
             refreshProviders()
-            if (isOAuthProvider(created)) {
-                if (creating) setParams({}, { replace: true })
-                setModalOpen(true)
-                const isClaude = isAnthropicOAuthProvider(created)
-                setEditingId(created.id)
-                setEditingOAuth(created.oauth ?? { connected: false })
-                setFormData({
-                    name: created.name,
-                    type: created.type,
-                    authType: created.authType || (isClaude ? 'anthropic_oauth' : 'openai_oauth'),
-                    openaiProtocol: isClaude ? undefined : created.openaiProtocol || 'responses',
-                    apiKey: '',
-                    headerPolicy: created.headerPolicy ?? { mode: 'auto' },
-                    baseURL: created.baseURL,
-                    proxyMode: created.proxyMode || 'global',
-                    proxyURL: created.proxyURL || '',
-                    models: created.models || [],
-                    timeoutMs: created.timeoutMs,
-                    maxConcurrency: created.maxConcurrency ?? 0,
-                    concurrencyGroupId: created.concurrencyGroupId ?? 0,
-                    isDefault: created.isDefault,
-                    enabled: created.enabled,
-                })
-                setConnectionVersion((v) => v + 1)
-                toast.success(
-                    isClaude
-                        ? '提供商已创建，请继续完成 Claude 订阅账号授权'
-                        : '提供商已创建，请继续完成 ChatGPT 订阅账号授权',
-                )
-                return
-            }
-            toast.success('提供商已添加')
+            toast.success('API Key 渠道已添加')
             closeModal()
         },
         onError: (err: unknown) => {
             const msg = isAxiosError<{ error?: string; msg?: string }>(err)
                 ? err.response?.data?.msg || err.response?.data?.error
                 : undefined
-            toast.error(msg || '添加提供商失败')
+            toast.error(msg || '添加 API Key 渠道失败')
         },
     })
 
@@ -298,6 +271,7 @@ export function Providers() {
             proxyURL: provider.proxyURL || '',
             models: provider.models || [],
             timeoutMs: provider.timeoutMs,
+            costMultiplier: provider.costMultiplier,
             maxConcurrency: provider.maxConcurrency ?? 0,
             concurrencyGroupId: provider.concurrencyGroupId ?? 0,
             isDefault: provider.isDefault,
@@ -337,14 +311,11 @@ export function Providers() {
 
     const changeAuthType = (nextAuthType: ProviderAuthType) => {
         setConnectionVersion((v) => v + 1)
-        const defaultLimit = !editingId && loads.isSuccess && !isOAuthProvider(formData) &&
-            nextAuthType !== 'api_key' && !formData.maxConcurrency ? 2 : formData.maxConcurrency
         if (nextAuthType === 'openai_oauth') {
             setUseDynamicModels((prev) => prev || !formData.models?.length)
             setFormData((prev) => ({
                 ...prev,
                 authType: 'openai_oauth',
-                maxConcurrency: defaultLimit,
                 apiKey: '',
                 openaiProtocol: 'responses',
                 baseURL:
@@ -357,7 +328,6 @@ export function Providers() {
             setFormData((prev) => ({
                 ...prev,
                 authType: 'anthropic_oauth',
-                maxConcurrency: defaultLimit,
                 apiKey: '',
                 baseURL: prev.baseURL || DEFAULT_ANTHROPIC_OAUTH_BASE_URL,
             }))
@@ -400,7 +370,7 @@ export function Providers() {
     const isAnthropicOAuthForm = isAnthropicOAuthProvider(formData)
     const isOAuthForm = isOpenAIOAuthForm || isAnthropicOAuthForm
     const hasModels = Boolean(formData.models?.length)
-    const canSave = hasModels || useDynamicModels || (isOAuthForm && !editingId)
+    const canSave = hasModels || useDynamicModels
     const saving = createMutation.isPending || updateMutation.isPending
 
     const handleSubmit = (e: React.FormEvent) => {
@@ -425,10 +395,12 @@ export function Providers() {
                 title="提供商管理"
                 description="管理上游渠道、认证方式和可用模型。"
                 actions={
-                    <Button onClick={openCreate}>
-                        <Plus />
-                        添加提供商
-                    </Button>
+                    <>
+                        <Button variant="surface" asChild>
+                            <Link to="/oauth-credentials?create=1"><KeyRound />添加 OAuth 订阅</Link>
+                        </Button>
+                        <Button onClick={openCreate}><Plus />添加 API Key 渠道</Button>
+                    </>
                 }
             />
 
@@ -484,7 +456,7 @@ export function Providers() {
                             ) : (
                                 <Button onClick={openCreate}>
                                     <Plus />
-                                    添加提供商
+                                    添加 API Key 渠道
                                 </Button>
                             )
                         }
@@ -561,6 +533,7 @@ export function Providers() {
                                                     <Link className="text-[12px] text-acc hover:underline" to={'/admin/monitoring?channel=' + provider.id}>
                                                         1h · {summary}{rate != null && ' · 缓存 ' + percent(rate)}
                                                     </Link>
+                                                    <TodayUsage provider={provider} today={today} />
                                                 </div>
                                             </div>
                                         </TableCell>
@@ -731,7 +704,7 @@ export function Providers() {
                 onClose={closeModal}
                 closeDisabled={saving}
                 size="lg"
-                title={editingId ? '编辑提供商' : '添加提供商'}
+                title={editingId ? '编辑提供商' : '添加 API Key 渠道'}
                 description={isOAuthForm ? '订阅渠道需完成账号授权后才能调用。' : '填入上游地址和 API Key 后自动探测模型。'}
                 footer={
                     <>
@@ -748,15 +721,13 @@ export function Providers() {
                                 ? '保存中…'
                                 : editingId
                                   ? '保存修改'
-                                  : isOAuthForm
-                                    ? '创建并去授权'
-                                    : '添加提供商'}
+                                  : '添加 API Key 渠道'}
                         </Button>
                     </>
                 }
             >
                 <form id="provider-editor-form" onSubmit={handleSubmit} className="space-y-3.5 pb-2">
-                    <div className="grid gap-3 sm:grid-cols-[0.9fr_1.1fr]">
+                    <div className={editingId ? 'grid gap-3 sm:grid-cols-[0.9fr_1.1fr]' : ''}>
                         <div className="min-w-0 space-y-1.5">
                             <Label>服务类型</Label>
                             <SegmentedControl
@@ -772,33 +743,35 @@ export function Providers() {
                             />
                         </div>
 
-                        <div className="min-w-0 space-y-1.5">
-                            <Label>认证方式</Label>
-                            <SegmentedControl
-                                equal
-                                size="form"
-                                ariaLabel="渠道认证方式"
-                                value={formData.authType || 'api_key'}
-                                onChange={(val) => changeAuthType(val as ProviderAuthType)}
-                                options={
-                                    formData.type === 'anthropic'
-                                        ? [
-                                              { value: 'api_key', label: 'API Key' },
-                                              {
-                                                  value: 'anthropic_oauth',
-                                                  label: 'Claude 订阅',
-                                              },
-                                          ]
-                                        : [
-                                              { value: 'api_key', label: 'API Key' },
-                                              {
-                                                  value: 'openai_oauth',
-                                                  label: 'ChatGPT 订阅',
-                                              },
-                                          ]
-                                }
-                            />
-                        </div>
+                        {editingId && (
+                            <div className="min-w-0 space-y-1.5">
+                                <Label>认证方式</Label>
+                                <SegmentedControl
+                                    equal
+                                    size="form"
+                                    ariaLabel="渠道认证方式"
+                                    value={formData.authType || 'api_key'}
+                                    onChange={(val) => changeAuthType(val as ProviderAuthType)}
+                                    options={
+                                        formData.type === 'anthropic'
+                                            ? [
+                                                  { value: 'api_key', label: 'API Key' },
+                                                  {
+                                                      value: 'anthropic_oauth',
+                                                      label: 'Claude 订阅',
+                                                  },
+                                              ]
+                                            : [
+                                                  { value: 'api_key', label: 'API Key' },
+                                                  {
+                                                      value: 'openai_oauth',
+                                                      label: 'ChatGPT 订阅',
+                                                  },
+                                              ]
+                                    }
+                                />
+                            </div>
+                        )}
 
                     </div>
 
@@ -989,6 +962,8 @@ export function Providers() {
                     </div>
 
                     <h3 className="border-t border-line pt-4 text-sm font-semibold">高级设置</h3>
+                    <ChannelCostField value={formData.costMultiplier}
+                        onChange={costMultiplier => setFormData({ ...formData, costMultiplier })} />
                     <FormSection icon={Gauge} title="超时与并发"
                         summary={[(formData.timeoutMs / 1000) + 's', formData.maxConcurrency ? '并发 ' + formData.maxConcurrency : '不限并发', formData.concurrencyGroupId ? '共享组' : ''].filter(Boolean).join(' · ')}>
                         <div className="grid gap-3 sm:grid-cols-2">

@@ -14,13 +14,14 @@ import (
 	"ai-gateway/internal/domain"
 )
 
-// 每个账号的两个窗口独立过期。共享账号由服务层识别，缓存只接收不可逆的标识。
+// 每个账号的各个窗口独立过期。共享账号由服务层识别，缓存只接收不可逆的标识。
 const quotaPrefix = prefix + "quota:"
 
 type quotaCache struct {
 	mu        sync.Mutex
 	samples   map[string]domain.SubscriptionQuota
 	nextQuery map[string]time.Time
+	failures  map[string]quotaFailure
 	swept     time.Time
 }
 
@@ -32,6 +33,11 @@ func (c *quotaCache) sweep(now time.Time) {
 	for key, q := range c.samples {
 		if q.Current(now).Empty() {
 			delete(c.samples, key)
+		}
+	}
+	for key, failure := range c.failures {
+		if now.Sub(failure.at) >= time.Hour && !c.nextQuery[key].After(now) {
+			delete(c.failures, key)
 		}
 	}
 	for key, until := range c.nextQuery {
@@ -68,9 +74,9 @@ func (s *Store) SaveQuota(ctx context.Context, key string, q domain.Subscription
 	if !s.Available() {
 		return nil
 	}
-	keys := make([]string, 0, 2)
-	args := make([]any, 0, 4)
-	for suffix, w := range map[string]*domain.QuotaWindow{":5h": q.FiveHour, ":7d": q.SevenDay} {
+	keys := make([]string, 0, 3)
+	args := make([]any, 0, 6)
+	for suffix, w := range map[string]*domain.QuotaWindow{":5h": q.FiveHour, ":7d": q.SevenDay, ":unified": q.Unified} {
 		if w == nil {
 			continue
 		}
@@ -124,9 +130,9 @@ func (s *Store) Quotas(ctx context.Context, accounts []string) map[string]domain
 	}
 	var values []any
 	if s.Available() {
-		keys := make([]string, 0, 2*len(accounts))
+		keys := make([]string, 0, 3*len(accounts))
 		for _, id := range accounts {
-			keys = append(keys, quotaPrefix+id+":5h", quotaPrefix+id+":7d")
+			keys = append(keys, quotaPrefix+id+":5h", quotaPrefix+id+":7d", quotaPrefix+id+":unified")
 		}
 		ctx, cancel := context.WithTimeout(ctx, s.timeout)
 		defer cancel()
@@ -143,14 +149,15 @@ func (s *Store) Quotas(ctx context.Context, accounts []string) map[string]domain
 	c.mu.Unlock()
 	// 网络读取和 JSON 解析均在锁外完成，只有新样本需要再次加锁。
 	for i, key := range accounts {
-		if 2*i+1 >= len(values) {
+		if 3*i+2 >= len(values) {
 			break
 		}
 		cached := result[key]
 		// 新观测有效期可能更短。先用时间戳淘汰旧记录，再判断新观测是否已过期。
 		q := cached.Merge(domain.SubscriptionQuota{
-			FiveHour: decodeQuota(values[2*i], 5*time.Hour, now, cached.FiveHour),
-			SevenDay: decodeQuota(values[2*i+1], 7*24*time.Hour, now, cached.SevenDay),
+			Unified:  decodeQuota(values[3*i+2], 7*24*time.Hour, now, cached.Unified),
+			FiveHour: decodeQuota(values[3*i], 5*time.Hour, now, cached.FiveHour),
+			SevenDay: decodeQuota(values[3*i+1], 7*24*time.Hour, now, cached.SevenDay),
 		})
 		if cached == q {
 			continue
@@ -180,4 +187,90 @@ func (s *Store) ClaimQuotaQuery(ctx context.Context, key string) (bool, error) {
 	}
 	c.nextQuery[key] = now.Add(time.Minute)
 	return true, nil
+}
+
+// RecordQuotaFailure 仅限制额度查询。失败次数和下次可查询时间由所有实例共享，
+// 不涉及推理冷却、令牌刷新或订阅耗尽判断。
+var markQuotaFailure = redis.NewScript(`
+local count=math.min(redis.call('INCR',KEYS[2]),5)
+redis.call('PEXPIRE',KEYS[2],3600000)
+local delay=math.max(tonumber(ARGV[1]),math.min(1800000,60000*2^count))
+redis.call('SET',KEYS[1],tonumber(ARGV[2])+delay,'PX',delay)
+return delay`)
+
+type quotaFailure struct {
+	count int
+	at    time.Time
+}
+
+func (s *Store) RecordQuotaFailure(ctx context.Context, key string, retryAfter time.Duration) error {
+	now := time.Now()
+	if s.Available() {
+		ctx, cancel := context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+		keys := []string{quotaPrefix + key + ":query", quotaPrefix + key + ":failures"}
+		return markQuotaFailure.Run(ctx, s.client, keys, retryAfter.Milliseconds(), now.UnixMilli()).Err()
+	}
+	c := &s.quota
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sweep(now)
+	if c.failures == nil {
+		c.failures = make(map[string]quotaFailure)
+	}
+	last := c.failures[key]
+	if now.Sub(last.at) >= time.Hour {
+		last.count = 0
+	}
+	n := min(last.count+1, 5)
+	c.failures[key] = quotaFailure{n, now}
+	c.nextQuery[key] = now.Add(max(retryAfter, min(30*time.Minute, time.Minute<<n)))
+	return nil
+}
+
+func (s *Store) ClearQuotaFailures(ctx context.Context, key string) error {
+	if s.Available() {
+		ctx, cancel := context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+		return s.client.Del(ctx, quotaPrefix+key+":failures").Err()
+	}
+	c := &s.quota
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.failures, key)
+	return nil
+}
+
+// QuotaRetries 仅供管理端读取。普通一分钟限频使用值 1，不作为查询失败展示。
+func (s *Store) QuotaRetries(ctx context.Context, accounts []string) map[string]time.Time {
+	if len(accounts) == 0 {
+		return nil
+	}
+	now := time.Now()
+	out := make(map[string]time.Time)
+	if s.Available() {
+		keys := make([]string, len(accounts))
+		for i, key := range accounts {
+			keys[i] = quotaPrefix + key + ":query"
+		}
+		ctx, cancel := context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+		values, _ := s.client.MGet(ctx, keys...).Result()
+		for i, v := range values {
+			raw, _ := v.(string)
+			if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > now.UnixMilli() {
+				out[accounts[i]] = time.UnixMilli(ms)
+			}
+		}
+		return out
+	}
+	c := &s.quota
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, key := range accounts {
+		if _, failed := c.failures[key]; failed && c.nextQuery[key].After(now) {
+			out[key] = c.nextQuery[key]
+		}
+	}
+	return out
 }

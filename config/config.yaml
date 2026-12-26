@@ -1,5 +1,25 @@
 # AI 网关配置
 
+# 本机开发时仅监听回环地址。Compose 通过 METRICS_ADDR 覆盖，留空可关闭。
+metricsAddr: "127.0.0.1:9091"
+# 管理员后台从内网读取监控数据。渠道清单为空时可自动识别启用的渠道（最多 64 个）。
+monitoring:
+  prometheusURL: "http://127.0.0.1:9090"
+  lokiURL: "http://127.0.0.1:3100"
+  # OrbStack 的容器域名，查询端口仅供内网访问。
+  tempoURL: "http://ai-gateway-tempo-1.orb.local:3200"
+  discoverChannels: true
+# 模型始终按白名单采集。非空渠道白名单优先于自动识别。
+metricsModels: []
+metricsChannels: []
+
+# OTLP/HTTP。地址留空关闭追踪。仅在可信入口和上游之间开启 traceparent 传播。
+tracing:
+  endpoint: "http://127.0.0.1:4318/v1/traces"
+  sampleRatio: 1 # 本机调试全采样，生产环境按流量调低
+  trustIncoming: false
+  propagateUpstream: false
+
 # 应用程序设置
 app:
   name: "ai-gateway"
@@ -7,6 +27,8 @@ app:
 
 # 日志
 log:
+  # 仅向 Loki 导出白名单事件。留空关闭导出，不影响控制台输出。
+  endpoint: "http://127.0.0.1:3100/otlp/v1/logs"
   level: "info"
   format: "console"
 
@@ -105,6 +127,7 @@ auth:
     stainlessRetryCount: "0"
     stainlessTimeout: "600"
     injectClaudeCodeSystem: true
+    convertedCacheTTL: "5m" # 仅跨协议请求自动添加缓存断点，可选 off / 5m / 1h
     refreshBefore: 45m
     sessionTtl: 10m
   # LinuxDo OAuth2 登录配置

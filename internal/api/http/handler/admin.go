@@ -128,8 +128,14 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 	g.POST("/providers/:id/oauth/anthropic/refresh", h.RefreshAnthropicProviderOAuth)
 	g.DELETE("/providers/:id/oauth/anthropic", h.DisconnectAnthropicProviderOAuth)
 	g.GET("/oauth-providers", h.ListOAuthProviders)
+	g.POST("/oauth-providers/start", h.startSubscription)
+	g.POST("/oauth-providers", h.createSubscription)
+	g.GET("/oauth-providers/models", h.subscriptionModelList)
+	g.POST("/oauth-providers/:id/models", h.subscriptionModelAction)
+	g.PUT("/oauth-providers/:id/models", h.subscriptionModelAction)
 	g.GET("/oauth-providers/quota", h.subscriptionQuotas)
 	g.POST("/oauth-providers/:id/quota", h.refreshSubscriptionQuota)
+	g.POST("/oauth-providers/batch-quota", h.refreshQuotaBatch)
 	g.POST("/oauth-providers/batch-refresh", h.BatchRefreshOAuthProviders)
 	g.POST("/oauth-providers/batch-probe", h.BatchProbeOAuthProviders)
 	g.POST("/oauth-providers/batch-enabled", h.BatchSetOAuthProvidersEnabled)
@@ -193,6 +199,10 @@ func (h *AdminHandler) RegisterRoutes(server *gin.Engine) {
 
 	// 使用量排行榜
 	g.GET("/usage/leaderboard", h.GetUsageLeaderboard)
+	g.GET("/usage/channels", h.channelUsage("channel_id"))
+	g.GET("/usage/channels/:id", h.channelUsage("summary"))
+	g.GET("/usage/channels/:id/trend", h.channelUsage("trend"))
+	g.GET("/usage/channels/:id/breakdown", h.channelUsage("breakdown"))
 
 	// 全局代理设置与连通性检测
 	g.GET("/settings/scheduler", h.SchedulingSettings)
@@ -229,7 +239,7 @@ func (h *AdminHandler) FetchProviderModelsByID(c *gin.Context) {
 		ginx.Fail(c, errs.CodeInvalidParameter, "invalid id")
 		return
 	}
-	models, err := h.providerSvc.FetchModelsByProviderID(c.Request.Context(), id)
+	models, err := h.fetchChannelModels(c.Request.Context(), id, c.Query("refresh") != "0")
 	if err != nil {
 		ginx.FromErr(c, err)
 		return
@@ -503,22 +513,23 @@ func (h *AdminHandler) GetProvider(c *gin.Context) {
 
 // CreateProviderRequest 创建提供商的请求体。
 type CreateProviderRequest struct {
-	ProviderGroupIDs   []int64              `json:"providerGroupIds" binding:"omitempty,max=1024,dive,gt=0"`
-	MaxConcurrency     *int                 `json:"maxConcurrency" binding:"omitempty,min=0,max=1000000"`
-	ConcurrencyGroupID *int64               `json:"concurrencyGroupId" binding:"omitempty,min=0"`
-	HeaderPolicy       *domain.HeaderPolicy `json:"headerPolicy"`
-	AuthType           string               `json:"authType" binding:"omitempty,oneof=api_key openai_oauth anthropic_oauth"`
-	OpenAIProtocol     string               `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
-	Name               string               `json:"name" binding:"required"`
-	Type               string               `json:"type" binding:"required,oneof=openai anthropic"` // openai, anthropic
-	APIKey             string               `json:"apiKey"`
-	BaseURL            string               `json:"baseURL"`
-	ProxyMode          string               `json:"proxyMode" binding:"omitempty,oneof=global direct custom"`
-	ProxyURL           string               `json:"proxyURL" binding:"max=512"`
-	Models             []string             `json:"models"` // Optional list of supported models
-	TimeoutMs          int                  `json:"timeoutMs" binding:"min=0,max=9223372036854"`
-	IsDefault          bool                 `json:"isDefault"`
-	Enabled            bool                 `json:"enabled"`
+	CostMultiplier     nullableField[float64] `json:"costMultiplier"`
+	ProviderGroupIDs   []int64                `json:"providerGroupIds" binding:"omitempty,max=1024,dive,gt=0"`
+	MaxConcurrency     *int                   `json:"maxConcurrency" binding:"omitempty,min=0,max=1000000"`
+	ConcurrencyGroupID *int64                 `json:"concurrencyGroupId" binding:"omitempty,min=0"`
+	HeaderPolicy       *domain.HeaderPolicy   `json:"headerPolicy"`
+	AuthType           string                 `json:"authType" binding:"omitempty,oneof=api_key openai_oauth anthropic_oauth"`
+	OpenAIProtocol     string                 `json:"openaiProtocol" binding:"omitempty,oneof=auto chat_completions responses"`
+	Name               string                 `json:"name" binding:"required"`
+	Type               string                 `json:"type" binding:"required,oneof=openai anthropic"` // openai, anthropic
+	APIKey             string                 `json:"apiKey"`
+	BaseURL            string                 `json:"baseURL"`
+	ProxyMode          string                 `json:"proxyMode" binding:"omitempty,oneof=global direct custom"`
+	ProxyURL           string                 `json:"proxyURL" binding:"max=512"`
+	Models             []string               `json:"models"` // Optional list of supported models
+	TimeoutMs          int                    `json:"timeoutMs" binding:"min=0,max=9223372036854"`
+	IsDefault          bool                   `json:"isDefault"`
+	Enabled            bool                   `json:"enabled"`
 }
 
 // CreateProvider 创建新的提供商。
@@ -544,6 +555,9 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 		Enabled:        req.Enabled,
 	}
 
+	if req.CostMultiplier.present {
+		provider.CostMultiplier = req.CostMultiplier.value
+	}
 	provider.ProviderGroupIDs = req.ProviderGroupIDs
 	if req.MaxConcurrency != nil {
 		provider.MaxConcurrency = *req.MaxConcurrency
@@ -601,6 +615,9 @@ func (h *AdminHandler) UpdateProvider(c *gin.Context) {
 	}
 	if req.OpenAIProtocol != "" || req.Type != "openai" {
 		provider.OpenAIProtocol = req.OpenAIProtocol
+	}
+	if req.CostMultiplier.present {
+		provider.CostMultiplier = req.CostMultiplier.value
 	}
 	provider.ProviderGroupIDs = req.ProviderGroupIDs
 	if req.MaxConcurrency != nil {
@@ -1116,29 +1133,59 @@ func (h *AdminHandler) ModelRateCatalog(c *gin.Context) {
 
 // --- 模型费率管理 API ---
 type rateTierRequest struct {
-	AboveTokens     int      `json:"aboveTokens" binding:"gt=0"`
-	PromptPrice     *float64 `json:"promptPrice" binding:"required,gte=0"`
-	CompletionPrice *float64 `json:"completionPrice" binding:"required,gte=0"`
+	CacheReadPrice    nullableField[float64] `json:"cacheReadPrice"`
+	CacheWrite5mPrice nullableField[float64] `json:"cacheWrite5mPrice"`
+	CacheWrite1hPrice nullableField[float64] `json:"cacheWrite1hPrice"`
+	AboveTokens       int                    `json:"aboveTokens" binding:"gt=0"`
+	PromptPrice       *float64               `json:"promptPrice" binding:"required,gte=0"`
+	CompletionPrice   *float64               `json:"completionPrice" binding:"required,gte=0"`
 }
 
 type CreateModelRateRequest struct {
-	Tiers           []rateTierRequest `json:"tiers" binding:"dive"`
-	ModelPattern    string            `json:"modelPattern" binding:"required"`
-	PromptPrice     *float64          `json:"promptPrice" binding:"required,gte=0"`
-	CompletionPrice *float64          `json:"completionPrice" binding:"required,gte=0"`
-	Enabled         bool              `json:"enabled"`
+	CacheReadPrice    nullableField[float64] `json:"cacheReadPrice"`
+	CacheWrite5mPrice nullableField[float64] `json:"cacheWrite5mPrice"`
+	CacheWrite1hPrice nullableField[float64] `json:"cacheWrite1hPrice"`
+	Tiers             []rateTierRequest      `json:"tiers" binding:"dive"`
+	ModelPattern      string                 `json:"modelPattern" binding:"required"`
+	PromptPrice       *float64               `json:"promptPrice" binding:"required,gte=0"`
+	CompletionPrice   *float64               `json:"completionPrice" binding:"required,gte=0"`
+	Enabled           bool                   `json:"enabled"`
 }
 
 func (req CreateModelRateRequest) apply(rate *domain.ModelRate) {
 	rate.ModelPattern = req.ModelPattern
+	if req.CacheWrite5mPrice.present {
+		rate.CacheWrite5mPrice = req.CacheWrite5mPrice.value
+	}
+	if req.CacheWrite1hPrice.present {
+		rate.CacheWrite1hPrice = req.CacheWrite1hPrice.value
+	}
+	if req.CacheReadPrice.present {
+		rate.CacheReadPrice = req.CacheReadPrice.value
+	}
 	rate.PromptPrice = *req.PromptPrice
 	rate.CompletionPrice = *req.CompletionPrice
 	rate.Enabled = req.Enabled
 	// 旧版客户端省略 tiers 时保留原配置，显式提交 [] 才清空。
 	if req.Tiers != nil {
+		previous := make(map[int]domain.RateTier, len(rate.Tiers))
+		for _, t := range rate.Tiers {
+			previous[t.AboveTokens] = t
+		}
 		rate.Tiers = make([]domain.RateTier, len(req.Tiers))
 		for i, t := range req.Tiers {
-			rate.Tiers[i] = domain.RateTier{AboveTokens: t.AboveTokens, PromptPrice: *t.PromptPrice, CompletionPrice: *t.CompletionPrice}
+			tier := previous[t.AboveTokens]
+			tier.AboveTokens, tier.PromptPrice, tier.CompletionPrice = t.AboveTokens, *t.PromptPrice, *t.CompletionPrice
+			if t.CacheReadPrice.present {
+				tier.CacheReadPrice = t.CacheReadPrice.value
+			}
+			if t.CacheWrite5mPrice.present {
+				tier.CacheWrite5mPrice = t.CacheWrite5mPrice.value
+			}
+			if t.CacheWrite1hPrice.present {
+				tier.CacheWrite1hPrice = t.CacheWrite1hPrice.value
+			}
+			rate.Tiers[i] = tier
 		}
 	}
 }
@@ -1294,10 +1341,10 @@ func (h *AdminHandler) GetUsageLeaderboard(c *gin.Context) {
 		days = 365
 	}
 
-	entries, err := h.usageSvc.GetLeaderboard(c.Request.Context(), dimension, limit, days)
+	entries, err := h.usageSvc.GetLeaderboard(c.Request.Context(), dimension, limit, days, c.DefaultQuery("sort", "requests"))
 	if err != nil {
 		if errors.Is(err, errs.ErrInvalidParameter) {
-			ginx.Fail(c, errs.CodeInvalidParameter, "invalid dimension parameter")
+			ginx.Fail(c, errs.CodeInvalidParameter, "排行维度、排序或时间范围无效")
 			return
 		}
 		h.logger.Error("failed to get leaderboard", logger.Error(err))

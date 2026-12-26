@@ -188,6 +188,7 @@ func defaultOpenAIOAuth() OpenAIOAuthConfig {
 
 // AnthropicOAuthConfig 包含上游 Anthropic Claude 订阅 OAuth 配置。
 type AnthropicOAuthConfig struct {
+	ConvertedCacheTTL       string        `yaml:"convertedCacheTTL"`
 	AuthorizeURL            string        `yaml:"authorizeUrl"`
 	TokenURL                string        `yaml:"tokenUrl"`
 	ClientID                string        `yaml:"clientId"`
@@ -228,6 +229,7 @@ func defaultAnthropicOAuth() AnthropicOAuthConfig {
 		StainlessRetryCount:     "0",
 		StainlessTimeout:        "600",
 		InjectClaudeCodeSystem:  true,
+		ConvertedCacheTTL:       "5m",
 		RefreshBefore:           45 * time.Minute,
 		SessionTTL:              10 * time.Minute,
 	}
@@ -265,6 +267,11 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	switch cfg.Auth.AnthropicOAuth.ConvertedCacheTTL {
+	case "off", "5m", "1h":
+	default:
+		return nil, fmt.Errorf("auth.anthropicOAuth.convertedCacheTTL must be off, 5m or 1h")
+	}
 	if err := cfg.Scheduler.validate(); err != nil {
 		return nil, err
 	}

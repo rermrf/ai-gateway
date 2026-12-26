@@ -90,11 +90,13 @@ func (h *HealthHandler) checkDB(ctx context.Context) gin.H {
 	start := time.Now()
 	sqlDB, err := h.db.DB()
 	if err != nil {
-		return gin.H{"status": "error", "error": err.Error()}
+		h.logger.Warn("dependency readiness check failed", logger.Error(err))
+		return gin.H{"status": "error"}
 	}
 
 	if err := sqlDB.PingContext(ctx); err != nil {
-		return gin.H{"status": "error", "error": err.Error()}
+		h.logger.Warn("dependency readiness check failed", logger.Error(err))
+		return gin.H{"status": "error"}
 	}
 
 	return gin.H{
@@ -110,7 +112,8 @@ func (h *HealthHandler) checkRedis(ctx context.Context) gin.H {
 
 	start := time.Now()
 	if err := h.redis.Ping(ctx).Err(); err != nil {
-		return gin.H{"status": "error", "error": err.Error()}
+		h.logger.Warn("dependency readiness check failed", logger.Error(err))
+		return gin.H{"status": "error"}
 	}
 
 	return gin.H{

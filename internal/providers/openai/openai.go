@@ -544,7 +544,11 @@ func (p *Provider) fromOpenAIResponse(resp *chatResponse) *domain.ChatResponse {
 // ListModels 获取当前 API Key 或订阅账号对应的模型列表。
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
 	if p.subscription {
-		return p.listSubscriptionModels(ctx)
+		models, err := p.SubscriptionModels(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return domain.SubscriptionModelIDs(models), nil
 	}
 	return modellist.Fetch(ctx, p.client, p.baseURL+"/models", p.setHeaders)
 }

@@ -35,6 +35,7 @@ func (g *gatewayService) retryPublish() {
 }
 
 func (g *gatewayService) syncVersion(ctx context.Context) error {
+	g.pollModelSnapshots()
 	if g.store == nil || !g.store.Available() {
 		return nil
 	}
@@ -154,7 +155,7 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 		}
 
 		newProviders[p.Name] = &providerNode{
-			quotaKey: quotaKey,
+			quotaKey: quotaKey, costMultiplier: p.CostMultiplier,
 			catalog:  modelCatalog{static: p.Models},
 			buckets:  capacities[p.ID],
 			Provider: built.Provider, name: p.Name, channelID: p.ID, providerType: p.Type, protocol: built.Protocol,
@@ -182,6 +183,8 @@ func (g *gatewayService) load(ctx context.Context, change, ifChanged bool) error
 			newTypeDefaults[p.Type] = p.Name
 		}
 	}
+
+	g.attachCatalogs(ctx, newProviders, dbProviders, oauthStatuses)
 
 	// 从数据库加载路由规则
 	listRules := g.routingRuleRepo.List

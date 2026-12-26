@@ -72,9 +72,8 @@ func (s *service) Quotes(ctx context.Context, uid, groupID int64) ([]domain.Cata
 	items, catalogErr := s.project(ctx, groups, func(m gateway.CatalogModel, multiplier float64) domain.CatalogItem {
 		item := domain.CatalogItem{ModelName: m.Name}
 		if rate := modelrate.Match(rates, m.ActualModel); rate.Enabled {
-			item.BasePrice = &domain.CatalogPrice{PromptPrice: rate.PromptPrice, CompletionPrice: rate.CompletionPrice, Tiers: rate.Tiers}
-			effective := rate.EffectiveRate(multiplier)
-			item.Price = &domain.CatalogPrice{PromptPrice: effective.PromptPrice, CompletionPrice: effective.CompletionPrice, Tiers: effective.Tiers}
+			item.BasePrice = catalogPrice(rate)
+			item.Price = catalogPrice(rate.EffectiveRate(multiplier))
 		}
 		return item
 	})
@@ -148,6 +147,8 @@ func (s *service) Prices(ctx context.Context, uid, groupID int64) ([]domain.Mode
 			seen[item.ModelName] = true
 			row := domain.ModelWithPricing{ModelName: item.ModelName, ProviderGroupID: g.ID, PriceMultiplier: g.PriceMultiplier}
 			if p := item.Price; p != nil {
+				row.CacheReadPrice = p.CacheReadPrice
+				row.CacheWrite5mPrice, row.CacheWrite1hPrice = p.CacheWrite5mPrice, p.CacheWrite1hPrice
 				row.Tiers, row.PromptPrice, row.CompletionPrice = p.Tiers, p.PromptPrice, p.CompletionPrice
 			}
 			result = append(result, row)
@@ -155,4 +156,11 @@ func (s *service) Prices(ctx context.Context, uid, groupID int64) ([]domain.Mode
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ModelName < result[j].ModelName })
 	return result, nil
+}
+
+func catalogPrice(rate domain.ModelRate) *domain.CatalogPrice {
+	return &domain.CatalogPrice{
+		PromptPrice: rate.PromptPrice, CompletionPrice: rate.CompletionPrice, Tiers: rate.Tiers,
+		CacheReadPrice: rate.CacheReadPrice, CacheWrite5mPrice: rate.CacheWrite5mPrice, CacheWrite1hPrice: rate.CacheWrite1hPrice,
+	}
 }

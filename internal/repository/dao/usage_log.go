@@ -13,8 +13,24 @@ import (
 
 // UsageLog 是使用记录的数据库模型。
 type UsageLog struct {
-	SettlementID      *string        `gorm:"type:char(36);uniqueIndex:uk_usage_settlement" json:"-"`
-	PriceMultiplier   *float64       `gorm:"type:decimal(12,6)" json:"priceMultiplier,omitempty"`
+	SubscriptionKey string   `gorm:"size:64;index:idx_usage_subscription_created,priority:1" json:"-"`
+	UpstreamCost    *float64 `gorm:"type:decimal(24,8)" json:"-"`
+	LocalReject     bool     `gorm:"not null;default:false"`
+
+	CacheWrite5mTokens    *int     `gorm:"column:cache_write_5m_tokens;type:bigint" json:"cacheWrite5mTokens,omitempty"`
+	CacheWrite1hTokens    *int     `gorm:"column:cache_write_1h_tokens;type:bigint" json:"cacheWrite1hTokens,omitempty"`
+	CacheWrite5mUnitPrice *float64 `gorm:"column:cache_write_5m_unit_price;type:decimal(20,8)" json:"cacheWrite5mUnitPrice,omitempty"`
+	CacheWrite1hUnitPrice *float64 `gorm:"column:cache_write_1h_unit_price;type:decimal(20,8)" json:"cacheWrite1hUnitPrice,omitempty"`
+	CacheWrite5mCost      *float64 `gorm:"column:cache_write_5m_cost;type:decimal(28,14)" json:"cacheWrite5mCost,omitempty"`
+	CacheWrite1hCost      *float64 `gorm:"column:cache_write_1h_cost;type:decimal(28,14)" json:"cacheWrite1hCost,omitempty"`
+	ClaudePrefixStatus    string   `gorm:"size:16" json:"claudePrefixStatus,omitempty"`
+
+	SettlementID    *string  `gorm:"type:char(36);uniqueIndex:uk_usage_settlement" json:"-"`
+	PriceMultiplier *float64 `gorm:"type:decimal(12,6)" json:"priceMultiplier,omitempty"`
+
+	CacheReadUnitPrice *float64 `gorm:"type:decimal(20,8)" json:"cacheReadUnitPrice,omitempty"`
+	CacheReadCost      *float64 `gorm:"type:decimal(28,14)" json:"cacheReadCost,omitempty"`
+
 	InputUnitPrice    *float64       `gorm:"type:decimal(20,8)" json:"inputUnitPrice,omitempty"`
 	OutputUnitPrice   *float64       `gorm:"type:decimal(20,8)" json:"outputUnitPrice,omitempty"`
 	BaseCost          *float64       `gorm:"type:decimal(28,14)" json:"baseCost,omitempty"`
@@ -59,7 +75,7 @@ type UsageLog struct {
 	ExecutionID       string         `gorm:"size:36;index"`
 	UpstreamRequestID string         `gorm:"size:128;index"`
 	RequestID         string         `gorm:"size:128;index" json:"requestId"`
-	CreatedAt         time.Time      `gorm:"autoCreateTime;index;index:idx_usage_channel_created,priority:2" json:"createdAt"`
+	CreatedAt         time.Time      `gorm:"autoCreateTime;index;index:idx_usage_channel_created,priority:2;index:idx_usage_subscription_created,priority:2" json:"createdAt"`
 }
 
 // TableName 返回 UsageLog 的表名。
@@ -89,14 +105,6 @@ type DailyUsage struct {
 	OutputTokens int64  `json:"outputTokens"`
 }
 
-// LeaderboardEntry 排行榜条目 (DAO)。
-type LeaderboardEntry struct {
-	Value        string `json:"value"`
-	RequestCount int64  `json:"requestCount"`
-	InputTokens  int64  `json:"inputTokens"`
-	OutputTokens int64  `json:"outputTokens"`
-}
-
 // UsageLogDAO 定义使用记录的数据访问操作。
 type UsageLogDAO interface {
 	Transaction(ctx context.Context, fn func(context.Context) error) error
@@ -108,9 +116,7 @@ type UsageLogDAO interface {
 	GetGlobalTrend(ctx context.Context, from, to time.Time, step time.Duration) ([]UsageTrendBucket, error)
 	GetFilteredStats(ctx context.Context, filters map[string]any) (*UsageStats, error)
 	List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*UsageLog, int64, error)
-	GetTopUsers(ctx context.Context, limit, days int) ([]LeaderboardEntry, error)
-	GetTopAPIKeys(ctx context.Context, limit, days int) ([]LeaderboardEntry, error)
-	GetTopClientIPs(ctx context.Context, limit, days int) ([]LeaderboardEntry, error)
+	UsageReport(ctx context.Context, q domain.UsageQuery) ([]domain.UsageLeaderboardEntry, error)
 }
 
 // GormUsageLogDAO 是 UsageLogDAO 的 GORM 实现。
@@ -219,6 +225,9 @@ func (d *GormUsageLogDAO) GetDailyUsageByUserID(ctx context.Context, userID int6
 
 func (d *GormUsageLogDAO) filteredLogs(ctx context.Context, filters map[string]any) *gorm.DB {
 	query := d.db.WithContext(ctx).Model(&UsageLog{})
+	if filters["attributed"] == true {
+		query = query.Where(attributedUsageSQL)
+	}
 	switch filters["cache"] {
 	case "hit":
 		query = query.Where(validCacheSQL + " AND cached_tokens > 0")
@@ -237,7 +246,7 @@ func (d *GormUsageLogDAO) filteredLogs(ctx context.Context, filters map[string]a
 		query = query.Where("api_key_id = ?", apiKeyID)
 	}
 
-	for _, column := range []string{"provider_group_id", "model", "channel_name", "reasoning_effort", "status_code"} {
+	for _, column := range []string{"subscription_key", "provider_group_id", "model", "channel_id", "channel_name", "reasoning_effort", "status_code"} {
 		if value, ok := filters[column]; ok {
 			query = query.Where(column+" = ?", value)
 		}
@@ -301,57 +310,6 @@ func (d *GormUsageLogDAO) List(ctx context.Context, page, pageSize int, filters 
 		}
 	}
 	return logs, total, nil
-}
-
-func (d *GormUsageLogDAO) GetTopUsers(ctx context.Context, limit, days int) ([]LeaderboardEntry, error) {
-	var entries []LeaderboardEntry
-	err := d.db.WithContext(ctx).Model(&UsageLog{}).
-		Select(`
-			CAST(user_id AS CHAR) as value,
-			COUNT(*) as request_count,
-			CAST(COALESCE(SUM(input_tokens), 0) AS UNSIGNED) as input_tokens,
-			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as output_tokens
-		`).
-		Where("created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)", days).
-		Group("user_id").
-		Order("request_count DESC").
-		Limit(limit).
-		Scan(&entries).Error
-	return entries, err
-}
-
-func (d *GormUsageLogDAO) GetTopAPIKeys(ctx context.Context, limit, days int) ([]LeaderboardEntry, error) {
-	var entries []LeaderboardEntry
-	err := d.db.WithContext(ctx).Model(&UsageLog{}).
-		Select(`
-			CAST(api_key_id AS CHAR) as value,
-			COUNT(*) as request_count,
-			CAST(COALESCE(SUM(input_tokens), 0) AS UNSIGNED) as input_tokens,
-			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as output_tokens
-		`).
-		Where("created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND api_key_id IS NOT NULL", days).
-		Group("api_key_id").
-		Order("request_count DESC").
-		Limit(limit).
-		Scan(&entries).Error
-	return entries, err
-}
-
-func (d *GormUsageLogDAO) GetTopClientIPs(ctx context.Context, limit, days int) ([]LeaderboardEntry, error) {
-	var entries []LeaderboardEntry
-	err := d.db.WithContext(ctx).Model(&UsageLog{}).
-		Select(`
-			client_ip as value,
-			COUNT(*) as request_count,
-			CAST(COALESCE(SUM(input_tokens), 0) AS UNSIGNED) as input_tokens,
-			CAST(COALESCE(SUM(output_tokens), 0) AS UNSIGNED) as output_tokens
-		`).
-		Where("created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND client_ip != ''", days).
-		Group("client_ip").
-		Order("request_count DESC").
-		Limit(limit).
-		Scan(&entries).Error
-	return entries, err
 }
 
 var _ UsageLogDAO = (*GormUsageLogDAO)(nil)

@@ -120,3 +120,29 @@ func NativeMessageBody(req *domain.ChatRequest) ([]byte, error) {
 	fields["model"], _ = json.Marshal(req.Model)
 	return json.Marshal(fields)
 }
+
+// ClaudeSessionID 只取明确的会话部分，普通用户标识不能作为跨会话粘性键。
+func ClaudeSessionID(metadata json.RawMessage) string {
+	var m struct {
+		UserID string `json:"user_id"`
+	}
+	if len(metadata) == 0 || len(metadata) > 8192 || json.Unmarshal(metadata, &m) != nil {
+		return ""
+	}
+	id := strings.TrimSpace(m.UserID)
+	var info struct {
+		Session string `json:"session_id"`
+	}
+	if strings.HasPrefix(id, "{") {
+		if json.Unmarshal([]byte(id), &info) != nil {
+			return ""
+		}
+	} else if strings.HasPrefix(id, "user_") && strings.Contains(id, "_account_") {
+		_, info.Session, _ = strings.Cut(id, "_session_")
+	}
+	session := strings.TrimSpace(info.Session)
+	if len(session) > 256 || strings.IndexFunc(session, func(ch rune) bool { return ch < 33 || ch > 126 }) >= 0 {
+		return ""
+	}
+	return session
+}

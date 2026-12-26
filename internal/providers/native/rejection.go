@@ -1,6 +1,7 @@
 package native
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -38,11 +39,21 @@ func Rejection(resp *http.Response, l logger.Logger) error {
 	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 		cause, reason = errs.ErrProviderTimeout, "上游请求超时"
 	}
-	if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity {
-		// 限制错误页读取时间与字节数，防止上游一直不结束响应。
-		timer := time.AfterFunc(250*time.Millisecond, func() { _ = resp.Body.Close() })
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		timer.Stop()
+	modelRejected := false
+	if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity || status == http.StatusNotFound {
+		data := ReadErrorBody(resp)
+		var envelope struct {
+			Error struct {
+				Code    string `json:"code"`
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(data, &envelope) == nil {
+			e := envelope.Error
+			modelRejected = e.Code == "model_not_found" || e.Code == "model_not_available" || e.Code == "model_access_denied" ||
+				e.Type == "model_not_found" || (status == http.StatusNotFound && e.Type == "not_found_error" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.Message)), "model:"))
+		}
 		message := strings.ToLower(string(data))
 		switch {
 		case strings.Contains(message, "only codex"), strings.Contains(message, "codex_cli_only"),
@@ -56,7 +67,7 @@ func Rejection(resp *http.Response, l logger.Logger) error {
 
 	var retryAfter time.Duration
 	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || status == statusAnthropicOver {
-		retryAfter = parseRetryAfterHeaders(resp.Header, time.Now())
+		retryAfter = ParseRetryAfterHeaders(resp.Header, time.Now())
 	}
 
 	if retryAfter > 0 {
@@ -68,52 +79,48 @@ func Rejection(resp *http.Response, l logger.Logger) error {
 	} else {
 		l.Warn("upstream returned error", logger.Int("status", status), logger.String("reason", reason))
 	}
-	return &errs.UpstreamError{Status: status, Reason: reason, Cause: cause, RetryAfter: retryAfter}
+	return &errs.UpstreamError{ModelRejected: modelRejected, Status: status, Reason: reason, Cause: cause, RetryAfter: retryAfter}
 }
 
-func parseRetryAfterHeaders(h http.Header, now time.Time) time.Duration {
-	if h == nil {
-		return 0
-	}
-	if d := parseRetryAfter(h.Get("Retry-After"), now); d > 0 {
-		return d
-	}
-	if rawMs := strings.TrimSpace(h.Get("retry-after-ms")); rawMs != "" {
-		if ms, err := strconv.ParseInt(rawMs, 10, 64); err == nil && ms > 0 {
-			return clampRetryAfter(time.Duration(ms) * time.Millisecond)
+// ReadErrorBody 限制错误页的大小和等待时间。调用方负责关闭响应体，不记录原文。
+func ReadErrorBody(resp *http.Response) []byte {
+	timer := time.AfterFunc(250*time.Millisecond, func() { _ = resp.Body.Close() })
+	defer timer.Stop()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return data
+}
+
+// ParseRetryAfterHeaders 解析上游的秒、HTTP 日期或毫秒重试提示。
+func ParseRetryAfterHeaders(h http.Header, now time.Time) time.Duration {
+	return retryDelay(h, now, maxParsedRetryAfter)
+}
+
+// 推理沿用短冷却上限。主动额度查询可按厂商给出的更长间隔退避。
+func retryDelay(h http.Header, now time.Time, limit time.Duration) time.Duration {
+	delay := retryAfter(h.Get("Retry-After"), now, limit)
+	if delay == 0 {
+		if ms, err := strconv.ParseInt(strings.TrimSpace(h.Get("retry-after-ms")), 10, 64); err == nil && ms > 0 {
+			delay = time.Duration(min(ms, limit.Milliseconds())) * time.Millisecond
 		}
 	}
-	return 0
+	if delay <= 0 {
+		return 0
+	}
+	return max(minParsedRetryAfter, delay)
 }
 
-// parseRetryAfter 支持 RFC 9110 定义的秒数（delta-seconds）与 HTTP-date 两种格式。
 func parseRetryAfter(raw string, now time.Time) time.Duration {
-	v := strings.TrimSpace(raw)
-	if v == "" {
-		return 0
-	}
-	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if secs <= 0 {
-			return 0
-		}
-		return clampRetryAfter(time.Duration(secs) * time.Second)
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		d := t.Sub(now)
-		if d <= 0 {
-			return 0
-		}
-		return clampRetryAfter(d)
-	}
-	return 0
+	return retryAfter(raw, now, maxParsedRetryAfter)
 }
 
-func clampRetryAfter(d time.Duration) time.Duration {
-	if d < minParsedRetryAfter {
-		return minParsedRetryAfter
+// 支持 RFC 9110 定义的秒数（delta-seconds）与 HTTP-date 两种格式。
+func retryAfter(raw string, now time.Time, limit time.Duration) time.Duration {
+	v := strings.TrimSpace(raw)
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return time.Duration(min(max(secs, 0), int64(limit/time.Second))) * time.Second
 	}
-	if d > maxParsedRetryAfter {
-		return maxParsedRetryAfter
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return min(limit, max(minParsedRetryAfter, t.Sub(now)))
 	}
-	return d
+	return 0
 }

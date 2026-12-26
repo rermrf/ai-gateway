@@ -7,6 +7,7 @@ import (
 
 	"ai-gateway/internal/api/http/ginx"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/service/gateway"
 )
 
@@ -40,4 +41,27 @@ func (h *AdminHandler) refreshSubscriptionQuota(c *gin.Context) {
 		return
 	}
 	ginx.OK(c, gin.H{"updated": true})
+}
+
+func (h *AdminHandler) refreshQuotaBatch(c *gin.Context) {
+	var req struct {
+		ProviderIDs []int64 `json:"providerIds" binding:"required,min=1,max=12,unique,dive,gt=0"`
+		MissingOnly bool    `json:"missingOnly"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		ginx.Fail(c, errs.CodeInvalidParameter, "每批请选择 1 至 12 个不同的渠道")
+		return
+	}
+	manager, ok := h.gatewaySvc.(gateway.QuotaManager)
+	if !ok {
+		ginx.FromErr(c, errs.ErrSchedulerUnavailable)
+		return
+	}
+	result, err := manager.RefreshQuotaBatch(c.Request.Context(), req.ProviderIDs, req.MissingOnly)
+	if err != nil {
+		h.logger.Warn("batch quota query failed", logger.Error(err))
+		ginx.FromErr(c, err)
+		return
+	}
+	ginx.OK(c, result)
 }

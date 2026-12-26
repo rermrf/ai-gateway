@@ -81,18 +81,18 @@ func (mr *MockServiceMockRecorder) GetGlobalTrend(ctx, period interface{}) *gomo
 }
 
 // GetLeaderboard mocks base method.
-func (m *MockService) GetLeaderboard(ctx context.Context, dimension string, limit, days int) ([]domain.UsageLeaderboardEntry, error) {
+func (m *MockService) GetLeaderboard(ctx context.Context, dimension string, limit, days int, sort string) ([]domain.UsageLeaderboardEntry, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetLeaderboard", ctx, dimension, limit, days)
+	ret := m.ctrl.Call(m, "GetLeaderboard", ctx, dimension, limit, days, sort)
 	ret0, _ := ret[0].([]domain.UsageLeaderboardEntry)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetLeaderboard indicates an expected call of GetLeaderboard.
-func (mr *MockServiceMockRecorder) GetLeaderboard(ctx, dimension, limit, days interface{}) *gomock.Call {
+func (mr *MockServiceMockRecorder) GetLeaderboard(ctx, dimension, limit, days, sort interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLeaderboard", reflect.TypeOf((*MockService)(nil).GetLeaderboard), ctx, dimension, limit, days)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLeaderboard", reflect.TypeOf((*MockService)(nil).GetLeaderboard), ctx, dimension, limit, days, sort)
 }
 
 // ListLogs mocks base method.
@@ -123,4 +123,19 @@ func (m *MockService) LogRequest(ctx context.Context, log *domain.UsageLog) erro
 func (mr *MockServiceMockRecorder) LogRequest(ctx, log interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LogRequest", reflect.TypeOf((*MockService)(nil).LogRequest), ctx, log)
+}
+
+// UsageReport mocks base method.
+func (m *MockService) UsageReport(ctx context.Context, q domain.UsageQuery) (*domain.UsageReport, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UsageReport", ctx, q)
+	ret0, _ := ret[0].(*domain.UsageReport)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UsageReport indicates an expected call of UsageReport.
+func (mr *MockServiceMockRecorder) UsageReport(ctx, q interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UsageReport", reflect.TypeOf((*MockService)(nil).UsageReport), ctx, q)
 }

@@ -19,9 +19,7 @@ type UsageLogRepository interface {
 	GetGlobalTrend(ctx context.Context, from, to time.Time, step time.Duration) ([]domain.UsageTrendPoint, error)
 	GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error)
 	List(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error)
-	GetTopUsers(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error)
-	GetTopAPIKeys(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error)
-	GetTopClientIPs(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error)
+	UsageReport(ctx context.Context, q domain.UsageQuery) ([]domain.UsageLeaderboardEntry, error)
 }
 
 // usageLogRepository 是 UsageLogRepository 的默认实现。
@@ -41,13 +39,14 @@ func (r *usageLogRepository) Transaction(ctx context.Context, fn func(context.Co
 // toDAO 将 domain.UsageLog 转换为 dao.UsageLog。
 func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 	return &dao.UsageLog{
-		SettlementID:      log.SettlementID,
-		ID:                log.ID,
-		UserID:            log.UserID,
-		APIKeyID:          log.APIKeyID,
-		APIKeyName:        log.APIKeyName,
-		APIKeyMasked:      log.APIKeyMasked,
-		SharedKey:         log.SharedKey,
+		SettlementID:    log.SettlementID,
+		ID:              log.ID,
+		UserID:          log.UserID,
+		APIKeyID:        log.APIKeyID,
+		APIKeyName:      log.APIKeyName,
+		APIKeyMasked:    log.APIKeyMasked,
+		SharedKey:       log.SharedKey,
+		SubscriptionKey: log.SubscriptionKey, UpstreamCost: log.UpstreamCost, LocalReject: log.LocalReject,
 		ProviderGroupID:   log.ProviderGroupID,
 		ProviderGroupName: log.ProviderGroupName,
 		StickyHit:         log.StickyHit,
@@ -66,6 +65,15 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 		ErrorMessage:      log.ErrorMessage,
 		Model:             log.Model,
 		PriceMultiplier:   log.PriceMultiplier,
+
+		ClaudePrefixStatus: log.ClaudePrefixStatus,
+		CacheWrite5mTokens: log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
+		CacheWrite5mUnitPrice: log.CacheWrite5mUnitPrice, CacheWrite1hUnitPrice: log.CacheWrite1hUnitPrice,
+		CacheWrite5mCost: log.CacheWrite5mCost, CacheWrite1hCost: log.CacheWrite1hCost,
+
+		CacheReadUnitPrice: log.CacheReadUnitPrice,
+		CacheReadCost:      log.CacheReadCost,
+
 		InputUnitPrice:    log.InputUnitPrice,
 		OutputUnitPrice:   log.OutputUnitPrice,
 		BaseCost:          log.BaseCost,
@@ -93,13 +101,14 @@ func (r *usageLogRepository) toDAO(log *domain.UsageLog) *dao.UsageLog {
 // toDomain 将 dao.UsageLog 转换为 domain.UsageLog。
 func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
 	return &domain.UsageLog{
-		SettlementID:      log.SettlementID,
-		ID:                log.ID,
-		UserID:            log.UserID,
-		APIKeyID:          log.APIKeyID,
-		APIKeyName:        log.APIKeyName,
-		APIKeyMasked:      log.APIKeyMasked,
-		SharedKey:         log.SharedKey,
+		SettlementID:    log.SettlementID,
+		ID:              log.ID,
+		UserID:          log.UserID,
+		APIKeyID:        log.APIKeyID,
+		APIKeyName:      log.APIKeyName,
+		APIKeyMasked:    log.APIKeyMasked,
+		SharedKey:       log.SharedKey,
+		SubscriptionKey: log.SubscriptionKey, UpstreamCost: log.UpstreamCost, LocalReject: log.LocalReject,
 		ProviderGroupID:   log.ProviderGroupID,
 		ProviderGroupName: log.ProviderGroupName,
 		StickyHit:         log.StickyHit,
@@ -118,6 +127,15 @@ func (r *usageLogRepository) toDomain(log *dao.UsageLog) *domain.UsageLog {
 		ErrorMessage:      log.ErrorMessage,
 		Model:             log.Model,
 		PriceMultiplier:   log.PriceMultiplier,
+
+		ClaudePrefixStatus: log.ClaudePrefixStatus,
+		CacheWrite5mTokens: log.CacheWrite5mTokens, CacheWrite1hTokens: log.CacheWrite1hTokens,
+		CacheWrite5mUnitPrice: log.CacheWrite5mUnitPrice, CacheWrite1hUnitPrice: log.CacheWrite1hUnitPrice,
+		CacheWrite5mCost: log.CacheWrite5mCost, CacheWrite1hCost: log.CacheWrite1hCost,
+
+		CacheReadUnitPrice: log.CacheReadUnitPrice,
+		CacheReadCost:      log.CacheReadCost,
+
 		InputUnitPrice:    log.InputUnitPrice,
 		OutputUnitPrice:   log.OutputUnitPrice,
 		BaseCost:          log.BaseCost,
@@ -227,41 +245,16 @@ func (r *usageLogRepository) List(ctx context.Context, page, pageSize int, filte
 	return logs, total, nil
 }
 
-func (r *usageLogRepository) GetTopUsers(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error) {
-	daoEntries, err := r.dao.GetTopUsers(ctx, limit, days)
+func (r *usageLogRepository) UsageReport(ctx context.Context, q domain.UsageQuery) ([]domain.UsageLeaderboardEntry, error) {
+	rows, err := r.dao.UsageReport(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	return r.toDomainLeaderboard(daoEntries, "user_id"), nil
-}
-
-func (r *usageLogRepository) GetTopAPIKeys(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error) {
-	daoEntries, err := r.dao.GetTopAPIKeys(ctx, limit, days)
-	if err != nil {
-		return nil, err
+	for i := range rows {
+		row := &rows[i]
+		row.Dimension = q.Dimension
+		row.InputTokens = row.ContextTokens
+		row.TotalTokens = row.ContextTokens + row.OutputTokens
 	}
-	return r.toDomainLeaderboard(daoEntries, "api_key_id"), nil
-}
-
-func (r *usageLogRepository) GetTopClientIPs(ctx context.Context, limit, days int) ([]domain.UsageLeaderboardEntry, error) {
-	daoEntries, err := r.dao.GetTopClientIPs(ctx, limit, days)
-	if err != nil {
-		return nil, err
-	}
-	return r.toDomainLeaderboard(daoEntries, "client_ip"), nil
-}
-
-func (r *usageLogRepository) toDomainLeaderboard(daoEntries []dao.LeaderboardEntry, dimension string) []domain.UsageLeaderboardEntry {
-	entries := make([]domain.UsageLeaderboardEntry, len(daoEntries))
-	for i, e := range daoEntries {
-		entries[i] = domain.UsageLeaderboardEntry{
-			Dimension:    dimension,
-			Value:        e.Value,
-			RequestCount: e.RequestCount,
-			InputTokens:  e.InputTokens,
-			OutputTokens: e.OutputTokens,
-			TotalTokens:  e.InputTokens + e.OutputTokens,
-		}
-	}
-	return entries
+	return rows, nil
 }

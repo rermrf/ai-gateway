@@ -22,10 +22,11 @@ const prefix = "gateway:{scheduler}:v1:"
 
 type Store struct {
 	*redislease.Store
-	client  redis.Cmdable
-	timeout time.Duration
-	recent  atomic.Pointer[domain.UsageSnapshot]
-	quota   quotaCache
+	client          redis.Cmdable
+	timeout         time.Duration
+	recent          atomic.Pointer[domain.UsageSnapshot]
+	quota           quotaCache
+	codex, prefixes digestCache
 }
 
 func New(client redis.Cmdable, cfg config.SchedulerConfig) *Store {

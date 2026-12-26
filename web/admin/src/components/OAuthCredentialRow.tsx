@@ -1,6 +1,9 @@
 import { useState } from 'react'
-import { Activity, ChevronDown, KeyRound, RefreshCw } from 'lucide-react'
+import { Activity, Boxes, ChevronDown, KeyRound, RefreshCw } from 'lucide-react'
 
+import { sourceNames, type ModelDirectory } from '@/api/subscriptionModels'
+import type { useTodayUsage } from '@/api/channelUsage'
+import { TodayUsage } from '@/components/ChannelUsage'
 import { QuotaDetails, SubscriptionQuota } from '@/components/SubscriptionQuota'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -75,11 +78,15 @@ function authMethodLabel(method?: string): string {
 
 interface Props {
     provider: Provider
+    today: ReturnType<typeof useTodayUsage>
+    directory?: ModelDirectory
+    onModels: () => void
     category: HealthCategory
     nowMs: number
     names: Map<number, string>
     quota?: AccountQuota
     warning?: number
+    quotaRefreshing: boolean
     loading: boolean
     failed: boolean
     selected: boolean
@@ -94,7 +101,7 @@ interface Props {
 }
 
 export function OAuthCredentialRow({
-    provider, category, nowMs, names, quota, warning, loading, failed,
+    provider, today, directory, onModels, category, nowMs, names, quota, quotaRefreshing, warning, loading, failed,
     selected, refreshing, probing, toggling, onSelect, onToggle, onRefresh, onProbe, onManage,
 }: Props) {
     const [expanded, setExpanded] = useState(false)
@@ -130,6 +137,18 @@ export function OAuthCredentialRow({
                             {oauth?.planType && <Badge variant="outline">{oauth.planType.toUpperCase()}</Badge>}
                             <span className="text-[11px] text-tx-3">#{id}</span>
                         </div>
+                        {enabled && connected && (
+                            <button type="button" onClick={onModels} aria-label={'管理 ' + name + ' 的模型'}
+                                title={directory?.syncedAt ? '上次同步 ' + formatDateTime(directory.syncedAt) : '查看支持的模型'}
+                                className="flex max-w-full flex-wrap items-center gap-1 text-xs font-medium text-acc hover:underline">
+                                <Boxes className="size-3.5" />
+                                {directory?.effective?.length ? directory.effective.length + ' 个模型' : '查看模型'}
+                                {directory && <span className={directory.failure ? 'text-warn' : 'text-tx-3'}>
+                                    · {directory.failure === 'auth' ? '请重新授权' : sourceNames[directory.source]}
+                                </span>}
+                            </button>
+                        )}
+                        <TodayUsage provider={provider} today={today} />
                     </div>
                 </div>
                 <div className="credential-health flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx-2 [grid-area:health]">
@@ -150,6 +169,8 @@ export function OAuthCredentialRow({
                         provider={provider}
                         quota={quota}
                         warning={warning}
+                        nowMs={nowMs}
+                        refreshing={quotaRefreshing}
                         loading={loading}
                         failed={failed}
                     />

@@ -20,6 +20,8 @@ import (
 //
 //go:generate mockgen -source=./provider.go -destination=./mocks/provider.mock.go -package=providermocks Service
 type Service interface {
+	SetSubscriptionModels(context.Context, int64, []string) error
+	CreateSubscription(ctx context.Context, adminUserID int64, options SubscriptionOptions) (*domain.Provider, error)
 	FetchModels(ctx context.Context, providerType, baseURL, apiKey string, cfg domain.HeaderPolicy, proxyMode, proxyURL string) ([]string, error)
 	FetchModelsByProviderID(ctx context.Context, id int64) ([]string, error)
 	// List 获取所有 Provider
@@ -158,6 +160,9 @@ func (s *service) GetByID(ctx context.Context, id int64) (*domain.Provider, erro
 }
 
 func (s *service) normalizeProvider(p *domain.Provider) error {
+	if m := p.CostMultiplier; m != nil && *m != 0 && !domain.ValidPriceMultiplier(*m) {
+		return errs.New(errs.CodeInvalidParameter, "采购倍率应为 0 至 100，最多 6 位小数")
+	}
 	p.AuthType = p.EffectiveAuthType()
 	if p.HeaderPolicy.Mode == headers.Codex && p.OpenAIProtocol == domain.ProtocolChat && !p.IsOAuth() {
 		return errs.New(errs.CodeInvalidParameter, "仅 Chat Completions 渠道无法使用 Codex 透传策略")
@@ -320,4 +325,29 @@ func (s *service) enrichOAuthStatuses(ctx context.Context, list []domain.Provide
 		}
 	}
 	return nil
+}
+
+// SetSubscriptionModels 空列表表示动态获取。固定列表是独立的管理员授权，不覆盖探测结果。
+func (s *service) SetSubscriptionModels(ctx context.Context, id int64, models []string) error {
+	if models == nil || len(models) > 512 {
+		return errs.ErrInvalidParameter
+	}
+	seen := make(map[string]bool)
+	size := 0
+	for _, model := range models {
+		size += len(model) + 4
+		if !domain.ValidSubscriptionModelID(model) || seen[model] || size > 30000 {
+			return errs.ErrInvalidParameter
+		}
+		seen[model] = true
+	}
+	p, err := s.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if p == nil || !p.IsOAuth() || p.OAuth == nil || !p.OAuth.Connected {
+		return errs.ErrProviderUnavailable
+	}
+	p.Models = models
+	return s.providerRepo.UpdateSubscriptionModels(ctx, p)
 }

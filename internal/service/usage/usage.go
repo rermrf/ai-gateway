@@ -19,6 +19,7 @@ import (
 //
 //go:generate mockgen -source=./usage.go -destination=./mocks/usage.mock.go -package=usagemocks Service
 type Service interface {
+	UsageReport(ctx context.Context, q domain.UsageQuery) (*domain.UsageReport, error)
 	// GetGlobalStats 获取全局使用统计（管理员）
 	GetGlobalStats(ctx context.Context) (*domain.UsageStats, error)
 	// GetGlobalTrend 获取平台已入库请求的分时用量（管理员）。
@@ -30,7 +31,7 @@ type Service interface {
 	// ListLogs 获取日志列表
 	ListLogs(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error)
 	// GetLeaderboard 获取使用量排行榜
-	GetLeaderboard(ctx context.Context, dimension string, limit, days int) ([]domain.UsageLeaderboardEntry, error)
+	GetLeaderboard(ctx context.Context, dimension string, limit, days int, sort string) ([]domain.UsageLeaderboardEntry, error)
 }
 
 // service 使用统计服务实现。
@@ -102,6 +103,9 @@ func (s *service) GetGlobalTrend(ctx context.Context, period string) (*domain.Us
 
 // LogRequest 在同一事务中扣减钱包、记录流水、增加密钥用量并写入审计。
 func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
+	if log.Pricing != nil && log.Pricing.SubscriptionKey != "" {
+		log.SubscriptionKey = log.Pricing.SubscriptionKey
+	}
 	if !log.Billable() {
 		return s.usageLogRepo.Create(ctx, log)
 	}
@@ -138,18 +142,9 @@ func (s *service) LogRequest(ctx context.Context, log *domain.UsageLog) error {
 	})
 }
 
-// 上游为 Anthropic 时，缓存读写与普通输入分开上报。它们只参与选档，沿用原有输入计费口径。
+// 与用量统计共用总上下文口径，缓存读写计入阶梯判定一次。
 func contextLength(log *domain.UsageLog) int {
-	n := log.InputTokens
-	if log.Provider == "anthropic" {
-		if log.CachedTokens != nil {
-			n += *log.CachedTokens
-		}
-		if log.CacheWriteTokens != nil {
-			n += *log.CacheWriteTokens
-		}
-	}
-	return n
+	return int(log.CacheStats().ContextTokens)
 }
 
 func (s *service) GetFilteredStats(ctx context.Context, filters map[string]any) (*domain.UsageStats, error) {
@@ -159,18 +154,4 @@ func (s *service) GetFilteredStats(ctx context.Context, filters map[string]any) 
 // ListLogs 获取日志列表。
 func (s *service) ListLogs(ctx context.Context, page, pageSize int, filters map[string]interface{}) ([]*domain.UsageLog, int64, error) {
 	return s.usageLogRepo.List(ctx, page, pageSize, filters)
-}
-
-// GetLeaderboard 获取使用量排行榜。
-func (s *service) GetLeaderboard(ctx context.Context, dimension string, limit, days int) ([]domain.UsageLeaderboardEntry, error) {
-	switch dimension {
-	case "user_id":
-		return s.usageLogRepo.GetTopUsers(ctx, limit, days)
-	case "api_key_id":
-		return s.usageLogRepo.GetTopAPIKeys(ctx, limit, days)
-	case "client_ip":
-		return s.usageLogRepo.GetTopClientIPs(ctx, limit, days)
-	default:
-		return nil, errs.ErrInvalidParameter
-	}
 }

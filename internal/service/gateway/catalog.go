@@ -15,11 +15,13 @@ import (
 )
 
 type modelCatalog struct {
-	static []string
-	mu     sync.RWMutex
-	models []string
-	until  time.Time
-	fetch  singleflight.Group
+	subscription *subscriptionCatalog
+	authScope    string
+	static       []string
+	mu           sync.RWMutex
+	models       []string
+	until        time.Time
+	fetch        singleflight.Group
 }
 
 func (c *modelCatalog) supports(model string) bool {
@@ -28,6 +30,10 @@ func (c *modelCatalog) supports(model string) bool {
 }
 
 func (c *modelCatalog) cached() ([]string, bool) {
+	if c.subscription != nil {
+		s, ids := c.subscription.available(c.static, c.authScope)
+		return ids, (len(c.static) > 0 && s.Failure != "auth") || directoryFresh(s, time.Now())
+	}
 	if len(c.static) > 0 {
 		return c.static, true
 	}
@@ -36,11 +42,32 @@ func (c *modelCatalog) cached() ([]string, bool) {
 	return c.models, time.Now().Before(c.until)
 }
 
+// 从未获取过目录或快照已经过期时，目录不可读并不能证明模型不存在。
+func (c *modelCatalog) unavailable() bool {
+	if c.subscription == nil {
+		return false
+	}
+	s := directoryForBinding(c.subscription.read(), c.authScope)
+	return s.Failure == "auth" || (len(c.static) == 0 && s.Failure != "" && !time.Now().Before(s.SyncedAt.Add(domain.ModelDirectoryRetention)))
+}
+
 func (n *providerNode) modelIDs(ctx context.Context) []string {
 	if ctx.Err() != nil {
 		return nil
 	}
 	c := &n.catalog
+	if sub := c.subscription; sub != nil {
+		if ids, valid := c.cached(); valid {
+			return ids
+		} else if len(ids) > 0 {
+			// 已有可用快照时不阻塞本轮推理。
+			sub.refresh(ctx, n, false)
+			return ids
+		}
+		_ = sub.load(ctx, n, false)
+		ids, _ := c.cached()
+		return ids
+	}
 	result := c.fetch.DoChan("models", func() (any, error) {
 		if ids, valid := c.cached(); valid {
 			return ids, nil
@@ -74,6 +101,11 @@ func catalogs(ctx context.Context, nodes []*providerNode) map[*providerNode][]st
 	out := make(map[*providerNode][]string, len(nodes))
 	var missing []*providerNode
 	for _, n := range nodes {
+		if c := n.catalog.subscription; c != nil {
+			if _, isolated, _ := c.g.health.status(n.channelID); isolated {
+				continue
+			}
+		}
 		if ids, valid := n.catalog.cached(); valid {
 			out[n] = ids
 		} else {
@@ -96,23 +128,58 @@ func catalogs(ctx context.Context, nodes []*providerNode) map[*providerNode][]st
 	return out
 }
 
-func (g *gatewayService) filterInherited(ctx context.Context, plan routePlan, req *domain.ChatRequest) (routePlan, error) {
-	if plan.pool == nil || !plan.pool.group.InheritProviders {
-		return plan, nil
-	}
-	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	allowed, err := g.eligible(plan, req, nil)
+// resolveRoute 对所有路由按实际的上游模型过滤，准入和故障转移只使用过滤后的候选。
+func (g *gatewayService) resolveRoute(ctx context.Context, req *domain.ChatRequest) (routePlan, error) {
+	plan, err := g.routePlan(req)
 	if err != nil {
 		return plan, err
 	}
-	models := catalogs(probe, allowed)
-	plan.nodes = slices.DeleteFunc(allowed, func(n *providerNode) bool { return !slices.Contains(models[n], plan.model) })
+	// 不引用历史的输入计数可以省略模型。指定了模型或续接历史时仍校验实际模型。
+	if req.ResponseOperation == domain.CountResponseTokens && req.Previous == nil && plan.model == "" {
+		return plan, nil
+	}
+	// 候选切片由本次路由独占。固定模型和有效缓存都只需在内存中检查。
+	missing := false
+	unknown := false
+	plan.nodes = slices.DeleteFunc(plan.nodes, func(n *providerNode) bool {
+		ids, valid := n.catalog.cached()
+		if !valid {
+			missing = true
+			return false
+		}
+		if len(ids) == 0 && n.catalog.unavailable() {
+			unknown = true
+		}
+		return !slices.Contains(ids, plan.model)
+	})
+	if missing {
+		// 禁止探测不符合客户端策略或已隔离的渠道。
+		allowed, err := g.eligible(plan, req, nil)
+		if err != nil {
+			return plan, err
+		}
+		probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		models := catalogs(probe, allowed)
+		plan.nodes = slices.DeleteFunc(allowed, func(n *providerNode) bool {
+			if len(models[n]) == 0 && (n.catalog.unavailable() || (probe.Err() != nil && n.catalog.subscription != nil)) {
+				unknown = true
+			}
+			return !slices.Contains(models[n], plan.model)
+		})
+	}
 	if ctx.Err() != nil {
 		return plan, ctx.Err()
 	}
 	if len(plan.nodes) == 0 {
+		if unknown {
+			return plan, errs.ErrProviderUnavailable
+		}
 		return plan, errs.ErrModelNotFound
+	}
+	// 类型默认路由只选一个支持该模型的目标，不跨渠道转移。
+	if plan.pool == nil && !plan.prefix {
+		plan.nodes = plan.nodes[:1]
 	}
 	return plan, nil
 }
@@ -144,6 +211,7 @@ func (g *gatewayService) ListModels(ctx context.Context) ([]string, error) {
 }
 
 type CatalogModel struct {
+	Metadata    *domain.SubscriptionModel
 	Name        string
 	ActualModel string
 }
@@ -230,7 +298,18 @@ func (g *gatewayService) GroupCatalog(ctx context.Context, groups ...*domain.Pro
 			}
 			for _, n := range plan.nodes {
 				if slices.Contains(catalog[n], plan.model) {
-					result[group.ID] = append(result[group.ID], CatalogModel{Name: model, ActualModel: plan.model})
+					entry := CatalogModel{Name: model, ActualModel: plan.model}
+					if sub := n.catalog.subscription; sub != nil {
+						if m, ok := sub.metadataFor(plan.model); ok {
+							// 只有公开 ID 可以进入客户端目录，别名不能泄漏实际路由目标。
+							if model != m.ID {
+								m.DisplayName = model
+							}
+							m.ID = model
+							entry.Metadata = &m
+						}
+					}
+					result[group.ID] = append(result[group.ID], entry)
 					break
 				}
 			}

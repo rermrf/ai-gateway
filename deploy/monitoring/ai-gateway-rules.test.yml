@@ -1,0 +1,214 @@
+rule_files:
+  - ai-gateway-rules.yml
+evaluation_interval: 15s
+tests:
+  - name: 实例失联及恢复
+    interval: 1m
+    input_series:
+      - series: 'up{job="ai-gateway",instance="a"}'
+        values: '0 0 1'
+      - series: 'aigw_snapshot_available{job="ai-gateway",instance="b",source="spool"}'
+        values: '0 0 0 1'
+      - series: 'aigw_billing_persist_total{job="ai-gateway",instance="b",result="failed"}'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - alertname: AIGatewayMetricsScrapeDown
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: a, severity: critical}
+            exp_annotations: {summary: 网关指标抓取失败，请检查实例和独立监听端口}
+      - alertname: AIGatewayBillingEnqueueFailed
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: b, severity: critical, result: failed}
+            exp_annotations: {summary: 计费任务入库和本地落盘均失败，请按执行 ID 核对账务}
+      - alertname: AIGatewaySnapshotUnavailable
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: b, source: spool, severity: warning}
+            exp_annotations: {summary: 积压快照连续采样失败，当前队列数据不可用}
+      - {alertname: AIGatewayMetricsScrapeDown, eval_time: 3m, exp_alerts: []}
+      - {alertname: AIGatewayBillingEnqueueFailed, eval_time: 3m, exp_alerts: []}
+      - {alertname: AIGatewaySnapshotUnavailable, eval_time: 3m, exp_alerts: []}
+
+  - name: 共享积压只报一次，本地文件按实例告警
+    interval: 1m
+    input_series:
+      - series: 'aigw_billing_tasks{job="ai-gateway",instance="a",state="manual"}'
+        values: '1 1 1 1 0'
+      - series: 'aigw_billing_tasks{job="ai-gateway",instance="b",state="manual"}'
+        values: '1 1 1 1 0'
+      - series: 'aigw_billing_oldest_age_seconds{job="ai-gateway",instance="a",state="due"}'
+        values: '310+60x3 0'
+      - series: 'aigw_billing_oldest_age_seconds{job="ai-gateway",instance="b",state="due"}'
+        values: '310+60x3 0'
+      - series: 'aigw_billing_oldest_age_seconds{job="ai-gateway",instance="a",state="backoff"}'
+        values: '900+60x5'
+      - series: 'aigw_billing_oldest_age_seconds{job="ai-gateway",instance="b",state="spool"}'
+        values: '0 120 180 240 0'
+      - series: 'aigw_responses_oldest_age_seconds{job="ai-gateway",instance="a",state="overdue"}'
+        values: '310+60x3 0'
+    alert_rule_test:
+      - alertname: AIGatewayBillingManualRequired
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, severity: critical}
+            exp_annotations: {summary: 计费重试已用尽，请检查后台失败补偿列表}
+      - {alertname: AIGatewayBillingBacklogOld, eval_time: 2m, exp_alerts: []}
+      - alertname: AIGatewayBillingBacklogOld
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, severity: warning}
+            exp_annotations: {summary: 计费任务逾期超过 5 分钟，请检查恢复任务和数据库锁}
+      - alertname: AIGatewayBillingSpoolOld
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: b, severity: warning, state: spool}
+            exp_annotations: {summary: 本机计费文件持续积压，请检查数据库和磁盘恢复任务}
+      - alertname: AIGatewayResponsePollingOverdue
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, severity: warning}
+            exp_annotations: {summary: 后台 Responses 轮询逾期超过 5 分钟}
+      - {alertname: AIGatewayBillingManualRequired, eval_time: 4m, exp_alerts: []}
+      - {alertname: AIGatewayBillingBacklogOld, eval_time: 4m, exp_alerts: []}
+      - {alertname: AIGatewayBillingSpoolOld, eval_time: 4m, exp_alerts: []}
+      - {alertname: AIGatewayResponsePollingOverdue, eval_time: 4m, exp_alerts: []}
+
+  - name: 任务首次运行、停滞和恢复
+    interval: 1m
+    input_series:
+      - series: 'aigw_job_interval_seconds{job="ai-gateway",instance="a",task="billing_recovery"}'
+        values: '5x9'
+      - series: 'aigw_job_enabled_timestamp_seconds{job="ai-gateway",instance="a",task="billing_recovery"}'
+        values: '60x9'
+      - series: 'aigw_job_last_success_timestamp_seconds{job="ai-gateway",instance="a",task="billing_recovery"}'
+        values: '0x4 300x3 540'
+      - series: 'aigw_job_interval_seconds{job="ai-gateway",instance="a",task="cleanup"}'
+        values: '3600x9'
+      - series: 'aigw_job_enabled_timestamp_seconds{job="ai-gateway",instance="a",task="cleanup"}'
+        values: '60x9'
+      - series: 'aigw_job_last_success_timestamp_seconds{job="ai-gateway",instance="a",task="cleanup"}'
+        values: '0x9'
+    alert_rule_test:
+      - {alertname: AIGatewayJobStalled, eval_time: 3m, exp_alerts: []}
+      - alertname: AIGatewayJobStalled
+        eval_time: 4m30s
+        exp_alerts: &stalled
+          - exp_labels: {job: ai-gateway, instance: a, task: billing_recovery, severity: warning}
+            exp_annotations: {summary: 周期任务长期未成功运行，请检查任务超时和调度日志}
+      - {alertname: AIGatewayJobStalled, eval_time: 5m, exp_alerts: []}
+      - {alertname: AIGatewayJobStalled, eval_time: 8m30s, exp_alerts: *stalled}
+      - {alertname: AIGatewayJobStalled, eval_time: 9m, exp_alerts: []}
+
+  - name: 失败率排除取消、低样本、后台及其他抓取任务
+    interval: 1m
+    input_series:
+      - series: 'aigw_generations_total{job="ai-gateway",mode="online",result="completed"}'
+        values: '0+97x10 1070+100x12'
+      - series: 'aigw_generations_total{job="ai-gateway",mode="online",result="failed"}'
+        values: '0+3x10 30x12'
+      - series: 'aigw_generations_total{job="ai-gateway",mode="online",result="cancelled"}'
+        values: '0+1000x23'
+      - series: 'aigw_generations_total{job="ai-gateway",mode="background",result="failed"}'
+        values: '0+1000x23'
+      - series: 'aigw_upstream_attempts_total{job="ai-gateway",provider="openai",channel="7",status="429"}'
+        values: '0+4x10 40x12'
+      - series: 'aigw_upstream_attempts_total{job="ai-gateway",provider="openai",channel="7",status="200"}'
+        values: '0+16x10 180+20x12'
+      - series: 'aigw_upstream_attempts_total{job="ai-gateway",provider="openai",channel="8",status="429"}'
+        values: '0+1x23'
+      - series: 'aigw_upstream_attempts_total{job="unrelated",provider="openai",channel="7",status="200"}'
+        values: '0+1000x23'
+    alert_rule_test:
+      - alertname: AIGatewayGenerationFailureRateHigh
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, severity: warning}
+            exp_annotations: {summary: 近 5 分钟有效在线生成至少 100 次且失败率超过 2%}
+      - alertname: AIGatewayUpstream429RateHigh
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, provider: openai, channel: "7", severity: warning}
+            exp_annotations: {summary: 近 10 分钟上游尝试至少 20 次且 429 比例超过 10%}
+      - {alertname: AIGatewayGenerationFailureRateHigh, eval_time: 21m, exp_alerts: []}
+      - {alertname: AIGatewayUpstream429RateHigh, eval_time: 21m, exp_alerts: []}
+
+  - name: 依赖故障、等待和追踪导出，排除未命中、取消、低流量和不限连接数
+    interval: 1m
+    input_series:
+      - series: 'aigw_dependency_operations_total{job="ai-gateway",instance="a",system="redis",operation="get",result="timeout"}'
+        values: '0+10x6 60+0x6'
+      - series: 'aigw_dependency_operations_total{job="ai-gateway",instance="a",system="redis",operation="get",result="miss"}'
+        values: '0+90x13'
+      - series: 'aigw_dependency_operations_total{job="ai-gateway",instance="a",system="mysql",operation="query",result="miss"}'
+        values: '0+200x13'
+      - series: 'aigw_dependency_operations_total{job="ai-gateway",instance="a",system="mysql",operation="query",result="cancelled"}'
+        values: '0+200x13'
+      - series: 'aigw_dependency_operations_total{job="ai-gateway",instance="b",system="redis",operation="get",result="error"}'
+        values: '0+1x13'
+      - series: 'go_sql_in_use_connections{job="ai-gateway",instance="a",db_name="mysql"}'
+        values: '10+0x7 1+0x5'
+      - series: 'go_sql_max_open_connections{job="ai-gateway",instance="a",db_name="mysql"}'
+        values: '10+0x13'
+      - series: 'go_sql_wait_count_total{job="ai-gateway",instance="a",db_name="mysql"}'
+        values: '0+10x13'
+      - series: 'go_sql_in_use_connections{job="ai-gateway",instance="b",db_name="mysql"}'
+        values: '10+0x13'
+      - series: 'go_sql_max_open_connections{job="ai-gateway",instance="b",db_name="mysql"}'
+        values: '0+0x13'
+      - series: 'go_sql_wait_count_total{job="ai-gateway",instance="b",db_name="mysql"}'
+        values: '0+10x13'
+      - series: 'aigw_trace_export_spans_total{job="ai-gateway",instance="a",result="failed"}'
+        values: '0 24+0x12'
+      - series: 'aigw_log_export_records_total{job="ai-gateway",instance="a",result="failed"}'
+        values: '0 24+0x12'
+    alert_rule_test:
+      - alertname: AIGatewayDependencyFailureRateHigh
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: a, system: redis, severity: warning}
+            exp_annotations: {summary: 近 5 分钟依赖调用至少 100 次且错误与超时比例超过 5%}
+      - alertname: AIGatewayMySQLPoolPressure
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: a, db_name: mysql, severity: warning}
+            exp_annotations: {summary: MySQL 连接池占用持续超过 90% 且出现连接等待}
+      - alertname: AIGatewayTraceExportFailed
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: a, result: failed, severity: warning}
+            exp_annotations: {summary: OTLP 追踪导出失败，请检查接收端和网络}
+      - alertname: AIGatewayLogExportFailed
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, instance: a, result: failed, severity: warning}
+            exp_annotations: {summary: OTLP 日志导出失败，请检查接收端和网络}
+      - {alertname: AIGatewayDependencyFailureRateHigh, eval_time: 12m, exp_alerts: []}
+      - {alertname: AIGatewayMySQLPoolPressure, eval_time: 12m, exp_alerts: []}
+      - {alertname: AIGatewayTraceExportFailed, eval_time: 12m, exp_alerts: []}
+      - {alertname: AIGatewayLogExportFailed, eval_time: 12m, exp_alerts: []}
+
+  - name: 渠道切换按首选渠道聚合，排除低流量和短时波动
+    interval: 1m
+    input_series:
+      - series: 'aigw_channel_events_total{job="ai-gateway",instance="a",channel="8",event="finished"}'
+        values: '0+4x23'
+      - series: 'aigw_channel_events_total{job="ai-gateway",instance="b",channel="8",event="finished"}'
+        values: '0+4x23'
+      - series: 'aigw_channel_events_total{job="ai-gateway",instance="a",channel="8",event="switched"}'
+        values: '0+2x13 26x10'
+      - series: 'aigw_channel_events_total{job="ai-gateway",instance="b",channel="8",event="switched"}'
+        values: '0x23'
+      - series: 'aigw_channel_events_total{job="ai-gateway",channel="9",event="finished"}'
+        values: '0+1x23'
+      - series: 'aigw_channel_events_total{job="ai-gateway",channel="9",event="switched"}'
+        values: '0+1x23'
+    alert_rule_test:
+      - {alertname: AIGatewayChannelSwitchRateHigh, eval_time: 8m, exp_alerts: []}
+      - alertname: AIGatewayChannelSwitchRateHigh
+        eval_time: 13m
+        exp_alerts:
+          - exp_labels: {job: ai-gateway, channel: "8", severity: warning}
+            exp_annotations: {summary: 近 10 分钟以该渠道首试的请求已结束至少 50 次，切换率持续超过 20%}
+      - {alertname: AIGatewayChannelSwitchRateHigh, eval_time: 23m, exp_alerts: []}

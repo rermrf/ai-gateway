@@ -26,7 +26,7 @@ func timeoutServer(t *testing.T, kind string, ms int, cfg config.HTTPConfig, ups
 	srv := httptest.NewServer(upstream)
 	t.Cleanup(srv.Close)
 	l := logger.NewNopLogger()
-	p := domain.Provider{ID: 3, Name: "test", Type: kind, BaseURL: srv.URL, APIKey: "upstream", TimeoutMs: ms, Enabled: true}
+	p := domain.Provider{ID: 3, Name: "test", Type: kind, BaseURL: srv.URL, APIKey: "upstream", Models: []string{"upstream-model"}, TimeoutMs: ms, Enabled: true}
 	gw := gateway.NewConfiguredGateway(responseProviders{provider: p}, responseRules{}, responseGroups{}, nil, l, &config.Config{HTTP: cfg})
 	logs := responseLogs{logs: make(chan domain.UsageLog, 20)}
 	svc := chat.NewService(gw, nil, logs, l)

@@ -68,26 +68,25 @@ export function ChannelCapacity({ provider, load, group }: Props) {
             {load.recent ? (
                 <details className="text-tx-2">
                     <summary className="cursor-pointer text-acc">
-                        近 5h 加权 {Math.round(load.weightedFiveHours).toLocaleString()}
+                        本渠道近 5h 加权 {Math.round(load.weightedFiveHours).toLocaleString()}
                     </summary>
                     <div className="space-y-1 pt-1">
                         <div>近 1h 加权 {Math.round(load.weightedHour).toLocaleString()}</div>
-                        {(
-                            [
-                                ['hour', '1h'],
-                                ['fiveHours', '5h'],
-                                ['day', '24h'],
-                            ] as const
-                        ).map(([key, label]) => {
-                            const usage = load.recent![key]
-                            return (
-                                <div key={key}>
-                                    {label} · {usage.requests} 次 ·{' '}
-                                    {(usage.input + usage.cached + usage.output).toLocaleString()} Token
-                                    <div className="text-tx-3">缓存命中率 {percent(cacheRate(usage))}</div>
-                                </div>
-                            )
-                        })}
+                        {[load.recent, load.sharedRecent].map((recent, index) => recent && (
+                            <div key={index} className="space-y-1">
+                                <div className="font-semibold">{index ? group?.name || '共享账号' : '本渠道'}</div>
+                                {([['hour', '1h'], ['fiveHours', '5h'], ['day', '24h']] as const).map(([key, label]) => {
+                                    const usage = recent[key]
+                                    return (
+                                        <div key={key}>
+                                            {label} · {usage.requests} 次 ·{' '}
+                                            {(usage.input + usage.cached + usage.output).toLocaleString()} Token
+                                            <div className="text-tx-3">缓存命中率 {percent(cacheRate(usage))}</div>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        ))}
                     </div>
                 </details>
             ) : (

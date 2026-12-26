@@ -19,6 +19,7 @@ import (
 
 // Provider implements the Provider interface for Anthropic API.
 type Provider struct {
+	convertedCacheTTL      string
 	observeQuota           func(context.Context, domain.SubscriptionQuota)
 	headerPolicy           headers.Policy
 	apiKey                 string
@@ -89,16 +90,17 @@ type claudeMessage struct {
 }
 
 type contentBlock struct {
-	Type      string         `json:"type"`
-	Text      string         `json:"text,omitempty"`
-	Source    *imageSource   `json:"source,omitempty"`
-	ID        string         `json:"id,omitempty"`
-	Name      string         `json:"name,omitempty"`
-	Input     map[string]any `json:"input,omitzero"`
-	ToolUseID string         `json:"tool_use_id,omitempty"`
-	Content   string         `json:"content,omitempty"` // for tool_result
-	IsError   bool           `json:"is_error,omitempty"`
-	Thinking  string         `json:"thinking,omitempty"`
+	CacheControl *cacheControl  `json:"cache_control,omitempty"`
+	Type         string         `json:"type"`
+	Text         string         `json:"text,omitempty"`
+	Source       *imageSource   `json:"source,omitempty"`
+	ID           string         `json:"id,omitempty"`
+	Name         string         `json:"name,omitempty"`
+	Input        map[string]any `json:"input,omitzero"`
+	ToolUseID    string         `json:"tool_use_id,omitempty"`
+	Content      string         `json:"content,omitempty"` // for tool_result
+	IsError      bool           `json:"is_error,omitempty"`
+	Thinking     string         `json:"thinking,omitempty"`
 }
 
 type imageSource struct {
@@ -109,9 +111,10 @@ type imageSource struct {
 }
 
 type claudeTool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	InputSchema map[string]any `json:"input_schema"`
+	CacheControl *cacheControl  `json:"cache_control,omitempty"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description,omitempty"`
+	InputSchema  map[string]any `json:"input_schema"`
 }
 
 type messagesResponse struct {
@@ -126,6 +129,10 @@ type messagesResponse struct {
 }
 
 type claudeUsage struct {
+	Creation struct {
+		FiveMinute *int `json:"ephemeral_5m_input_tokens"`
+		OneHour    *int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 	CachedTokens     *int `json:"cache_read_input_tokens"`
 	CacheWriteTokens *int `json:"cache_creation_input_tokens"`
 	InputTokens      int  `json:"input_tokens"`
@@ -133,8 +140,25 @@ type claudeUsage struct {
 }
 
 func (u claudeUsage) tokens() *domain.TokenUsage {
-	return &domain.TokenUsage{PromptTokens: u.InputTokens, CompletionTokens: u.OutputTokens, TotalTokens: u.InputTokens + u.OutputTokens,
-		CachedTokens: u.CachedTokens, CacheWriteTokens: u.CacheWriteTokens}
+	// 缓存写入总量优先。只在总量缺失或为零时从明细还原，避免重复统计。
+	short, long := u.Creation.FiveMinute, u.Creation.OneHour
+	write := u.CacheWriteTokens
+	if (write == nil || *write == 0) && (short != nil || long != nil) {
+		total := 0
+		if short != nil {
+			total += max(0, *short)
+		}
+		if long != nil {
+			total += max(0, *long)
+		}
+		write = &total
+	}
+	usage := &domain.TokenUsage{
+		SeparateCache: true, PromptTokens: u.InputTokens, CompletionTokens: u.OutputTokens,
+		CachedTokens: u.CachedTokens, CacheWriteTokens: write, CacheWrite5mTokens: short, CacheWrite1hTokens: long,
+	}
+	usage.TotalTokens = usage.ContextTokens() + usage.CompletionTokens
+	return usage
 }
 
 // Streaming event types
@@ -542,7 +566,11 @@ func (p *Provider) fromClaudeResponse(resp *messagesResponse) *domain.ChatRespon
 // ListModels 获取当前 API Key 或订阅账号对应的模型列表。
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
 	if p.subscription {
-		return p.listSubscriptionModels(ctx)
+		models, err := p.SubscriptionModels(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return domain.SubscriptionModelIDs(models), nil
 	}
 	return modellist.Fetch(ctx, p.client, p.baseURL+"/v1/models", p.setHeaders)
 }

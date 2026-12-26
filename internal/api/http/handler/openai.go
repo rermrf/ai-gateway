@@ -66,6 +66,7 @@ func (h *OpenAIHandler) RegisterRoutes(server *gin.Engine) {
 	g.DELETE("/responses/:id", h.manageResponse(domain.DeleteResponse))
 	g.POST("/responses/:id/cancel", h.manageResponse(domain.CancelResponse))
 	g.GET("/models", h.ListModels)
+	server.GET("/backend-api/codex/models", h.apiKeyAuth, h.ListModels)
 }
 
 // ChatCompletions 处理 POST /v1/chat/completions
@@ -161,12 +162,22 @@ func (h *OpenAIHandler) handleStream(c *gin.Context, req *domain.ChatRequest) {
 
 // ListModels 处理 GET /v1/models
 func (h *OpenAIHandler) ListModels(c *gin.Context) {
+	codex := c.FullPath() == "/backend-api/codex/models" || c.Request.URL.Query().Has("client_version") || c.Query("format") == "codex"
 	var models []string
 	var err error
 	if group := chatRequestMeta(c, "").Group; group != nil {
 		catalog, ok := h.gw.(gatewaysvc.GroupGateway)
 		if !ok {
 			writeOpenAIError(c, errs.ErrSchedulerUnavailable)
+			return
+		}
+		if codex {
+			groups, err := catalog.GroupCatalog(c.Request.Context(), group)
+			if err != nil {
+				writeOpenAIError(c, err)
+				return
+			}
+			writeCodexModels(c, groups[group.ID])
 			return
 		}
 		models, err = catalog.GroupModels(c.Request.Context(), group)
@@ -179,6 +190,14 @@ func (h *OpenAIHandler) ListModels(c *gin.Context) {
 		return
 	}
 
+	if codex {
+		entries := make([]gatewaysvc.CatalogModel, 0, len(models))
+		for _, model := range models {
+			entries = append(entries, gatewaysvc.CatalogModel{Name: model})
+		}
+		writeCodexModels(c, entries)
+		return
+	}
 	data := make([]gin.H, 0, len(models))
 	for _, model := range models {
 		if !middleware.ModelAllowed(c, model) {

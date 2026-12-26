@@ -52,8 +52,8 @@ func TestQuotaCollectedFromUpstreamAcrossInstances(t *testing.T) {
 	}))
 	defer srv.Close()
 	repo := &stubGWProviderRepo{providers: []domain.Provider{
-		{ID: 1, Type: "openai", AuthType: domain.AuthTypeOpenAIOAuth, Name: "primary", BaseURL: srv.URL, Enabled: true},
-		{ID: 2, Type: "openai", AuthType: domain.AuthTypeOpenAIOAuth, Name: "alias", BaseURL: srv.URL, Enabled: true},
+		{ID: 1, Type: "openai", Models: []string{"gpt-demo"}, AuthType: domain.AuthTypeOpenAIOAuth, Name: "primary", BaseURL: srv.URL, Enabled: true},
+		{ID: 2, Type: "openai", Models: []string{"gpt-demo"}, AuthType: domain.AuthTypeOpenAIOAuth, Name: "alias", BaseURL: srv.URL, Enabled: true},
 	}}
 	st := &domain.ProviderOAuthStatus{Connected: true, AccountID: "example-account"}
 	oauth := &stubGWOAuthSvc{statuses: map[int64]*domain.ProviderOAuthStatus{1: st, 2: st}, token: "example-token"}
@@ -222,7 +222,7 @@ func TestDelayedQuotaResponseCannotUndoExhaustion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	repo := &stubGWProviderRepo{providers: []domain.Provider{
-		{ID: 1, Type: "openai", AuthType: domain.AuthTypeOpenAIOAuth, Name: "one", BaseURL: upstream.URL, Enabled: true},
+		{ID: 1, Type: "openai", Models: []string{"gpt-demo"}, AuthType: domain.AuthTypeOpenAIOAuth, Name: "one", BaseURL: upstream.URL, Enabled: true},
 	}}
 	oauth := &stubGWOAuthSvc{statuses: map[int64]*domain.ProviderOAuthStatus{1: {Connected: true, AccountID: "a"}}}
 	g := NewConfiguredGateway(repo, stubGWRuleRepo{}, stubGWLBRepo{}, oauth, logger.NewNopLogger(), config.DefaultConfig()).(*gatewayService)

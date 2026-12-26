@@ -151,6 +151,9 @@ func main() {
 	if err := app.Scheduler.Shutdown(ctx); err != nil {
 		l.Error("scheduler shutdown failed", logger.Error(err))
 	}
+	if err := app.Gateway.DrainQuotaSnapshots(ctx); err != nil {
+		l.Warn("quota snapshot flush failed", logger.Error(err))
+	}
 	if monitor != nil {
 		if err := monitor.Shutdown(ctx); err != nil {
 			l.Warn("metrics shutdown failed", logger.Error(err))

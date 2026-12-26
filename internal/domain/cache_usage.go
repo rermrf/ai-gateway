@@ -41,3 +41,17 @@ func (u *UsageLog) CacheStats() CacheStats {
 	}
 	return s
 }
+
+// ContextTokens 保持上游的 PromptTokens 不变，避免审计和结算再次加上缓存。
+func (u TokenUsage) ContextTokens() int {
+	n := u.PromptTokens
+	if u.SeparateCache {
+		if u.CachedTokens != nil {
+			n += max(0, *u.CachedTokens)
+		}
+		if u.CacheWriteTokens != nil {
+			n += max(0, *u.CacheWriteTokens)
+		}
+	}
+	return n
+}

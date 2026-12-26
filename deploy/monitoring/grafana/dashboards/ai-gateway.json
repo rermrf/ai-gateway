@@ -1,0 +1,952 @@
+{
+  "uid": "ai-gateway",
+  "title": "网关 · 运行监控",
+  "schemaVersion": 41,
+  "version": 2,
+  "tags": [
+    "ai-gateway"
+  ],
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "日志与调用链",
+      "url": "/d/ai-gateway-logs-traces",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "正常上报指标的网关数",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "暂无样本",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum(up{job=\"ai-gateway\"})",
+          "legendFormat": "正常上报指标的网关数",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "监控系统最近一次成功读取指标的网关数量。数值为零时，先检查网关是否运行、指标端口是否可访问。",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "每分钟结束的在线生成请求数",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "暂无样本",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "60 * sum (rate(aigw_generations_total{job=\"ai-gateway\",mode=\"online\"}[$__rate_interval]))",
+          "legendFormat": "每分钟结束的在线生成请求数",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "按请求结束时间计数，包含失败、拒绝和取消。尚在生成的请求不计入。",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "等待首次结算的任务数",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "暂无样本",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "max(aigw_billing_tasks{job=\"ai-gateway\",state=\"new\"})",
+          "legendFormat": "等待首次结算的任务数",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "尚未开始首次结算的计费任务。多个网关共用数据库时取最大值，避免重复统计。",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "需要人工处理的任务数",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "暂无样本",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "max(aigw_billing_tasks{job=\"ai-gateway\",state=\"manual\"})",
+          "legendFormat": "需要人工处理的任务数",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "自动重试次数已用尽，仍然没有结算成功的任务。",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "在线生成结果",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "completed"}, "properties": [{"id": "displayName", "value": "已完成"}]},
+          {"matcher": {"id": "byName", "options": "rejected"}, "properties": [{"id": "displayName", "value": "已拒绝"}]},
+          {"matcher": {"id": "byName", "options": "cancelled"}, "properties": [{"id": "displayName", "value": "已取消"}]},
+          {"matcher": {"id": "byName", "options": "incomplete"}, "properties": [{"id": "displayName", "value": "未完整生成"}]},
+          {"matcher": {"id": "byName", "options": "failed"}, "properties": [{"id": "displayName", "value": "失败"}]},
+          {"matcher": {"id": "byName", "options": "accepted"}, "properties": [{"id": "displayName", "value": "已受理"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (result) (rate(aigw_generations_total{job=\"ai-gateway\",mode=\"online\"}[$__rate_interval]))",
+          "legendFormat": "{{result}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "按最终结果统计每秒结束的在线生成请求数。即使接口返回成功，生成也可能中途失败。"
+    },
+    {
+      "id": 6,
+      "title": "上游首次调用、重试与切换",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "initial"}, "properties": [{"id": "displayName", "value": "首次调用"}]},
+          {"matcher": {"id": "byName", "options": "retry"}, "properties": [{"id": "displayName", "value": "重试"}]},
+          {"matcher": {"id": "byName", "options": "failover"}, "properties": [{"id": "displayName", "value": "切换渠道"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (kind) (rate(aigw_upstream_attempts_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "统计实际发给模型服务的请求。重试指再次调用，切换指改用其他渠道。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "首段内容等待时间（第 95 百分位）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, model, transport) (rate(aigw_first_output_seconds_bucket{job=\"ai-gateway\"}[$__rate_interval])))",
+          "legendFormat": "{{model}} · {{transport}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "约 95% 的流式请求在图中所示时间内收到首段有效内容。从网关收到请求开始计时，忽略心跳和没有输出的请求。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/^other · /", "renamePattern": "其他模型 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · sse$/", "renamePattern": " · 流式响应"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · http$/", "renamePattern": " · 普通请求"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · websocket$/", "renamePattern": " · 双向长连接"}}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "在线生成总耗时（第 95 百分位）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, model, transport) (rate(aigw_generation_duration_seconds_bucket{job=\"ai-gateway\",mode=\"online\"}[$__rate_interval])))",
+          "legendFormat": "{{model}} · {{transport}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "从收到请求到结束响应，约 95% 的在线生成请求耗时不超过图中所示数值。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/^other · /", "renamePattern": "其他模型 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · sse$/", "renamePattern": " · 流式响应"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · http$/", "renamePattern": " · 普通请求"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · websocket$/", "renamePattern": " · 双向长连接"}}
+      ]
+    },
+    {
+      "id": 9,
+      "title": "流式响应结束原因",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (transport, reason) (rate(aigw_stream_terminations_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{transport}} · {{reason}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "按传输方式和结束原因统计。上游提前断开表示连接关闭前没有收到结束标记。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/^sse · /", "renamePattern": "流式响应 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^http · /", "renamePattern": "普通请求 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^websocket · /", "renamePattern": "双向长连接 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · completed$/", "renamePattern": " · 已完成"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · rejected$/", "renamePattern": " · 已拒绝"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · cancelled$/", "renamePattern": " · 已取消"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · incomplete$/", "renamePattern": " · 未完整生成"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · failed$/", "renamePattern": " · 失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · accepted$/", "renamePattern": " · 已受理"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · early_eof$/", "renamePattern": " · 上游提前断开"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · upstream_cancelled$/", "renamePattern": " · 上游取消"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · client_cancelled$/", "renamePattern": " · 客户端取消"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · lease_lost$/", "renamePattern": " · 并发名额失效"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · upstream_error$/", "renamePattern": " · 上游出错"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · upstream_timeout$/", "renamePattern": " · 上游超时"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · first_output_timeout$/", "renamePattern": " · 等待首段内容超时"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · idle_timeout$/", "renamePattern": " · 等待后续内容超时"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · downstream_blocked$/", "renamePattern": " · 下游接收阻塞"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · write_error$/", "renamePattern": " · 发送响应失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · encode_error$/", "renamePattern": " · 响应编码失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · response_storage$/", "renamePattern": " · 保存响应失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · billing_persist$/", "renamePattern": " · 保存计费任务失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · settlement$/", "renamePattern": " · 结算失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · missing_terminal$/", "renamePattern": " · 缺少结束标记"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · panic$/", "renamePattern": " · 程序异常"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · invalid_request$/", "renamePattern": " · 请求无效"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · upstream_limited$/", "renamePattern": " · 上游限流"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · upstream_auth$/", "renamePattern": " · 上游认证失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · balance$/", "renamePattern": " · 余额不足"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · client_limit$/", "renamePattern": " · 客户端受限"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · capacity$/", "renamePattern": " · 容量不足"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · scheduler$/", "renamePattern": " · 调度失败"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · quota$/", "renamePattern": " · 额度不足"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · unavailable$/", "renamePattern": " · 服务不可用"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · internal$/", "renamePattern": " · 内部错误"}}
+      ]
+    },
+    {
+      "id": 10,
+      "title": "各渠道的上游请求与响应状态",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (provider, channel, status) (rate(aigw_upstream_attempts_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{provider}} · {{channel}} · {{status}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "图例依次显示模型服务、渠道和响应状态码。未单独配置的渠道合并为“其他渠道”。未收到响应时没有状态码。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/^openai · /", "renamePattern": "OpenAI · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^anthropic · /", "renamePattern": "Anthropic · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · other · /", "renamePattern": " · 其他渠道 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · ([0-9]+) · /", "renamePattern": " · 渠道 $1 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · 0$/", "renamePattern": " · 未收到响应"}}
+      ]
+    },
+    {
+      "id": 11,
+      "title": "每秒词元用量",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:个/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "input"}, "properties": [{"id": "displayName", "value": "输入"}]},
+          {"matcher": {"id": "byName", "options": "output"}, "properties": [{"id": "displayName", "value": "输出"}]},
+          {"matcher": {"id": "byName", "options": "cache_read"}, "properties": [{"id": "displayName", "value": "读取缓存"}]},
+          {"matcher": {"id": "byName", "options": "cache_write"}, "properties": [{"id": "displayName", "value": "写入缓存"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (token_type) (rate(aigw_tokens_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{token_type}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "词元是模型处理文本的计量单位。只统计上游返回的用量。缓存用量可能已包含在输入用量中，不宜相加。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "计费结算结果",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (path, result) (rate(aigw_billing_settlement_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{path}} · {{result}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "已结算表示本次完成入账。跳过重复结算表示同一笔用量已经处理，不会再次扣费。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/^ordinary · /", "renamePattern": "普通请求 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^background · /", "renamePattern": "后台请求 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · committed$/", "renamePattern": " · 已结算"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · skipped$/", "renamePattern": " · 跳过重复结算"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · failed$/", "renamePattern": " · 结算失败"}}
+      ]
+    },
+    {
+      "id": 13,
+      "title": "未结算的计费任务数",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "new"}, "properties": [{"id": "displayName", "value": "等待首次结算"}]},
+          {"matcher": {"id": "byName", "options": "retry_due"}, "properties": [{"id": "displayName", "value": "已到重试时间"}]},
+          {"matcher": {"id": "byName", "options": "backoff"}, "properties": [{"id": "displayName", "value": "等待下次重试"}]},
+          {"matcher": {"id": "byName", "options": "manual"}, "properties": [{"id": "displayName", "value": "等待人工处理"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "max by (state) (aigw_billing_tasks{job=\"ai-gateway\",state!~\"spool|due\"})",
+          "legendFormat": "{{state}}",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "aigw_billing_tasks{job=\"ai-gateway\",state=\"spool\"}",
+          "legendFormat": "本地文件 · {{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "数据库按任务状态分别统计。本地暂存文件按网关分别显示，可能与数据库中的任务重复。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}}
+      ]
+    },
+    {
+      "id": 14,
+      "title": "最长逾期时间与本地暂存时长",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "max(aigw_billing_oldest_age_seconds{job=\"ai-gateway\",state=\"due\"})",
+          "legendFormat": "结算逾期",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "max(aigw_responses_oldest_age_seconds{job=\"ai-gateway\",state=\"overdue\"})",
+          "legendFormat": "后台查询逾期",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "aigw_billing_oldest_age_seconds{job=\"ai-gateway\",state=\"spool\"}",
+          "legendFormat": "本地暂存 · {{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "分别显示计费结算和后台查询的最长逾期时间，以及最早一份本地暂存文件已保存的时间。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}}
+      ]
+    },
+    {
+      "id": 15,
+      "title": "后台任务距上次成功的时间",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "time() - ((aigw_job_last_success_timestamp_seconds{job=\"ai-gateway\"} > 0) or aigw_job_enabled_timestamp_seconds{job=\"ai-gateway\"})",
+          "legendFormat": "{{task}} · {{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "显示每项任务距上一次成功执行过了多久。任务还没有成功过时，从启用时间开始计算。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/^backlog_snapshot · /", "renamePattern": "统计积压任务 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^billing_recovery · /", "renamePattern": "重试计费结算 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^provider_oauth_refresh · /", "renamePattern": "刷新上游授权 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^response_cleanup · /", "renamePattern": "清理过期响应 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^response_poll · /", "renamePattern": "查询后台响应 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^scheduling_usage · /", "renamePattern": "更新调度用量 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^subscription_quota · /", "renamePattern": "刷新订阅额度 · "}}
+      ]
+    },
+    {
+      "id": 16,
+      "title": "积压数据采集状态",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "aigw_snapshot_available{job=\"ai-gateway\"}",
+          "legendFormat": "{{source}} · {{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "1 表示采集成功，0 表示采集失败。没有采集到数据时，无法判断是否存在积压。",
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/^billing · /", "renamePattern": "计费任务 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^responses · /", "renamePattern": "后台响应 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/^spool · /", "renamePattern": "本地暂存文件 · "}}
+      ]
+    }
+  ]
+}

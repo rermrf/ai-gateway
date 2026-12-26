@@ -22,10 +22,11 @@ func TestParseCatalog(t *testing.T) {
 			"image":{"cost":{"input":1,"output":1},"modalities":{"output":["image"]}}
 		}}
 	}`)
+	read := 0.01
 	prices, err := parseCatalog(data)
 	require.NoError(t, err)
 	require.Equal(t, []CatalogPrice{
-		{ProviderID: "a", Provider: "A", ModelID: "same", Name: "Model", Input: 0.125, Output: 2.5, Tiered: true, Tiers: []domain.RateTier{{AboveTokens: 272000, PromptPrice: 0.25, CompletionPrice: 3}}},
+		{ProviderID: "a", Provider: "A", ModelID: "same", Name: "Model", CacheReadPrice: &read, Input: 0.125, Output: 2.5, Tiered: true, Tiers: []domain.RateTier{{AboveTokens: 272000, PromptPrice: 0.25, CompletionPrice: 3}}},
 		{ProviderID: "b", Provider: "B", ModelID: "same"},
 	}, prices)
 	for _, raw := range []string{`{}`, `invalid`, `{"a":{"models":{"unpriced":{}}}}`} {
@@ -89,4 +90,15 @@ func TestValidateTiers(t *testing.T) {
 		require.Error(t, validateRate(&domain.ModelRate{ModelPattern: "model", Tiers: tiers}))
 	}
 	require.NoError(t, validateRate(&domain.ModelRate{ModelPattern: "model", Tiers: []domain.RateTier{{AboveTokens: 1}}}))
+}
+
+func TestClaudeWriteCatalog(t *testing.T) {
+	prices, err := parseCatalog([]byte(`{"anthropic":{"models":{"example":{"cost":{"input":3,"output":15,"cache_write":3.75,"cache_write_1h":6,"tiers":[{"tier":{"type":"context","size":10000},"input":6,"output":20,"cache_write":0}]}}}}}`))
+	require.NoError(t, err)
+	require.Equal(t, 3.75, *prices[0].CacheWrite5mPrice)
+	require.Equal(t, 6.0, *prices[0].CacheWrite1hPrice)
+	require.Zero(t, *prices[0].Tiers[0].CacheWrite5mPrice)
+	invalid := -1.0
+	require.Error(t, validateRate(&domain.ModelRate{ModelPattern: "x", CacheWrite5mPrice: &invalid}))
+	require.Error(t, validateRate(&domain.ModelRate{ModelPattern: "x", Tiers: []domain.RateTier{{AboveTokens: 1, CacheWrite1hPrice: &invalid}}}))
 }

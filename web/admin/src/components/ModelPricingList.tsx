@@ -63,6 +63,15 @@ function Amounts({
                     )}
                 </div>
             ))}
+            {!unavailable && price && ([
+                ['缓存读取', price.cacheReadPrice],
+                ['写入 5 分钟', price.cacheWrite5mPrice],
+                ['写入 1 小时', price.cacheWrite1hPrice],
+            ] as const).map(([label, amount]) => amount != null && (
+                <div key={label} className="col-span-2 text-[12px] text-tx-2">
+                    <span className="font-sans">{label} </span>{usd.format(amount)}{starting && ' 起'}
+                </div>
+            ))}
         </div>
     )
 }
@@ -76,10 +85,17 @@ function PriceRow({ row, view }: { row: ModelRow; view: CatalogView }) {
     const adjusted = !!price && quotes[0].groups[0].priceMultiplier !== 1
     const canExpand = compare || tiers > 0 || adjusted
     const amounts = quotes.flatMap((q) => (q.price ? [q.price] : []))
+    const lowestCachePrice = (field: 'cacheReadPrice' | 'cacheWrite5mPrice' | 'cacheWrite1hPrice') =>
+        amounts.every((p) => p[field] != null)
+            ? Math.min(...amounts.map((p) => p[field] ?? Infinity))
+            : undefined
     const floor =
         compare && amounts.length === quotes.length
             ? {
                   promptPrice: Math.min(...amounts.map((p) => p.promptPrice)),
+                  cacheReadPrice: lowestCachePrice('cacheReadPrice'),
+                  cacheWrite5mPrice: lowestCachePrice('cacheWrite5mPrice'),
+                  cacheWrite1hPrice: lowestCachePrice('cacheWrite1hPrice'),
                   completionPrice: Math.min(...amounts.map((p) => p.completionPrice)),
               }
             : undefined
@@ -145,7 +161,11 @@ function PriceRow({ row, view }: { row: ModelRow; view: CatalogView }) {
                                     <div className="pl-3 text-[12px] text-tx-2">
                                         输入超过 {t.aboveTokens.toLocaleString()} Token
                                     </div>
-                                    <Amounts price={t} />
+                                    <Amounts price={{
+                                        ...t, cacheReadPrice: t.cacheReadPrice ?? quote.price?.cacheReadPrice,
+                                        cacheWrite5mPrice: t.cacheWrite5mPrice ?? quote.price?.cacheWrite5mPrice,
+                                        cacheWrite1hPrice: t.cacheWrite1hPrice ?? quote.price?.cacheWrite1hPrice,
+                                    }} />
                                 </div>
                             ))}
                         </div>

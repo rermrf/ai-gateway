@@ -1,0 +1,527 @@
+{
+  "uid": "ai-gateway-dependencies",
+  "title": "网关 · 缓存、数据库与链路追踪",
+  "schemaVersion": 41,
+  "version": 2,
+  "tags": [
+    "ai-gateway"
+  ],
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "日志与调用链",
+      "url": "/d/ai-gateway-logs-traces",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "缓存每秒操作次数",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "dial"}, "properties": [{"id": "displayName", "value": "建立连接"}]},
+          {"matcher": {"id": "byName", "options": "pipeline"}, "properties": [{"id": "displayName", "value": "批量执行命令"}]},
+          {"matcher": {"id": "byName", "options": "get"}, "properties": [{"id": "displayName", "value": "读取"}]},
+          {"matcher": {"id": "byName", "options": "mget"}, "properties": [{"id": "displayName", "value": "批量读取"}]},
+          {"matcher": {"id": "byName", "options": "set"}, "properties": [{"id": "displayName", "value": "写入"}]},
+          {"matcher": {"id": "byName", "options": "setex"}, "properties": [{"id": "displayName", "value": "写入并设置过期时间"}]},
+          {"matcher": {"id": "byName", "options": "setnx"}, "properties": [{"id": "displayName", "value": "仅在不存在时写入"}]},
+          {"matcher": {"id": "byName", "options": "unlink"}, "properties": [{"id": "displayName", "value": "异步删除"}]},
+          {"matcher": {"id": "byName", "options": "exists"}, "properties": [{"id": "displayName", "value": "检查是否存在"}]},
+          {"matcher": {"id": "byName", "options": "expire"}, "properties": [{"id": "displayName", "value": "设置过期时间（秒）"}]},
+          {"matcher": {"id": "byName", "options": "pexpire"}, "properties": [{"id": "displayName", "value": "设置过期时间（毫秒）"}]},
+          {"matcher": {"id": "byName", "options": "ttl"}, "properties": [{"id": "displayName", "value": "查询剩余时间（秒）"}]},
+          {"matcher": {"id": "byName", "options": "pttl"}, "properties": [{"id": "displayName", "value": "查询剩余时间（毫秒）"}]},
+          {"matcher": {"id": "byName", "options": "incr"}, "properties": [{"id": "displayName", "value": "计数加一"}]},
+          {"matcher": {"id": "byName", "options": "incrby"}, "properties": [{"id": "displayName", "value": "按指定数值增加"}]},
+          {"matcher": {"id": "byName", "options": "decr"}, "properties": [{"id": "displayName", "value": "计数减一"}]},
+          {"matcher": {"id": "byName", "options": "decrby"}, "properties": [{"id": "displayName", "value": "按指定数值减少"}]},
+          {"matcher": {"id": "byName", "options": "eval"}, "properties": [{"id": "displayName", "value": "执行脚本"}]},
+          {"matcher": {"id": "byName", "options": "evalsha"}, "properties": [{"id": "displayName", "value": "执行已缓存脚本"}]},
+          {"matcher": {"id": "byName", "options": "script"}, "properties": [{"id": "displayName", "value": "管理脚本"}]},
+          {"matcher": {"id": "byName", "options": "ping"}, "properties": [{"id": "displayName", "value": "检查连接"}]},
+          {"matcher": {"id": "byName", "options": "scan"}, "properties": [{"id": "displayName", "value": "扫描键"}]},
+          {"matcher": {"id": "byName", "options": "hget"}, "properties": [{"id": "displayName", "value": "读取哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hset"}, "properties": [{"id": "displayName", "value": "写入哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hmget"}, "properties": [{"id": "displayName", "value": "批量读取哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hgetall"}, "properties": [{"id": "displayName", "value": "读取全部哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hdel"}, "properties": [{"id": "displayName", "value": "删除哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hincrby"}, "properties": [{"id": "displayName", "value": "增加哈希字段值"}]},
+          {"matcher": {"id": "byName", "options": "zadd"}, "properties": [{"id": "displayName", "value": "写入有序集合"}]},
+          {"matcher": {"id": "byName", "options": "zcard"}, "properties": [{"id": "displayName", "value": "统计有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "zrange"}, "properties": [{"id": "displayName", "value": "按范围读取有序集合"}]},
+          {"matcher": {"id": "byName", "options": "zrem"}, "properties": [{"id": "displayName", "value": "删除有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "zremrangebyscore"}, "properties": [{"id": "displayName", "value": "按分值删除有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "zcount"}, "properties": [{"id": "displayName", "value": "按分值统计有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "sadd"}, "properties": [{"id": "displayName", "value": "添加集合成员"}]},
+          {"matcher": {"id": "byName", "options": "smembers"}, "properties": [{"id": "displayName", "value": "读取集合成员"}]},
+          {"matcher": {"id": "byName", "options": "srem"}, "properties": [{"id": "displayName", "value": "删除集合成员"}]},
+          {"matcher": {"id": "byName", "options": "publish"}, "properties": [{"id": "displayName", "value": "发布消息"}]},
+          {"matcher": {"id": "byName", "options": "other"}, "properties": [{"id": "displayName", "value": "其他操作"}]},
+          {"matcher": {"id": "byName", "options": "del"}, "properties": [{"id": "displayName", "value": "删除"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (operation) (rate(aigw_dependency_operations_total{job=\"ai-gateway\",system=\"redis\"}[$__rate_interval]))",
+          "legendFormat": "{{operation}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "按操作类型统计 Redis 调用。批量发送的多条命令算一次操作。"
+    },
+    {
+      "id": 2,
+      "title": "缓存操作耗时（第 95 百分位）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "dial"}, "properties": [{"id": "displayName", "value": "建立连接"}]},
+          {"matcher": {"id": "byName", "options": "pipeline"}, "properties": [{"id": "displayName", "value": "批量执行命令"}]},
+          {"matcher": {"id": "byName", "options": "get"}, "properties": [{"id": "displayName", "value": "读取"}]},
+          {"matcher": {"id": "byName", "options": "mget"}, "properties": [{"id": "displayName", "value": "批量读取"}]},
+          {"matcher": {"id": "byName", "options": "set"}, "properties": [{"id": "displayName", "value": "写入"}]},
+          {"matcher": {"id": "byName", "options": "setex"}, "properties": [{"id": "displayName", "value": "写入并设置过期时间"}]},
+          {"matcher": {"id": "byName", "options": "setnx"}, "properties": [{"id": "displayName", "value": "仅在不存在时写入"}]},
+          {"matcher": {"id": "byName", "options": "unlink"}, "properties": [{"id": "displayName", "value": "异步删除"}]},
+          {"matcher": {"id": "byName", "options": "exists"}, "properties": [{"id": "displayName", "value": "检查是否存在"}]},
+          {"matcher": {"id": "byName", "options": "expire"}, "properties": [{"id": "displayName", "value": "设置过期时间（秒）"}]},
+          {"matcher": {"id": "byName", "options": "pexpire"}, "properties": [{"id": "displayName", "value": "设置过期时间（毫秒）"}]},
+          {"matcher": {"id": "byName", "options": "ttl"}, "properties": [{"id": "displayName", "value": "查询剩余时间（秒）"}]},
+          {"matcher": {"id": "byName", "options": "pttl"}, "properties": [{"id": "displayName", "value": "查询剩余时间（毫秒）"}]},
+          {"matcher": {"id": "byName", "options": "incr"}, "properties": [{"id": "displayName", "value": "计数加一"}]},
+          {"matcher": {"id": "byName", "options": "incrby"}, "properties": [{"id": "displayName", "value": "按指定数值增加"}]},
+          {"matcher": {"id": "byName", "options": "decr"}, "properties": [{"id": "displayName", "value": "计数减一"}]},
+          {"matcher": {"id": "byName", "options": "decrby"}, "properties": [{"id": "displayName", "value": "按指定数值减少"}]},
+          {"matcher": {"id": "byName", "options": "eval"}, "properties": [{"id": "displayName", "value": "执行脚本"}]},
+          {"matcher": {"id": "byName", "options": "evalsha"}, "properties": [{"id": "displayName", "value": "执行已缓存脚本"}]},
+          {"matcher": {"id": "byName", "options": "script"}, "properties": [{"id": "displayName", "value": "管理脚本"}]},
+          {"matcher": {"id": "byName", "options": "ping"}, "properties": [{"id": "displayName", "value": "检查连接"}]},
+          {"matcher": {"id": "byName", "options": "scan"}, "properties": [{"id": "displayName", "value": "扫描键"}]},
+          {"matcher": {"id": "byName", "options": "hget"}, "properties": [{"id": "displayName", "value": "读取哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hset"}, "properties": [{"id": "displayName", "value": "写入哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hmget"}, "properties": [{"id": "displayName", "value": "批量读取哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hgetall"}, "properties": [{"id": "displayName", "value": "读取全部哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hdel"}, "properties": [{"id": "displayName", "value": "删除哈希字段"}]},
+          {"matcher": {"id": "byName", "options": "hincrby"}, "properties": [{"id": "displayName", "value": "增加哈希字段值"}]},
+          {"matcher": {"id": "byName", "options": "zadd"}, "properties": [{"id": "displayName", "value": "写入有序集合"}]},
+          {"matcher": {"id": "byName", "options": "zcard"}, "properties": [{"id": "displayName", "value": "统计有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "zrange"}, "properties": [{"id": "displayName", "value": "按范围读取有序集合"}]},
+          {"matcher": {"id": "byName", "options": "zrem"}, "properties": [{"id": "displayName", "value": "删除有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "zremrangebyscore"}, "properties": [{"id": "displayName", "value": "按分值删除有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "zcount"}, "properties": [{"id": "displayName", "value": "按分值统计有序集合成员"}]},
+          {"matcher": {"id": "byName", "options": "sadd"}, "properties": [{"id": "displayName", "value": "添加集合成员"}]},
+          {"matcher": {"id": "byName", "options": "smembers"}, "properties": [{"id": "displayName", "value": "读取集合成员"}]},
+          {"matcher": {"id": "byName", "options": "srem"}, "properties": [{"id": "displayName", "value": "删除集合成员"}]},
+          {"matcher": {"id": "byName", "options": "publish"}, "properties": [{"id": "displayName", "value": "发布消息"}]},
+          {"matcher": {"id": "byName", "options": "other"}, "properties": [{"id": "displayName", "value": "其他操作"}]},
+          {"matcher": {"id": "byName", "options": "del"}, "properties": [{"id": "displayName", "value": "删除"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(aigw_dependency_duration_seconds_bucket{job=\"ai-gateway\",system=\"redis\"}[$__rate_interval])))",
+          "legendFormat": "{{operation}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "对每类 Redis 操作，约 95% 的调用会在图中所示时间内完成。耗时包含等待连接的时间。"
+    },
+    {
+      "id": 3,
+      "title": "数据库每秒操作次数",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "create"}, "properties": [{"id": "displayName", "value": "新增记录"}]},
+          {"matcher": {"id": "byName", "options": "update"}, "properties": [{"id": "displayName", "value": "更新记录"}]},
+          {"matcher": {"id": "byName", "options": "delete"}, "properties": [{"id": "displayName", "value": "删除记录"}]},
+          {"matcher": {"id": "byName", "options": "query"}, "properties": [{"id": "displayName", "value": "查询记录"}]},
+          {"matcher": {"id": "byName", "options": "row"}, "properties": [{"id": "displayName", "value": "读取结果行"}]},
+          {"matcher": {"id": "byName", "options": "raw"}, "properties": [{"id": "displayName", "value": "执行原生语句"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (operation) (rate(aigw_dependency_operations_total{job=\"ai-gateway\",system=\"mysql\"}[$__rate_interval]))",
+          "legendFormat": "{{operation}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "按操作类型统计 MySQL 调用。一次请求可能触发多次数据库操作。"
+    },
+    {
+      "id": 4,
+      "title": "数据库操作耗时（第 95 百分位）",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "create"}, "properties": [{"id": "displayName", "value": "新增记录"}]},
+          {"matcher": {"id": "byName", "options": "update"}, "properties": [{"id": "displayName", "value": "更新记录"}]},
+          {"matcher": {"id": "byName", "options": "delete"}, "properties": [{"id": "displayName", "value": "删除记录"}]},
+          {"matcher": {"id": "byName", "options": "query"}, "properties": [{"id": "displayName", "value": "查询记录"}]},
+          {"matcher": {"id": "byName", "options": "row"}, "properties": [{"id": "displayName", "value": "读取结果行"}]},
+          {"matcher": {"id": "byName", "options": "raw"}, "properties": [{"id": "displayName", "value": "执行原生语句"}]}
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(aigw_dependency_duration_seconds_bucket{job=\"ai-gateway\",system=\"mysql\"}[$__rate_interval])))",
+          "legendFormat": "{{operation}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "对每类 MySQL 操作，约 95% 的调用会在图中所示时间内完成。耗时包含等待连接的时间。"
+    },
+    {
+      "id": 5,
+      "title": "缓存和数据库每秒出错、超时次数",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:次/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (instance,system,result) (rate(aigw_dependency_operations_total{job=\"ai-gateway\",result=~\"error|timeout\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} · {{system}} · {{result}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "缓存未命中、未找到记录和主动取消不计为错误。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · redis · /", "renamePattern": " · 缓存 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · mysql · /", "renamePattern": " · 数据库 · "}},
+        {"id": "renameByRegex", "options": {"regex": "/ · error$/", "renamePattern": " · 出错"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · timeout$/", "renamePattern": " · 超时"}}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "每秒发送的追踪片段数",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:个/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "sum by (instance,result) (rate(aigw_trace_export_spans_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} · {{result}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "一次请求可以包含多个追踪片段，例如鉴权、查询数据库和调用上游。仅统计进入发送批次的片段。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · success$/", "renamePattern": " · 发送成功"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · failed$/", "renamePattern": " · 发送失败"}}
+      ]
+    },
+    {
+      "id": 7,
+      "title": "数据库连接池占用率",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "go_sql_in_use_connections{job=\"ai-gateway\",db_name=\"mysql\"} / (go_sql_max_open_connections{job=\"ai-gateway\",db_name=\"mysql\"} > 0)",
+          "legendFormat": "{{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "正在使用的连接数占连接上限的比例。未设置连接上限时不显示。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "获取数据库连接的平均等待时间",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "aigw-prometheus"
+          },
+          "expr": "rate(go_sql_wait_duration_seconds_total{job=\"ai-gateway\",db_name=\"mysql\"}[$__rate_interval]) / (rate(go_sql_wait_count_total{job=\"ai-gateway\",db_name=\"mysql\"}[$__rate_interval]) > 0)",
+          "legendFormat": "{{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "description": "只统计需要等待的情况。若这段时间内都能立即获取连接，图中没有样本。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}}
+      ]
+    }
+  ]
+}

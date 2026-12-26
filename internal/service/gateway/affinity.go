@@ -77,3 +77,21 @@ func (g *gatewayService) affinity(req *domain.ChatRequest, plan routePlan) (redi
 func (n *providerNode) binding() string {
 	return strconv.FormatInt(n.channelID, 10) + ":" + n.fingerprint
 }
+
+// 与渠道粘性独立，审计仅记录固定前缀是否改变。没有明确的会话就不比较不同请求。
+func (g *gatewayService) observeClaudePrefix(req *domain.ChatRequest, node *providerNode) {
+	if req.ClaudePrefix == ([32]byte{}) {
+		return
+	}
+	meta := req.Scheduling
+	req.ClaudePrefixStatus = "unknown"
+	if meta.UserID <= 0 || meta.APIKeyID <= 0 || meta.SessionID == "" {
+		return
+	}
+	var groupID int64
+	if meta.Group != nil {
+		groupID = meta.Group.ID
+	}
+	scope, _ := json.Marshal([]any{"claude-prefix", meta.UserID, meta.APIKeyID, groupID, node.quotaKey, node.bindingID, req.ChannelFingerprint, meta.Protocol, req.Model, meta.SessionID, meta.ThreadID})
+	req.ClaudePrefixStatus = g.store.ObservePrefix(sha256.Sum256(scope), req.ClaudePrefix)
+}

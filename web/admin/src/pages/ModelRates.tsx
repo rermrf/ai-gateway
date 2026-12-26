@@ -79,6 +79,9 @@ export function ModelRates() {
             modelRateApi.update(rate.id, {
                 modelPattern: rate.modelPattern,
                 promptPrice: rate.promptPrice,
+                cacheReadPrice: rate.cacheReadPrice,
+                cacheWrite5mPrice: rate.cacheWrite5mPrice,
+                cacheWrite1hPrice: rate.cacheWrite1hPrice,
                 completionPrice: rate.completionPrice,
                 tiers: rate.tiers,
                 enabled: !rate.enabled,
@@ -201,6 +204,7 @@ export function ModelRates() {
                                 <TableHead>输入上下文</TableHead>
                                 <TableHead className="text-right">{view.selected ? '分组输入价' : '基础输入价'}</TableHead>
                                 <TableHead className="text-right">{view.selected ? '分组输出价' : '基础输出价'}</TableHead>
+                                <TableHead className="text-right">缓存读写价</TableHead>
                                 <TableHead>状态</TableHead>
                                 <TableHead className="text-right">操作</TableHead>
                             </TableRow>
@@ -250,6 +254,22 @@ export function ModelRates() {
                                             ))}
                                         </TableCell>
                                     ))}
+                                    <TableCell className="text-right font-mono leading-6 tabular-nums">
+                                        <span className="rate-mobile-title hidden font-sans text-[11px] text-tx-3">缓存读写价</span>
+                                        {[rate, ...(rate.tiers ?? [])].map((item, index) => {
+                                            const read = item.cacheReadPrice ?? rate.cacheReadPrice
+                                            const short = item.cacheWrite5mPrice ?? rate.cacheWrite5mPrice
+                                            const long = item.cacheWrite1hPrice ?? rate.cacheWrite1hPrice
+                                            return (
+                                                <div key={index} className="whitespace-normal text-[12px]">
+                                                    {index > 0 && (short != null || long != null) && <span>第 {index} 档 · </span>}
+                                                    {read == null ? '—' : '读 ' + previewPrice(read, multiplier)}
+                                                    {short != null && <div className="text-tx-2">写 5m {previewPrice(short, multiplier)}</div>}
+                                                    {long != null && <div className="text-tx-2">写 1h {previewPrice(long, multiplier)}</div>}
+                                                </div>
+                                            )
+                                        })}
+                                    </TableCell>
                                     <TableCell>
                                         <Switch
                                             checked={rate.enabled}

@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
+	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/providers/native"
 )
 
@@ -113,4 +115,44 @@ func (p *Provider) FetchQuota(ctx context.Context) (domain.SubscriptionQuota, er
 		return empty, errs.ErrProviderError
 	}
 	return q, nil
+}
+
+// 只使用结构化错误和已校验的窗口判定耗尽。没有窗口信息时不推测是 5 小时还是周额度。
+func (p *Provider) codexRateLimit(resp *http.Response, q domain.SubscriptionQuota) error {
+	var body struct {
+		Error struct {
+			Type    string `json:"type"`
+			Code    string `json:"code"`
+			ResetAt int64  `json:"resets_at"`
+			ResetIn int64  `json:"resets_in_seconds"`
+		} `json:"error"`
+	}
+	valid := json.Unmarshal(native.ReadErrorBody(resp), &body) == nil
+	e := body.Error
+	limited := valid && (e.Type == "usage_limit_reached" || e.Code == "usage_limit_reached")
+	if !limited && q.State() != domain.QuotaExhausted {
+		return native.Rejection(resp, p.logger)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	now := time.Now()
+	var delay time.Duration
+	for _, w := range []*domain.QuotaWindow{q.FiveHour, q.SevenDay} {
+		if w != nil && w.UsedPercent >= 100 && w.ResetAt != nil {
+			delay = max(delay, w.ResetAt.Sub(now))
+		}
+	}
+	if limited && delay == 0 {
+		const maxSeconds = 7*86400 + 300
+		switch {
+		case e.ResetAt > now.Unix() && e.ResetAt <= now.Unix()+maxSeconds:
+			delay = time.Unix(e.ResetAt, 0).Sub(now)
+		case e.ResetIn > 0 && e.ResetIn <= maxSeconds:
+			delay = time.Duration(e.ResetIn) * time.Second
+		}
+	}
+	if delay == 0 {
+		delay = native.ParseRetryAfterHeaders(resp.Header, now)
+	}
+	p.logger.Warn("subscription quota exhausted", logger.String("retryAfter", delay.Round(time.Second).String()))
+	return &errs.UpstreamError{Status: http.StatusTooManyRequests, Reason: "上游订阅额度已耗尽", Cause: errs.ErrSubscriptionQuotaExhausted, RetryAfter: delay}
 }

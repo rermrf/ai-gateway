@@ -44,6 +44,7 @@ func newStubMemOAuthRepo() *repositorytest.OAuthRepository {
 }
 
 type stubLookupProviderRepo struct {
+	repository.ProviderRepository
 	providers []domain.Provider
 }
 
@@ -115,8 +116,8 @@ func TestGatewayLoadBalancer429CooldownAndTransparentFailover(t *testing.T) {
 
 	providerRepo := &stubLookupProviderRepo{
 		providers: []domain.Provider{
-			{ID: 1, Name: "claude-a", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-a", BaseURL: serverA.URL, Enabled: true},
-			{ID: 2, Name: "claude-b", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-b", BaseURL: serverB.URL, Enabled: true},
+			{ID: 1, Name: "claude-a", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-a", BaseURL: serverA.URL, Enabled: true},
+			{ID: 2, Name: "claude-b", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-b", BaseURL: serverB.URL, Enabled: true},
 		},
 	}
 	lbRepo := stubDynamicLBRepo{
@@ -199,8 +200,8 @@ func TestGatewayAllNodesCoolingReturnsRateLimitedWithoutUpstreamCall(t *testing.
 
 	providerRepo := &stubLookupProviderRepo{
 		providers: []domain.Provider{
-			{ID: 1, Name: "p1", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-1", BaseURL: server.URL, Enabled: true},
-			{ID: 2, Name: "p2", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-2", BaseURL: server.URL, Enabled: true},
+			{ID: 1, Name: "p1", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-1", BaseURL: server.URL, Enabled: true},
+			{ID: 2, Name: "p2", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-2", BaseURL: server.URL, Enabled: true},
 		},
 	}
 	lbRepo := stubDynamicLBRepo{
@@ -268,8 +269,8 @@ func TestGatewayOAuthPermanentFailureIsolatesAndRecoveryRestores(t *testing.T) {
 
 	providerRepo := &stubLookupProviderRepo{
 		providers: []domain.Provider{
-			{ID: 10, Name: "codex-a", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstreamA.URL, Enabled: true},
-			{ID: 20, Name: "codex-b", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstreamB.URL, Enabled: true},
+			{ID: 10, Name: "codex-a", Models: []string{"gpt-5.3-codex"}, Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstreamA.URL, Enabled: true},
+			{ID: 20, Name: "codex-b", Models: []string{"gpt-5.3-codex"}, Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth, BaseURL: upstreamB.URL, Enabled: true},
 		},
 	}
 	lbRepo := stubDynamicLBRepo{
@@ -357,8 +358,8 @@ func TestGatewayChatStreamPreStartFailoverOn429(t *testing.T) {
 
 	providerRepo := &stubLookupProviderRepo{
 		providers: []domain.Provider{
-			{ID: 1, Name: "s-a", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-a", BaseURL: serverA.URL, Enabled: true},
-			{ID: 2, Name: "s-b", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-b", BaseURL: serverB.URL, Enabled: true},
+			{ID: 1, Name: "s-a", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-a", BaseURL: serverA.URL, Enabled: true},
+			{ID: 2, Name: "s-b", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-b", BaseURL: serverB.URL, Enabled: true},
 		},
 	}
 	lbRepo := stubDynamicLBRepo{
@@ -416,7 +417,7 @@ func TestGateway400DoesNotPenalizeChannelHealth(t *testing.T) {
 
 	providerRepo := &stubLookupProviderRepo{
 		providers: []domain.Provider{
-			{ID: 5, Name: "p400", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-1", BaseURL: server.URL, IsDefault: true, Enabled: true},
+			{ID: 5, Name: "p400", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey, APIKey: "sk-1", BaseURL: server.URL, IsDefault: true, Enabled: true},
 		},
 	}
 	gw := NewConfiguredGateway(providerRepo, stubGWRuleRepo{}, stubGWLBRepo{}, nil, logger.NewNopLogger(), config.DefaultConfig())
@@ -446,8 +447,8 @@ func TestNativeRequestDoesNotFailOverAfterAmbiguousResult(t *testing.T) {
 				}))
 				defer upstream.Close()
 				repo := &stubLookupProviderRepo{providers: []domain.Provider{
-					{ID: 1, Name: "a", Type: protocol, APIKey: "test", BaseURL: upstream.URL, Enabled: true},
-					{ID: 2, Name: "b", Type: protocol, APIKey: "test", BaseURL: upstream.URL, Enabled: true},
+					{ID: 1, Name: "a", Models: []string{"model"}, Type: protocol, APIKey: "test", BaseURL: upstream.URL, Enabled: true},
+					{ID: 2, Name: "b", Models: []string{"model"}, Type: protocol, APIKey: "test", BaseURL: upstream.URL, Enabled: true},
 				}}
 				lb := stubDynamicLBRepo{
 					groups:  []domain.LoadBalanceGroup{{ID: 1, ModelPattern: "model", Strategy: "round-robin", Enabled: true}},

@@ -46,7 +46,7 @@ func schedulerFixture(t *testing.T, count int, strategy, mode string) (*gatewayS
 	}}
 	for i := 1; i <= count; i++ {
 		name := fmt.Sprintf("p%d", i)
-		providers.providers = append(providers.providers, domain.Provider{ID: int64(i), Name: name, Enabled: true, Type: "openai", APIKey: name, BaseURL: upstream.URL, MaxConcurrency: 1})
+		providers.providers = append(providers.providers, domain.Provider{ID: int64(i), Name: name, Enabled: true, Type: "openai", Models: []string{"gpt-demo", "gpt-new"}, APIKey: name, BaseURL: upstream.URL, MaxConcurrency: 1})
 		repo.members[1] = append(repo.members[1], domain.LoadBalanceMember{ProviderName: name, Weight: 1})
 	}
 	g := NewScheduledGateway(providers, stubGWRuleRepo{}, repo, nil, nil, logger.NewNopLogger(), config.DefaultConfig(), client).(*gatewayService)
@@ -160,6 +160,7 @@ func TestSharedLimitsAndLeastUtilization(t *testing.T) {
 
 func TestFixedRoutesNeverSpillAndRedisFailure(t *testing.T) {
 	g, _, providers, _ := schedulerFixture(t, 2, "round-robin", "soft")
+	providers.providers[0].Models = []string{"gpt-demo", "exact", "alias-model", "default"}
 	g.routingRuleRepo = stubRoutingRuleRepo{rules: []domain.RoutingRule{{Enabled: true, RuleType: "exact", Pattern: "exact", ProviderName: "p1"}, {Enabled: true, RuleType: "prefix", Pattern: "alias", ProviderName: "p1"}}}
 	require.NoError(t, g.Reload(t.Context()))
 	slot := occupy(t, g, 1)

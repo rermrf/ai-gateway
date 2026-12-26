@@ -18,7 +18,7 @@ func TestCorsInferencePreflight(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/v1/messages", nil)
 	req.Header.Set("Origin", "https://example.invalid")
 	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-	requested := []string{"authorization", "x-api-key", "anthropic-version", "anthropic-beta", "openai-beta", "x-client-request-id"}
+	requested := []string{"authorization", "x-api-key", "anthropic-version", "anthropic-beta", "openai-beta", "x-client-request-id", "session-id", "thread-id", "x-codex-turn-state"}
 	req.Header.Set("Access-Control-Request-Headers", strings.Join(requested, ", "))
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)

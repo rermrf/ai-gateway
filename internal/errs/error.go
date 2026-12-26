@@ -60,6 +60,7 @@ const (
 	CodeProviderOverloaded  ErrorCode = 600005
 	CodeModelNotFound       ErrorCode = 600006
 	CodeInvalidModel        ErrorCode = 600007
+	CodeProviderNameTaken   ErrorCode = 600008
 
 	// 限流错误
 	CodeRateLimited                ErrorCode = 600100
@@ -164,6 +165,8 @@ func (e *AppError) HTTPStatus() int {
 	case e.Code >= 600000 && e.Code < 700000:
 		// 提供商错误
 		switch e.Code {
+		case CodeProviderNameTaken:
+			return http.StatusConflict
 		case CodeProviderNotFound, CodeModelNotFound:
 			return http.StatusNotFound
 		case CodeRateLimited, CodeConcurrencyLimit, CodeUserConcurrencyLimit, CodeKeyConcurrencyLimit, CodeGroupConcurrencyLimit, CodeSubscriptionQuotaExhausted:
@@ -262,6 +265,7 @@ var (
 
 // 提供商错误
 var (
+	ErrProviderNameTaken          = New(CodeProviderNameTaken, "渠道名称已存在")
 	ErrProviderNotFound           = New(CodeProviderNotFound, "provider not found")
 	ErrProviderUnavailable        = New(CodeProviderUnavailable, "no provider available")
 	ErrProviderTimeout            = New(CodeProviderTimeout, "provider timeout")

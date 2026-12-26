@@ -171,6 +171,9 @@ function PricePicker({ target, onPick }: PricePickerProps) {
                                         <span>
                                             {row.provider || row.providerId} · {row.providerId}
                                         </span>
+                                        {row.cacheReadPrice != null && <span>缓存读取 ${row.cacheReadPrice}</span>}
+                                        {row.cacheWrite5mPrice != null && <span>5 分钟写入 ${row.cacheWrite5mPrice}</span>}
+                                        {row.cacheWrite1hPrice != null && <span>1 小时写入 ${row.cacheWrite1hPrice}</span>}
                                         {row.tiered && (
                                             <Badge variant="accent">
                                                 {row.tiers?.length} 个阶梯
@@ -201,7 +204,7 @@ function PricePicker({ target, onPick }: PricePickerProps) {
             )}
 
             <p className="text-[11.5px] text-tx-3">
-                选中后会填入基础价及全部上下文阶梯；缓存等附加费不单独计价。
+                选中后会填入基础价、缓存读写价及上下文阶梯。缺失的缓存报价会留空。
             </p>
         </section>
     )
@@ -213,6 +216,9 @@ function toDraft(tier: RateTier): TierDraft {
     return {
         aboveTokens: String(tier.aboveTokens),
         promptPrice: String(tier.promptPrice),
+        cacheReadPrice: tier.cacheReadPrice?.toString() ?? '',
+        cacheWrite5mPrice: tier.cacheWrite5mPrice?.toString() ?? '',
+        cacheWrite1hPrice: tier.cacheWrite1hPrice?.toString() ?? '',
         completionPrice: String(tier.completionPrice),
     }
 }
@@ -239,7 +245,7 @@ function TierEditor({
                     onClick={() =>
                         onChange([
                             ...tiers,
-                            { aboveTokens: '', promptPrice: '', completionPrice: '' },
+                            { aboveTokens: '', promptPrice: '', cacheReadPrice: '', cacheWrite5mPrice: '', cacheWrite1hPrice: '', completionPrice: '' },
                         ])
                     }
                 >
@@ -248,54 +254,37 @@ function TierEditor({
                 </Button>
             </div>
             <p className="text-[11.5px] leading-relaxed text-tx-2">
-                输入 Token 超过阈值时，整次请求按满足条件的最高档计费；等于阈值仍用前一档。
+                按总输入超过的最高阈值选档，等于阈值时沿用前一档。缓存读写价留空时继承基础档对应价格。
             </p>
-            {tiers.length > 0 && (
-                <div className="grid grid-cols-[1.25fr_1fr_1fr_2rem] gap-2 pt-1 text-[11.5px] font-medium text-tx-3">
-                    <span>超过 (Token)</span>
-                    <span>输入 ($/1M)</span>
-                    <span>输出 ($/1M)</span>
-                </div>
-            )}
             {tiers.map((tier, i) => (
-                <div key={i} className="grid grid-cols-[1.25fr_1fr_1fr_2rem] items-center gap-2">
-                    <Input
-                        surface="window"
-                        compact
-                        type="number"
-                        className="font-mono"
-                        aria-label={`第 ${i + 1} 档阈值`}
-                        min="1"
-                        step="1"
-                        required
-                        placeholder="200000"
-                        value={tier.aboveTokens}
-                        onChange={(e) => change(i, 'aboveTokens', e.target.value)}
-                    />
-                    <Input
-                        surface="window"
-                        compact
-                        type="number"
-                        className="font-mono"
-                        aria-label={`第 ${i + 1} 档输入价`}
-                        min="0"
-                        step="0.00000001"
-                        required
-                        value={tier.promptPrice}
-                        onChange={(e) => change(i, 'promptPrice', e.target.value)}
-                    />
-                    <Input
-                        surface="window"
-                        compact
-                        type="number"
-                        className="font-mono"
-                        aria-label={`第 ${i + 1} 档输出价`}
-                        min="0"
-                        step="0.00000001"
-                        required
-                        value={tier.completionPrice}
-                        onChange={(e) => change(i, 'completionPrice', e.target.value)}
-                    />
+                <div key={i} className="flex items-start gap-2 border-t border-line pt-3">
+                    <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 sm:grid-cols-3">
+                        {([
+                            ['aboveTokens', '超过 (Token)'],
+                            ['promptPrice', '输入价'],
+                            ['completionPrice', '输出价'],
+                            ['cacheReadPrice', '缓存读取价'],
+                            ['cacheWrite5mPrice', '5 分钟写入价'],
+                            ['cacheWrite1hPrice', '1 小时写入价'],
+                        ] as const).map(([field, label]) => (
+                            <label key={field} className="space-y-1 text-[11.5px] text-tx-2">
+                                <span>{label}</span>
+                                <Input
+                                    surface="window"
+                                    compact
+                                    type="number"
+                                    className="font-mono"
+                                    aria-label={`第 ${i + 1} 档${label}`}
+                                    min={field === 'aboveTokens' ? 1 : 0}
+                                    step={field === 'aboveTokens' ? 1 : 0.00000001}
+                                    required={!field.startsWith('cache')}
+                                    placeholder={field.startsWith('cache') ? '继承' : undefined}
+                                    value={tier[field]}
+                                    onChange={(e) => change(i, field, e.target.value)}
+                                />
+                            </label>
+                        ))}
+                    </div>
                     <Button
                         type="button"
                         variant="destructiveSoft"
@@ -332,6 +321,9 @@ export function ModelRateEditor({
 }: ModelRateEditorProps) {
     const [pattern, setPattern] = useState(initialModel)
     const [input, setInput] = useState(rate?.promptPrice.toString() ?? '')
+    const [cacheRead, setCacheRead] = useState(rate?.cacheReadPrice?.toString() ?? '')
+    const [write5m, setWrite5m] = useState(rate?.cacheWrite5mPrice?.toString() ?? '')
+    const [write1h, setWrite1h] = useState(rate?.cacheWrite1hPrice?.toString() ?? '')
     const [output, setOutput] = useState(rate?.completionPrice.toString() ?? '')
     const [enabled, setEnabled] = useState(rate?.enabled ?? true)
     const [tiers, setTiers] = useState(() => rate?.tiers?.map(toDraft) ?? [])
@@ -388,12 +380,18 @@ export function ModelRateEditor({
                     save.mutate({
                         modelPattern: pattern.trim(),
                         promptPrice: Number(input),
+                        cacheReadPrice: cacheRead ? Number(cacheRead) : null,
+                        cacheWrite5mPrice: write5m ? Number(write5m) : null,
+                        cacheWrite1hPrice: write1h ? Number(write1h) : null,
                         completionPrice: Number(output),
                         enabled,
                         tiers: tiers
                             .map((tier) => ({
                                 aboveTokens: Number(tier.aboveTokens),
                                 promptPrice: Number(tier.promptPrice),
+                                cacheReadPrice: tier.cacheReadPrice ? Number(tier.cacheReadPrice) : null,
+                                cacheWrite5mPrice: tier.cacheWrite5mPrice ? Number(tier.cacheWrite5mPrice) : null,
+                                cacheWrite1hPrice: tier.cacheWrite1hPrice ? Number(tier.cacheWrite1hPrice) : null,
                                 completionPrice: Number(tier.completionPrice),
                             }))
                             .sort((a, b) => a.aboveTokens - b.aboveTokens),
@@ -462,6 +460,9 @@ export function ModelRateEditor({
                             }
                             setInput(String(quote.input))
                             setOutput(String(quote.output))
+                            setCacheRead(quote.cacheReadPrice?.toString() ?? '')
+                            setWrite5m(quote.cacheWrite5mPrice?.toString() ?? '')
+                            setWrite1h(quote.cacheWrite1hPrice?.toString() ?? '')
                             setTiers(quote.tiers?.map(toDraft) ?? [])
                             setReference(quote)
                             setCatalog(false)
@@ -492,7 +493,7 @@ export function ModelRateEditor({
                     </Alert>
                 )}
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-3">
                     <div className="space-y-1.5">
                         <Label htmlFor="rate-input" required>
                             输入价 ($ / 1M Token)
@@ -525,7 +526,40 @@ export function ModelRateEditor({
                             onChange={(e) => setOutput(e.target.value)}
                         />
                     </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="rate-cache-read">缓存读取价 ($ / 1M Token)</Label>
+                        <Input
+                            id="rate-cache-read"
+                            type="number"
+                            className="font-mono"
+                            min="0"
+                            step="0.00000001"
+                            value={cacheRead}
+                            placeholder="不单独计价"
+                            onChange={(e) => setCacheRead(e.target.value)}
+                        />
+                    </div>
                 </div>
+                <p className="text-[12px] leading-relaxed text-tx-2">
+                    缓存读取价填 0 表示免费。留空时沿用原规则，OpenAI 按全部输入计费，Anthropic 的缓存读取不另收费。
+                </p>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                    {([
+                        ['5m', '5 分钟', write5m, setWrite5m],
+                        ['1h', '1 小时', write1h, setWrite1h],
+                    ] as const).map(([ttl, label, value, setValue]) => (
+                        <div key={ttl} className="space-y-1.5">
+                            <Label htmlFor={`rate-write-${ttl}`}>Claude {label}写入价 ($ / 1M Token)</Label>
+                            <Input id={`rate-write-${ttl}`} type="number" className="font-mono"
+                                min="0" step="0.00000001" value={value} placeholder="不单独计价"
+                                onChange={(event) => setValue(event.target.value)} />
+                        </div>
+                    ))}
+                </div>
+                <p className="text-[12px] text-tx-2">
+                    仅 Claude 的缓存写入使用以上单价。留空不收费，未区分时长的写入按 5 分钟档计费。
+                </p>
 
                 <TierEditor tiers={tiers} onChange={setTiers} />
 
@@ -547,7 +581,8 @@ export function ModelRateEditor({
 
                 {rate && (
                     <p className="text-[12px] text-tx-3">
-                        当前线上费率 · 输入 ${rate.promptPrice} / 输出 ${rate.completionPrice}，保存后立即生效。
+                        当前线上费率 · 输入 ${rate.promptPrice} / 输出 ${rate.completionPrice}
+                        {rate.cacheReadPrice != null && ` / 缓存读取 $${rate.cacheReadPrice}`}，保存后立即生效。
                     </p>
                 )}
 

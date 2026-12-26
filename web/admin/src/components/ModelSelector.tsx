@@ -53,7 +53,7 @@ export function ModelSelector({
             try {
                 const ids =
                     isOAuth && providerId
-                        ? await providerApi.fetchModelsById(providerId, signal)
+                        ? await providerApi.fetchModelsById(providerId, signal, refresh > 0)
                         : await providerApi.fetchModels(
                               { type, baseURL, apiKey, headerPolicy, proxyMode, proxyURL },
                               signal,

@@ -120,11 +120,16 @@ func TestBillingRecoveryAndConcurrentReplay(t *testing.T) {
 	m := metrics.New(nil)
 	ctx := metrics.WithMeter(t.Context(), m)
 	repo := repository.NewBillingRepository(dao.NewBillingDAO(db), cfg)
+	costMultiplier := 0.75
+	log.Pricing.SubscriptionKey = "original"
+	log.Pricing.CostMultiplier = &costMultiplier
 	id := uuid.NewString()
 	ready, err := repo.Enqueue(ctx, id, log)
 	require.NoError(t, err)
 	require.True(t, ready)
 	log.Pricing.Multiplier = 4
+	log.Pricing.SubscriptionKey = "rebound"
+	costMultiplier = 2
 	require.NoError(t, db.Exec("CREATE TRIGGER reject_bill BEFORE INSERT ON usage_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='unavailable'").Error)
 	restarted := instance()
 	require.NoError(t, restarted.Recover(ctx))
@@ -170,6 +175,8 @@ func TestBillingRecoveryAndConcurrentReplay(t *testing.T) {
 	require.NoError(t, db.First(&row).Error)
 	require.Equal(t, id, *row.SettlementID)
 	require.Equal(t, "group:1", row.SharedKey)
+	require.Equal(t, "original", row.SubscriptionKey)
+	require.Equal(t, 0.31, *row.UpstreamCost)
 	require.Equal(t, 1.5, *row.PriceMultiplier)
 	require.Equal(t, 0.01, *row.ToolCost)
 	// 首次提交结果未知，重放同一个结算 ID 也不能重复扣费。

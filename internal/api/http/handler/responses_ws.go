@@ -17,6 +17,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/metrics"
 	"ai-gateway/internal/pkg/tracing"
+	"ai-gateway/internal/providers/headers"
 )
 
 const maxSocketBytes = 16 << 20
@@ -128,7 +129,7 @@ func writeSocketError(conn *websocket.Conn, err error) error {
 	if err := conn.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return err
 	}
-	return conn.WriteJSON(gin.H{"type": "error", "status": app.HTTPStatus(), "error": gin.H{"type": app.APIErrorType(), "message": app.Message}})
+	return conn.WriteJSON(gin.H{"type": "error", "status": app.HTTPStatus(), "error": openAIErrorBody(app)})
 }
 
 func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *websocket.Conn, body []byte, history *socketHistory, connectionID string) error {
@@ -148,6 +149,13 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 		return errs.ErrInvalidRequest
 	}
 	warmup := !generate
+	// 握手可能覆盖多个回合。只读取本次 response.create 显式带回的路由状态。
+	var metadata struct {
+		TurnState string `json:"x-codex-turn-state"`
+	}
+	if raw := fields["client_metadata"]; raw != nil && json.Unmarshal(raw, &metadata) != nil {
+		metadata.TurnState = ""
+	}
 	for _, k := range []string{"type", "stream_id", "generate", "client_metadata"} {
 		delete(fields, k)
 	}
@@ -163,6 +171,7 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 	// 本轮可能会将历史拼接到 input，不能使用之前的 HTTP 请求字节。
 	req.Inbound.Body = nil
 	setProtocolHeaders(c, req)
+	req.Inbound.CodexTurnState = headers.ValidTurnState(metadata.TurnState)
 	if req.Background {
 		return errs.New(errs.CodeInvalidRequest, "Use HTTP for background responses")
 	}
@@ -273,6 +282,12 @@ func (h *OpenAIHandler) socketTurn(ctx context.Context, c *gin.Context, conn *we
 	ch, _, err := h.chatSvc.ChatStream(ctx, req, meta)
 	if err != nil {
 		return err
+	}
+	if state := req.Codex.ResponseTurnState; state != "" && headers.IsOfficialCodex(req) {
+		emit("codex.response.metadata", gin.H{"type": "codex.response.metadata", "headers": gin.H{"x-codex-turn-state": state}})
+		if writeErr != nil {
+			return writeErr
+		}
 	}
 	var converted *converter.ResponsesStream
 	if req.ChannelType != domain.ProtocolResponses {

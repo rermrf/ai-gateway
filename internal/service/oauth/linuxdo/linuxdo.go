@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -103,12 +102,8 @@ func (s *service) ExchangeToken(ctx context.Context, code string) (*TokenRespons
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		s.logger.Error("token exchange failed",
-			logger.Int("status", resp.StatusCode),
-			logger.String("body", string(body)),
-		)
-		return nil, fmt.Errorf("token exchange failed: status %d, body: %s", resp.StatusCode, string(body))
+		s.logger.Error("token exchange failed", logger.Int("status", resp.StatusCode))
+		return nil, fmt.Errorf("token exchange failed: status %d", resp.StatusCode)
 	}
 
 	var tokenResp TokenResponse
@@ -138,12 +133,8 @@ func (s *service) GetUserInfo(ctx context.Context, accessToken string) (*UserInf
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		s.logger.Error("get user info failed",
-			logger.Int("status", resp.StatusCode),
-			logger.String("body", string(body)),
-		)
-		return nil, fmt.Errorf("get user info failed: status %d, body: %s", resp.StatusCode, string(body))
+		s.logger.Error("get user info failed", logger.Int("status", resp.StatusCode))
+		return nil, fmt.Errorf("get user info failed: status %d", resp.StatusCode)
 	}
 
 	var userInfo UserInfo

@@ -81,3 +81,43 @@ func TestQuotaWithoutRedis(t *testing.T) {
 		require.Equal(t, ok, granted)
 	}
 }
+
+func TestClaudeUnifiedPauseAcrossGateways(t *testing.T) {
+	r := miniredis.RunT(t)
+	writer, peer := testStore(t, r), testStore(t, r)
+	now := time.Now().UTC().Truncate(time.Second)
+	q := domain.SubscriptionQuota{Unified: domain.NewQuotaWindow(100, now.Add(time.Hour), now, 7*24*time.Hour, domain.QuotaHeaders)}
+	require.NoError(t, writer.SaveQuota(t.Context(), "one", q))
+	result := peer.Quotas(t.Context(), []string{"other", "one"})
+	require.True(t, result["other"].Empty())
+	sample := result["one"]
+	require.Equal(t, domain.QuotaExhausted, sample.State())
+	require.Nil(t, sample.FiveHour)
+	require.Nil(t, sample.SevenDay)
+	require.Equal(t, now.Add(time.Hour), sample.ResumeAt())
+	require.True(t, sample.Current(now.Add(time.Hour)).Empty())
+}
+
+func TestQuotaQueryBackoff(t *testing.T) {
+	ctx := t.Context()
+	r := miniredis.RunT(t)
+	first, peer := testStore(t, r), testStore(t, r)
+	local := New(nil, config.DefaultScheduler())
+	for _, pair := range [][2]*Store{{first, peer}, {local, local}} {
+		a, b := pair[0], pair[1]
+		ok, err := a.ClaimQuotaQuery(ctx, "quota")
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Empty(t, b.QuotaRetries(ctx, []string{"quota"}))
+		require.NoError(t, a.RecordQuotaFailure(ctx, "quota", 2*time.Hour))
+		blocked := b.QuotaRetries(ctx, []string{"quota", "another"})
+		require.Len(t, blocked, 1)
+		require.WithinDuration(t, time.Now().Add(2*time.Hour), blocked["quota"], 2*time.Second)
+		ok, err = b.ClaimQuotaQuery(ctx, "quota")
+		require.NoError(t, err)
+		require.False(t, ok)
+		ok, err = b.ClaimQuotaQuery(ctx, "another")
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+}

@@ -150,6 +150,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	app := &App{
+		Gateway:    managedGateway,
 		Metrics:    meter,
 		Scheduler:  scheduler,
 		Logger:     logger,
@@ -164,6 +165,7 @@ func InitApp(cfg *config.Config) (*App, error) {
 
 // App 应用依赖集合。
 type App struct {
+	Gateway    gateway.ManagedGateway
 	Metrics    *metrics.Meter
 	Scheduler  *job.Scheduler
 	Logger     logger.Logger

@@ -17,6 +17,11 @@ func Capture(src http.Header, raw *domain.InboundRequest) {
 		}
 	}
 	isWS := strings.EqualFold(src.Get("Upgrade"), "websocket")
+	// WebSocket 握手跨多个回合，不把握手时的状态反复带入每一轮。
+	raw.CodexTurnState = ""
+	if !isWS && raw.Protocol == domain.ProtocolResponses {
+		raw.CodexTurnState = CodexTurnState(src)
+	}
 
 	raw.Headers = make(map[string]string)
 	total := 0
@@ -82,4 +87,39 @@ func Capture(src http.Header, raw *domain.InboundRequest) {
 			raw.Beta = beta
 		}
 	}
+}
+
+// CodexTurnState 校验单值、不透明的轮次头，独立于可自定义的透传白名单。
+func CodexTurnState(h http.Header) string {
+	const name = "X-Codex-Turn-State"
+	values := h.Values(name)
+	if len(values) != 1 || IsHopByHop(h, name) {
+		return ""
+	}
+	return ValidTurnState(values[0])
+}
+
+// ValidTurnState 同时校验 HTTP 头和 WebSocket 当前帧内的轮次值。
+func ValidTurnState(state string) string {
+	if len(state) > 8192 {
+		return ""
+	}
+	for _, ch := range state {
+		if ch < 33 || ch > 126 {
+			return ""
+		}
+	}
+	return state
+}
+
+// IsHopByHop 判断字段是否被 Connection 指定为逐跳头。
+func IsHopByHop(h http.Header, key string) bool {
+	for _, line := range h.Values("Connection") {
+		for _, token := range strings.Split(line, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), key) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -169,8 +169,8 @@ func TestRetryThenFailoverMetrics(t *testing.T) {
 
 	providers := newMemProviderRepo()
 	for _, p := range []domain.Provider{
-		{Name: "primary", Type: domain.ProtocolAnthropic, APIKey: "test", BaseURL: primary.URL, Enabled: true},
-		{Name: "backup", Type: domain.ProtocolAnthropic, APIKey: "test", BaseURL: backup.URL, Enabled: true},
+		{Name: "primary", Models: []string{"example"}, Type: domain.ProtocolAnthropic, APIKey: "test", BaseURL: primary.URL, Enabled: true},
+		{Name: "backup", Models: []string{"example"}, Type: domain.ProtocolAnthropic, APIKey: "test", BaseURL: backup.URL, Enabled: true},
 	} {
 		require.NoError(t, providers.Create(t.Context(), &p))
 	}

@@ -81,6 +81,7 @@ func bucketKeys(nodes []*providerNode) []string {
 }
 
 type ChannelLoad struct {
+	SharedRecent      *domain.RecentUsage `json:"sharedRecent,omitempty"`
 	QuotaState        string              `json:"quotaState,omitempty"`
 	Recent            *domain.RecentUsage `json:"recent,omitempty"`
 	WeightedHour      float64             `json:"weightedHour"`
@@ -135,7 +136,11 @@ func (g *gatewayService) ChannelLoads(ctx context.Context) (map[int64]ChannelLoa
 			item.SharedInFlight = values[b.Key]
 		}
 		if snapshot != nil {
-			recent := snapshot.Usage[b.Key]
+			recent := snapshot.Usage[scheduling.Channel(n.channelID)]
+			if len(n.buckets) > 1 {
+				shared := snapshot.Usage[b.Key]
+				item.SharedRecent = &shared
+			}
 			item.Recent = &recent
 			item.WeightedHour = recent.Hour.Weighted(cfg)
 			item.WeightedFiveHours = recent.FiveHours.Weighted(cfg)

@@ -69,17 +69,26 @@ func (o *messageObserver) decode(data []byte) domain.StreamDelta {
 	return d
 }
 
+// 后续事件可能用 0 占位。正值为最新累计值，不累加各帧。
 func mergeUsage(initial, latest *claudeUsage) *claudeUsage {
-	if initial != nil {
-		if latest.InputTokens == 0 {
-			latest.InputTokens = initial.InputTokens
-		}
-		if latest.CachedTokens == nil {
-			latest.CachedTokens = initial.CachedTokens
-		}
-		if latest.CacheWriteTokens == nil {
-			latest.CacheWriteTokens = initial.CacheWriteTokens
-		}
+	if initial == nil {
+		return latest
 	}
+	merge := func(prev, next *int) *int {
+		if next == nil || (*next <= 0 && prev != nil && *prev > 0) {
+			return prev
+		}
+		return next
+	}
+	if latest.InputTokens == 0 {
+		latest.InputTokens = initial.InputTokens
+	}
+	if latest.OutputTokens == 0 {
+		latest.OutputTokens = initial.OutputTokens
+	}
+	latest.CachedTokens = merge(initial.CachedTokens, latest.CachedTokens)
+	latest.CacheWriteTokens = merge(initial.CacheWriteTokens, latest.CacheWriteTokens)
+	latest.Creation.FiveMinute = merge(initial.Creation.FiveMinute, latest.Creation.FiveMinute)
+	latest.Creation.OneHour = merge(initial.Creation.OneHour, latest.Creation.OneHour)
 	return latest
 }

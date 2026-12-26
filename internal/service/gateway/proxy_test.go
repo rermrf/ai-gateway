@@ -94,15 +94,15 @@ func TestGatewayInferenceAndOAuthRefreshRespectGlobalAndChannelProxies(t *testin
 	providerRepo := &stubLookupProviderRepo{
 		providers: []domain.Provider{
 			{
-				ID: 1, Name: "codex-custom", Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth,
+				ID: 1, Name: "codex-custom", Models: []string{"gpt-5.3-codex"}, Type: domain.ProtocolOpenAI, AuthType: domain.AuthTypeOpenAIOAuth,
 				BaseURL: upstream.URL, ProxyMode: domain.ProxyModeCustom, ProxyURL: channelProxy.URL, Enabled: true,
 			},
 			{
-				ID: 2, Name: "claude-global", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey,
+				ID: 2, Name: "claude-global", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey,
 				APIKey: "sk-g", BaseURL: upstream.URL, ProxyMode: domain.ProxyModeGlobal, Enabled: true,
 			},
 			{
-				ID: 3, Name: "claude-direct", Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey,
+				ID: 3, Name: "claude-direct", Models: []string{"claude-sonnet-4-5"}, Type: domain.ProtocolAnthropic, AuthType: domain.AuthTypeAPIKey,
 				APIKey: "sk-d", BaseURL: upstream.URL, ProxyMode: domain.ProxyModeDirect, Enabled: true,
 			},
 		},

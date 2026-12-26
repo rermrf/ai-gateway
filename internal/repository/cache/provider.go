@@ -31,7 +31,7 @@ func NewRedisProviderCache(client redis.Cmdable) ProviderCache {
 }
 
 func (c *redisProviderCache) key() string {
-	return "cache:providers:all:v5"
+	return "cache:providers:all:v6"
 }
 
 func (c *redisProviderCache) GetAll(ctx context.Context) ([]domain.Provider, bool) {

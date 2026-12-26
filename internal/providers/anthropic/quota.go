@@ -15,7 +15,10 @@ import (
 // Claude 的响应头使用比例，usage 接口使用百分数。只采集订阅的通用窗口。
 func claudeQuotaHeaders(h http.Header, now time.Time) domain.SubscriptionQuota {
 	parse := func(name string, width time.Duration) *domain.QuotaWindow {
-		prefix := "Anthropic-Ratelimit-Unified-" + name + "-"
+		prefix := unifiedHeader + name + "-"
+		if strings.EqualFold(strings.TrimSpace(h.Get(prefix+"Status")), "rejected") {
+			return refusedWindow(h, name+"-", now, width)
+		}
 		var reset time.Time
 		if raw := h.Get(prefix + "Reset"); raw != "" {
 			n, err := strconv.ParseInt(raw, 10, 64)
@@ -25,9 +28,7 @@ func claudeQuotaHeaders(h http.Header, now time.Time) domain.SubscriptionQuota {
 			reset = time.Unix(n, 0)
 		}
 		ratio, err := strconv.ParseFloat(strings.TrimSpace(h.Get(prefix+"Utilization")), 64)
-		if strings.EqualFold(h.Get(prefix+"Status"), "rejected") {
-			ratio = 1
-		} else if err != nil {
+		if err != nil {
 			return nil
 		}
 		return domain.NewQuotaWindow(100*ratio, reset, now, width, domain.QuotaHeaders)

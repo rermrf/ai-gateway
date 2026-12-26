@@ -54,6 +54,7 @@ func (h *OpenAIHandler) runResponse(c *gin.Context, op domain.ResponseOperation)
 			writeOpenAIError(c, err)
 			return
 		}
+		setCodexResponseState(c, req)
 		streamResponses(c, req, ch)
 		return
 	}
@@ -71,7 +72,14 @@ func (h *OpenAIHandler) runResponse(c *gin.Context, op domain.ResponseOperation)
 		writeOpenAIError(c, errs.New(errs.CodeInternalError, "Failed to encode response"))
 		return
 	}
+	setCodexResponseState(c, req)
 	writeInferenceJSON(c, data)
+}
+
+func setCodexResponseState(c *gin.Context, req *domain.ChatRequest) {
+	if state := req.Codex.ResponseTurnState; state != "" {
+		c.Header("X-Codex-Turn-State", state)
+	}
 }
 
 func streamResponses(c *gin.Context, req *domain.ChatRequest, ch <-chan domain.StreamDelta) {

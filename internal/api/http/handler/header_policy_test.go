@@ -56,7 +56,7 @@ func TestProviderHeaderPolicyReload(t *testing.T) {
 	engine.POST("/providers/:id/fetch-models", admin.FetchProviderModelsByID)
 	logs := responseLogs{logs: make(chan domain.UsageLog, 10)}
 	NewOpenAIHandler(gw, chat.NewService(gw, nil, logs, l), responseKeys{}, l).RegisterRoutes(engine)
-	form := gin.H{"type": "openai", "name": "test", "baseURL": srv.URL, "apiKey": "upstream", "enabled": true, "timeoutMs": 2000}
+	form := gin.H{"type": "openai", "name": "test", "baseURL": srv.URL, "apiKey": "upstream", "enabled": true, "timeoutMs": 2000, "models": []string{"upstream-model"}}
 	do := func(method, path string, code int) string {
 		t.Helper()
 		body, err := json.Marshal(form)

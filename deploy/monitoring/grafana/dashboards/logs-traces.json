@@ -1,0 +1,188 @@
+{
+  "uid": "ai-gateway-logs-traces",
+  "title": "网关 · 日志与调用链",
+  "schemaVersion": 41,
+  "version": 2,
+  "tags": [
+    "ai-gateway"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "运行监控",
+      "url": "/d/ai-gateway",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "缓存、数据库与链路追踪",
+      "url": "/d/ai-gateway-dependencies",
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "keyword",
+        "label": "搜索日志（输入请求编号、执行编号或追踪编号）",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "每秒发送的日志条数",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, result) (rate(aigw_log_export_records_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} · {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:条/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "description": "按发送结果统计网关向日志系统发送的记录。失败时请检查日志服务与网络连接。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · success$/", "renamePattern": " · 发送成功"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · failed$/", "renamePattern": " · 发送失败"}}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "每秒发送的追踪片段数",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aigw-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, result) (rate(aigw_trace_export_spans_total{job=\"ai-gateway\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} · {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:个/秒",
+          "min": 0,
+          "noValue": "暂无样本"
+        },
+        "overrides": []
+      },
+      "description": "一次请求可产生多个追踪片段，例如鉴权和查询数据库。这里只统计已提交发送的片段。",
+      "transformations": [
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )host\\.docker\\.internal:9091($| · )/", "renamePattern": "$1本机网关（9091）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/(^| · )ai-gateway:9090($| · )/", "renamePattern": "$1容器网关（9090）$2"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · success$/", "renamePattern": " · 发送成功"}},
+        {"id": "renameByRegex", "options": {"regex": "/ · failed$/", "renamePattern": " · 发送失败"}}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "网关日志",
+      "description": "展开带有追踪编号的日志，点击链接查看调用链。未采样的请求只保留日志。",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 12
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "aigw-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=\"ai-gateway\"} |= \"$keyword\"",
+          "queryType": "range",
+          "maxLines": 200
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 4,
+      "title": "最近的接口调用",
+      "description": "点击追踪编号查看各阶段耗时。这里只显示所选时间段内已采样的请求，上方搜索框只筛选日志。",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "aigw-tempo"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ resource.service.name = \"ai-gateway\" && kind = server }",
+          "tableType": "traces",
+          "limit": 50
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Trace ID"}, "properties": [{"id": "displayName", "value": "追踪编号"}]},
+          {"matcher": {"id": "byName", "options": "Start time"}, "properties": [{"id": "displayName", "value": "开始时间"}]},
+          {"matcher": {"id": "byName", "options": "Service"}, "properties": [{"id": "displayName", "value": "服务名称"}]},
+          {"matcher": {"id": "byName", "options": "Name"}, "properties": [{"id": "displayName", "value": "接口路径"}]},
+          {"matcher": {"id": "byName", "options": "Duration"}, "properties": [{"id": "displayName", "value": "总耗时"}]}
+        ]
+      }
+    }
+  ]
+}

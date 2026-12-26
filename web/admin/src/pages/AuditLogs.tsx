@@ -173,6 +173,7 @@ function LogRow({
 
 const filterLabels: Record<string, string> = {
     requestId: '请求 ID', executionId: '执行 ID', upstreamRequestId: '上游请求 ID',
+    channelId: '渠道 ID', accountChannelId: '订阅所属渠道 ID', attributed: '仅统计渠道用量',
     model: '模型', channel: '渠道', statusCode: '状态码', userId: '用户 ID',
     apiKeyId: '密钥 ID', providerGroupId: '分组 ID', effort: '思考档位',
     clientIp: '客户端 IP', from: '开始时间', to: '结束时间', cache: '缓存状态',
@@ -182,14 +183,26 @@ const cacheStates: Record<string, string> = { hit: '有命中', miss: '未命中
 
 type Filters = Record<string, string>
 
+function filterText(key: string, value: string) {
+    if (key === 'attributed') return filterLabels[key]
+    const text = key === 'from' || key === 'to' ? format(new Date(value), 'yyyy-MM-dd HH:mm:ss')
+        : key === 'cache' ? cacheStates[value] : value
+    return filterLabels[key] + ' · ' + text
+}
+
 function linkedFilters(params: URLSearchParams) {
     const filters: Filters = {}
     const executionId = params.get('executionId')?.slice(0, 36)
     const requestId = params.get('requestId')?.slice(0, 128)
-    const keyId = params.get('apiKeyId')
+    const model = params.get('model')
+    if (model) filters.model = model
+    if (params.get('attributed') === '1') filters.attributed = '1'
     if (executionId) filters.executionId = executionId
     if (requestId) filters.requestId = requestId
-    if (keyId && /^\d+$/.test(keyId)) filters.apiKeyId = keyId
+    for (const key of ['apiKeyId', 'channelId', 'userId', 'providerGroupId', 'accountChannelId']) {
+        const value = params.get(key)
+        if (value && /^[1-9]\d*$/.test(value)) filters[key] = value
+    }
     for (const key of ['from', 'to']) {
         const value = params.get(key)
         if (value && Number.isFinite(Date.parse(value))) filters[key] = new Date(value).toISOString()
@@ -225,7 +238,12 @@ function LogFilters({ admin, applied, onApply }: {
         const filters: Filters = {}
         for (const [key, raw] of Object.entries(draft)) {
             const value = raw.trim()
-            if (value) filters[key] = key === 'from' || key === 'to' ? new Date(value).toISOString() : value
+            if (!value) continue
+            if (key === 'from' || key === 'to') {
+                filters[key] = key in edits ? new Date(value).toISOString() : applied[key]
+            } else {
+                filters[key] = value
+            }
         }
         setEdits({})
         onApply(filters)
@@ -264,6 +282,7 @@ function LogFilters({ admin, applied, onApply }: {
                 <div className={admin ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6' : 'grid grid-cols-2 gap-2.5 sm:grid-cols-4'}>
                     {admin && <Input compact {...field('userId')} type="number" min="1" />}
                     <Input compact {...field('apiKeyId')} type="number" min="1" />
+                    <Input compact {...field('channelId')} type="number" min="1" />
                     <Input compact {...field('providerGroupId')} type="number" min="1" />
                     <Input compact {...field('effort')} />
                     {admin && <Input compact {...field('clientIp')} />}
@@ -288,8 +307,7 @@ function LogFilters({ admin, applied, onApply }: {
                     {Object.entries(applied).map(([key, value]) => (
                         <button type="button" key={key} aria-label={'移除' + filterLabels[key]} onClick={() => remove(key)}
                             className="inline-flex max-w-full items-center gap-1 rounded-md bg-acc-soft px-2 py-1 text-acc hover:bg-acc/20">
-                            <span className="truncate" title={value}>{filterLabels[key]} · {key === 'from' || key === 'to'
-                                ? format(new Date(value), 'yyyy-MM-dd HH:mm:ss') : key === 'cache' ? cacheStates[value] : value}</span>
+                            <span className="truncate" title={value}>{filterText(key, value)}</span>
                             <X className="size-3 shrink-0" />
                         </button>
                     ))}
@@ -307,6 +325,10 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
     const [params, setParams] = useSearchParams()
     const [localFilters, setLocalFilters] = useState<Filters>({})
     const linked = linkedFilters(params)
+    if (!admin) {
+        delete linked.accountChannelId
+        delete linked.userId
+    }
     const filters = { ...linked, ...localFilters }
     const [selectedLog, setSelectedLog] = useState<UsageLog | null>(null)
     const route = protocolRoute(selectedLog?.clientProtocol, selectedLog?.provider)
@@ -536,7 +558,18 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                     </span>
                                 </div>
                                 {([
-                                    ['计费输入', selectedLog.inputTokens, selectedLog.inputUnitPrice, selectedLog.inputCost],
+                                    [selectedLog.cacheReadUnitPrice == null ? '计费输入' : '普通输入',
+                                        selectedLog.cacheReadUnitPrice == null ? selectedLog.inputTokens : logTokens(selectedLog).ordinary ?? selectedLog.inputTokens,
+                                        selectedLog.inputUnitPrice, selectedLog.inputCost],
+                                    ...(selectedLog.cacheReadUnitPrice == null ? [] : [
+                                        ['缓存读取', selectedLog.cachedTokens ?? 0, selectedLog.cacheReadUnitPrice, selectedLog.cacheReadCost] as const,
+                                    ]),
+                                    ...(selectedLog.cacheWrite5mUnitPrice == null ? [] : [
+                                        ['写入 5 分钟', selectedLog.billedWrite5m ?? 0, selectedLog.cacheWrite5mUnitPrice, selectedLog.cacheWrite5mCost] as const,
+                                    ]),
+                                    ...(selectedLog.cacheWrite1hUnitPrice == null ? [] : [
+                                        ['写入 1 小时', selectedLog.billedWrite1h ?? 0, selectedLog.cacheWrite1hUnitPrice, selectedLog.cacheWrite1hCost] as const,
+                                    ]),
                                     ['输出', selectedLog.outputTokens, selectedLog.outputUnitPrice, selectedLog.outputCost],
                                 ] as const).map(([title, tokens, unit, amount]) => (
                                     <div className="flex flex-wrap items-center justify-between gap-1 text-[12px] text-tx-2" key={title}>
@@ -604,7 +637,7 @@ export function AuditLogs({ scope }: { scope: 'admin' | 'user' }) {
                                       ]
                                     : []),
                                 ['模型名称', selectedLog.model, true] as const,
-                                ['上游渠道', selectedLog.channelName || '—', false] as const,
+                                ['上游渠道', (selectedLog.channelName || '—') + (selectedLog.channelId ? ' #' + selectedLog.channelId : '') + (selectedLog.localReject ? ' · 本地拒绝' : ''), false] as const,
                                 ['粘性会话', selectedLog.stickyHit ? '命中' : '未命中', false] as const,
                                 ['调度耗时', `${selectedLog.scheduleMs ?? 0} ms`, true] as const,
                                 ['跳过满载渠道', `${selectedLog.capacitySkips ?? 0} 次`, false] as const,

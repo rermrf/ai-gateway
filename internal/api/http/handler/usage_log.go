@@ -22,14 +22,27 @@ func (h *UserHandler) ListMyUsageLogs(c *gin.Context) {
 		ginx.FromErr(c, errs.ErrUnauthorized)
 		return
 	}
-	listUsageLogs(c, h.usageSvc, h.logger, &userID)
+	listUsageLogs(c, h.usageSvc, h.logger, &userID, "")
 }
 
 func (h *AdminHandler) ListUsageLogs(c *gin.Context) {
-	listUsageLogs(c, h.usageSvc, h.logger, nil)
+	var key string
+	if raw := c.Query("accountChannelId"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			ginx.FromErr(c, errs.ErrInvalidParameter)
+			return
+		}
+		key, err = h.subscriptionScope(c.Request.Context(), id)
+		if err != nil {
+			ginx.FromErr(c, err)
+			return
+		}
+	}
+	listUsageLogs(c, h.usageSvc, h.logger, nil, key)
 }
 
-func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *int64) {
+func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *int64, subscriptionKey string) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, sizeErr := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	if err != nil || sizeErr != nil || page < 1 || page > 10000000 || size < 1 {
@@ -40,6 +53,11 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 	filters := make(map[string]any)
 	if owner != nil {
 		filters["user_id"] = *owner
+	} else if subscriptionKey != "" {
+		filters["subscription_key"] = subscriptionKey
+	}
+	if c.Query("attributed") == "1" {
+		filters["attributed"] = true
 	}
 	switch state := c.Query("cache"); state {
 	case "":
@@ -49,7 +67,7 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 		ginx.Fail(c, errs.CodeInvalidParameter, "缓存状态无效")
 		return
 	}
-	for key, column := range map[string]string{"providerGroupId": "provider_group_id", "apiKeyId": "api_key_id", "statusCode": "status_code", "userId": "user_id"} {
+	for key, column := range map[string]string{"channelId": "channel_id", "providerGroupId": "provider_group_id", "apiKeyId": "api_key_id", "statusCode": "status_code", "userId": "user_id"} {
 		if key == "userId" && owner != nil {
 			continue
 		}
@@ -105,6 +123,8 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 	}
 	type logRow struct {
 		*domain.UsageLog
+		BilledWrite5m    int   `json:"billedWrite5m,omitempty"`
+		BilledWrite1h    int   `json:"billedWrite1h,omitempty"`
 		ContextTokens    int64 `json:"contextTokens"`
 		CacheInputTokens int64 `json:"cacheInputTokens"`
 	}
@@ -116,7 +136,15 @@ func listUsageLogs(c *gin.Context, svc usage.Service, l logger.Logger, owner *in
 			row = &safe
 		}
 		tokens := row.CacheStats()
-		rows[i] = logRow{row, tokens.ContextTokens, tokens.CacheInputTokens}
+		item := logRow{UsageLog: row, ContextTokens: tokens.ContextTokens, CacheInputTokens: tokens.CacheInputTokens}
+		short, long := row.ClaudeWriteSplit()
+		if row.CacheWrite5mUnitPrice != nil {
+			item.BilledWrite5m = short
+		}
+		if row.CacheWrite1hUnitPrice != nil {
+			item.BilledWrite1h = long
+		}
+		rows[i] = item
 	}
 	ginx.OK(c, gin.H{"data": rows, "total": total, "page": page, "size": size})
 }

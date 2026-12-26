@@ -75,7 +75,7 @@ func (h *OAuthHandler) LinuxDoLogin(c *gin.Context) {
 
 	authorizeURL := h.linuxDoSvc.GetAuthorizeURL(state)
 	h.logger.Info("redirecting to LinuxDo authorization",
-		logger.String("state", state[:8]+"..."), // 只记录前8位
+		logger.String("request_id", c.GetString("request_id")),
 	)
 	c.Redirect(302, authorizeURL)
 }
@@ -105,7 +105,7 @@ func (h *OAuthHandler) LinuxDoCallback(c *gin.Context) {
 	stateCookie, err := c.Cookie("oauth_state")
 	if err != nil || stateParam == "" || stateParam != stateCookie {
 		h.logger.Warn("invalid oauth state",
-			logger.String("param", stateParam),
+			logger.Bool("state_present", stateParam != ""),
 			logger.Bool("cookieExists", err == nil),
 		)
 		ginx.Fail(c, errs.CodeInvalidParameter, "无效的请求状态")

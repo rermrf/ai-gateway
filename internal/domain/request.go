@@ -80,6 +80,7 @@ type ThinkingConfig struct {
 
 // InboundRequest 保留入口 JSON 和允许转发的协议头。网关密钥不进入此结构。
 type InboundRequest struct {
+	CodexTurnState   string `json:"-"`
 	Fields           map[string]json.RawMessage
 	Protocol         string
 	Model            string
@@ -89,9 +90,19 @@ type InboundRequest struct {
 	Beta             string
 }
 
+// CodexRouting 仅属于一次 OAuth 尝试。只有成功选定的渠道可以向下游提交响应状态。
+type CodexRouting struct {
+	SessionID, ThreadID, CacheKey string
+	TurnState, ResponseTurnState  string
+	Prefix                        [32]byte
+}
+
 // ChatRequest 在路由前只解析公共字段，跨协议时再填充消息和工具。
 type ChatRequest struct {
-	Scheduling ScheduleMeta `json:"-"`
+	ClaudePrefix       [32]byte     `json:"-"`
+	ClaudePrefixStatus string       `json:"-"`
+	Codex              CodexRouting `json:"-"`
+	Scheduling         ScheduleMeta `json:"-"`
 
 	Inbound            *InboundRequest   `json:"-"`
 	ResponseOperation  ResponseOperation `json:"-"`
@@ -159,6 +170,11 @@ const (
 
 // TokenUsage 表示令牌消耗统计数据。
 type TokenUsage struct {
+	// Anthropic 的普通输入不含缓存读写。仅转换到 OpenAI 响应时合并。
+	SeparateCache      bool `json:"-"`
+	CacheWrite5mTokens *int `json:"cache_write_5m_tokens,omitempty"`
+	CacheWrite1hTokens *int `json:"cache_write_1h_tokens,omitempty"`
+
 	ToolCalls        map[string]int `json:"tool_calls,omitempty"`
 	ReasoningTokens  int            `json:"reasoning_tokens,omitempty"`
 	CachedTokens     *int           `json:"cached_tokens,omitempty"`
@@ -232,17 +248,19 @@ func (r *ChatRequest) IsNative() bool {
 
 // ScheduleMeta 仅供网关内部使用。身份来自已认证的请求，不能从请求正文绑定。
 type ScheduleMeta struct {
-	Limits        ConcurrencyLimits `json:"-"`
-	Pricing       *PriceSnapshot    `json:"-"`
-	Group         *ProviderGroup    `json:"-"`
-	ThreadID      string            `json:"-"`
-	SharedKey     string            `json:"-"`
-	UserID        int64
-	APIKeyID      int64
-	Protocol      string
-	SessionID     string `json:"-"`
-	StickyHit     bool
-	CapacitySkips int
-	Failovers     int
-	ScheduleMs    int64
+	LocalReject     bool              `json:"-"`
+	SubscriptionKey string            `json:"-"`
+	Limits          ConcurrencyLimits `json:"-"`
+	Pricing         *PriceSnapshot    `json:"-"`
+	Group           *ProviderGroup    `json:"-"`
+	ThreadID        string            `json:"-"`
+	SharedKey       string            `json:"-"`
+	UserID          int64
+	APIKeyID        int64
+	Protocol        string
+	SessionID       string `json:"-"`
+	StickyHit       bool
+	CapacitySkips   int
+	Failovers       int
+	ScheduleMs      int64
 }

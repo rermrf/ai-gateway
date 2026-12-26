@@ -151,6 +151,17 @@ export function GroupPriceEditor({
                                 </span>
                             </div>
                         ))}
+                        {([
+                            ['缓存读取', selected.rate.cacheReadPrice],
+                            ['写入 5 分钟', selected.rate.cacheWrite5mPrice],
+                            ['写入 1 小时', selected.rate.cacheWrite1hPrice],
+                        ] as const).map(([label, amount]) => amount != null && (
+                            <div className="contents" key={label}>
+                                <span className="text-left text-tx-2">{label}</span>
+                                <span className="break-all font-mono">{usd.format(amount)}</span>
+                                <span className="break-all font-mono font-semibold text-acc">{previewPrice(amount, value)}</span>
+                            </div>
+                        ))}
                     </div>
                 </div>
             ) : (

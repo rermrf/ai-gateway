@@ -44,6 +44,8 @@ type AccessToken struct {
 //
 //go:generate mockgen -source=./service.go -destination=./mocks/provideroauth.mock.go -package=provideroauthmocks Service
 type Service interface {
+	StartSubscription(ctx context.Context, vendor string, adminUserID int64) (*PKCEStartResult, error)
+	PrepareSubscription(ctx context.Context, p *domain.Provider, adminUserID int64, input SubscriptionInput) (*domain.ProviderOAuthCredential, error)
 	StartOpenAIPKCE(ctx context.Context, providerID, adminUserID int64) (*PKCEStartResult, error)
 	CompleteOpenAIPKCE(ctx context.Context, providerID, adminUserID int64, callbackURL, code, state string) (*domain.ProviderOAuthStatus, error)
 	ImportOpenAIAuthJSON(ctx context.Context, providerID int64, rawJSON string) (*domain.ProviderOAuthStatus, error)
@@ -245,12 +247,17 @@ func (s *service) StartOpenAIPKCE(ctx context.Context, providerID, adminUserID i
 	if _, err := s.requireOpenAIOAuthProvider(ctx, providerID); err != nil {
 		return nil, err
 	}
+	return s.startOpenAIPKCE(ctx, providerID, adminUserID)
+}
+
+func (s *service) startOpenAIPKCE(ctx context.Context, providerID, adminUserID int64) (*PKCEStartResult, error) {
 	verifier, challenge, state, err := generatePKCE()
 	if err != nil {
 		s.logger.Error("failed to generate PKCE challenge", logger.Error(err))
 		return nil, errs.New(errs.CodeInternalError, "生成 OAuth 授权参数失败")
 	}
 	sess := pkceSession{
+		Vendor:       domain.ProtocolOpenAI,
 		ProviderID:   providerID,
 		AdminUserID:  adminUserID,
 		CodeVerifier: verifier,
@@ -287,9 +294,26 @@ func (s *service) CompleteOpenAIPKCE(ctx context.Context, providerID, adminUserI
 	if err != nil {
 		return nil, err
 	}
+	cred, err := s.completeOpenAI(ctx, prov, adminUserID, callbackURL, code, state)
+	if err != nil {
+		return nil, err
+	}
+	return s.saveCredential(ctx, cred, nil)
+}
+
+func (s *service) completeOpenAI(ctx context.Context, prov *domain.Provider, adminUserID int64, callbackURL, code, state string) (*domain.ProviderOAuthCredential, error) {
+	providerID := prov.ID
+	expectedState := state
+	if providerID == 0 {
+		// 新订阅必须从实际回调校验 state，不能由前端保存的值补全。
+		state = ""
+	}
 	parsedCode, parsedState, err := parseCallbackInput(callbackURL, code, state)
 	if err != nil {
 		return nil, err
+	}
+	if providerID == 0 && expectedState != "" && parsedState != expectedState {
+		return nil, errs.New(errs.CodeInvalidParameter, "回调与当前登录链接不匹配，请复制本次登录的回调")
 	}
 	sess, err := s.store.Consume(ctx, parsedState)
 	if err != nil {
@@ -299,7 +323,7 @@ func (s *service) CompleteOpenAIPKCE(ctx context.Context, providerID, adminUserI
 	if sess == nil {
 		return nil, errs.New(errs.CodeInvalidParameter, "授权会话已过期或无效，请重新生成登录链接")
 	}
-	if sess.ProviderID != providerID || (adminUserID > 0 && sess.AdminUserID > 0 && sess.AdminUserID != adminUserID) {
+	if !sess.matches(providerID, adminUserID, prov.Type) {
 		return nil, errs.New(errs.CodeInvalidParameter, "授权状态与当前供应商或管理员不匹配，请重新发起授权")
 	}
 
@@ -323,11 +347,14 @@ func (s *service) CompleteOpenAIPKCE(ctx context.Context, providerID, adminUserI
 		return nil, errs.New(errs.CodeProviderError, "OpenAI 未返回有效的 access_token")
 	}
 
-	return s.persistToken(ctx, providerID, domain.OAuthMethodPKCE, tok, jwtClaims{}, nil)
+	return s.buildOpenAICredential(providerID, domain.OAuthMethodPKCE, tok, jwtClaims{})
 }
 
 type importedAuthPayload struct {
-	Tokens *struct {
+	Email       string `json:"email"`
+	PlanType    string `json:"plan_type"`
+	PlanTypeAlt string `json:"planType"`
+	Tokens      *struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		IDToken      string `json:"id_token"`
@@ -348,6 +375,15 @@ func (s *service) ImportOpenAIAuthJSON(ctx context.Context, providerID int64, ra
 	if err != nil {
 		return nil, err
 	}
+	cred, err := s.importOpenAI(ctx, prov, rawJSON)
+	if err != nil {
+		return nil, err
+	}
+	return s.saveCredential(ctx, cred, nil)
+}
+
+func (s *service) importOpenAI(ctx context.Context, prov *domain.Provider, rawJSON string) (*domain.ProviderOAuthCredential, error) {
+	providerID := prov.ID
 	rawJSON = strings.TrimSpace(rawJSON)
 	if rawJSON == "" {
 		return nil, errs.New(errs.CodeInvalidParameter, "请提供 auth.json 凭据内容")
@@ -373,6 +409,8 @@ func (s *service) ImportOpenAIAuthJSON(ctx context.Context, providerID int64, ra
 	}
 
 	claims := mergeClaims(decodeJWTClaims(idToken), decodeJWTClaims(accessToken))
+	claims.Email = firstNonEmpty(claims.Email, payload.Email)
+	claims.PlanType = firstNonEmpty(claims.PlanType, payload.PlanType, payload.PlanTypeAlt)
 	if accountID == "" {
 		accountID = claims.AccountID
 	}
@@ -394,7 +432,7 @@ func (s *service) ImportOpenAIAuthJSON(ctx context.Context, providerID int64, ra
 			tok.RefreshToken = refreshToken
 		}
 		claims.AccountID = accountID
-		return s.persistToken(ctx, providerID, domain.OAuthMethodImport, tok, claims, nil)
+		return s.buildOpenAICredential(providerID, domain.OAuthMethodImport, tok, claims)
 	}
 
 	tok := &tokenResponse{
@@ -402,17 +440,15 @@ func (s *service) ImportOpenAIAuthJSON(ctx context.Context, providerID int64, ra
 		RefreshToken: refreshToken,
 		IDToken:      idToken,
 	}
-	return s.persistToken(ctx, providerID, domain.OAuthMethodImport, tok, jwtClaims{AccountID: accountID}, nil)
+	return s.buildOpenAICredential(providerID, domain.OAuthMethodImport, tok, jwtClaims{AccountID: accountID, Email: claims.Email, PlanType: claims.PlanType})
 }
 
-func (s *service) persistToken(
-	ctx context.Context,
+func (s *service) buildOpenAICredential(
 	providerID int64,
 	authMethod string,
 	tok *tokenResponse,
 	fallback jwtClaims,
-	previous *domain.ProviderOAuthCredential,
-) (*domain.ProviderOAuthStatus, error) {
+) (*domain.ProviderOAuthCredential, error) {
 	accessClaims := decodeJWTClaims(tok.AccessToken)
 	idClaims := decodeJWTClaims(tok.IDToken)
 	meta := mergeClaims(idClaims, accessClaims)
@@ -455,7 +491,7 @@ func (s *service) persistToken(
 		RetryCount:       0,
 		NextRefreshAfter: nil,
 	}
-	return s.saveCredential(ctx, cred, previous)
+	return cred, nil
 }
 
 func (s *service) refreshBeforeFor(providerType string) time.Duration {

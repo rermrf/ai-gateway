@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"ai-gateway/internal/domain"
+	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 )
 
@@ -49,4 +50,43 @@ func TestClaudeQuotaQuery(t *testing.T) {
 	require.Nil(t, q.SevenDay)
 	p.baseURL = "https://example.invalid"
 	require.False(t, p.SupportsQuotaQuery())
+}
+
+func TestClaudeRateLimitScope(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name, field, value   string
+		aggregate, exhausted bool
+	}{
+		{"temporary", "", "", false, false},
+		{"aggregate", "", "", true, true},
+		{"model", "7d_oi-Status", "rejected", true, false},
+		{"overage", "Overage-Status", "rejected", true, false},
+		{"specific", "Representative-Claim", "model_specific", true, false},
+		{"shared", "5h-Status", "rejected", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := make(http.Header)
+			h.Set("Retry-After", "45")
+			h.Set(unifiedHeader+"Reset", fmt.Sprint(now.Add(time.Hour).Unix()))
+			if tc.aggregate {
+				h.Set(unifiedHeader+"Status", "rejected")
+			}
+			if tc.field != "" {
+				h.Set(unifiedHeader+tc.field, tc.value)
+			}
+			q := claudeRejectionQuota(h, now)
+			require.Equal(t, tc.exhausted, q.State() == domain.QuotaExhausted)
+			resp := &http.Response{Header: h, StatusCode: 429, Body: io.NopCloser(strings.NewReader("private"))}
+			err := claudeRateLimit(resp, q)
+			require.NotContains(t, err.Error(), "private")
+			var up *errs.UpstreamError
+			require.ErrorAs(t, err, &up)
+			require.Equal(t, tc.exhausted, up.Cause == errs.ErrSubscriptionQuotaExhausted)
+			require.Equal(t, tc.name == "model", up.ModelOnly)
+			if !tc.exhausted {
+				require.Equal(t, 45*time.Second, up.RetryAfter)
+			}
+		})
+	}
 }

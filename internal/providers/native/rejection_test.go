@@ -31,10 +31,10 @@ func TestParseRetryAfter(t *testing.T) {
 
 	h := http.Header{}
 	h.Set("retry-after-ms", "45000")
-	require.Equal(t, 45*time.Second, parseRetryAfterHeaders(h, now))
+	require.Equal(t, 45*time.Second, ParseRetryAfterHeaders(h, now))
 
 	h.Set("retry-after-ms", "150")
-	require.Equal(t, time.Second, parseRetryAfterHeaders(h, now))
+	require.Equal(t, time.Second, ParseRetryAfterHeaders(h, now))
 }
 
 func TestRejectionPopulatesRetryAfterAndOverloadCause(t *testing.T) {

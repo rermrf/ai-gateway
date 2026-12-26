@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"math"
 	"sync/atomic"
+	"time"
 
 	"ai-gateway/internal/domain"
 	"ai-gateway/internal/errs"
@@ -31,7 +33,8 @@ func (g *gatewayService) eligible(plan routePlan, req *domain.ChatRequest, skip 
 	var cooling *providerNode
 	var denied error
 	isolated := false
-	exhausted := false
+	var resume time.Time
+	var modelResume time.Time
 	for _, n := range plan.nodes {
 		if skip[n.name] {
 			continue
@@ -40,9 +43,21 @@ func (g *gatewayService) eligible(plan routePlan, req *domain.ChatRequest, skip 
 			denied = officialClientRequiredError(n.providerType)
 			continue
 		}
-		if plan.quotas[n.quotaKey].State() == domain.QuotaExhausted {
-			exhausted = true
+		if at := plan.quotas[n.quotaKey].ResumeAt(); !at.IsZero() {
+			if resume.IsZero() || at.Before(resume) {
+				resume = at
+			}
 			continue
+		}
+		if value, ok := n.modelLimits.Load(plan.model); ok {
+			until := value.(time.Time)
+			if time.Now().Before(until) {
+				if modelResume.IsZero() || until.Before(modelResume) {
+					modelResume = until
+				}
+				continue
+			}
+			n.modelLimits.CompareAndDelete(plan.model, until)
 		}
 		_, blocked, cold := g.health.status(n.channelID)
 		switch {
@@ -65,8 +80,11 @@ func (g *gatewayService) eligible(plan routePlan, req *domain.ChatRequest, skip 
 		}
 		return nil, errs.ErrRateLimited
 	}
-	if exhausted {
-		return nil, errs.ErrSubscriptionQuotaExhausted
+	if !modelResume.IsZero() && (resume.IsZero() || modelResume.Before(resume)) {
+		return nil, &errs.QuotaPause{ResumeAt: modelResume, ModelOnly: true}
+	}
+	if !resume.IsZero() {
+		return nil, &errs.QuotaPause{ResumeAt: resume}
 	}
 	if isolated {
 		return nil, errs.ErrProviderUnavailable
@@ -144,7 +162,7 @@ func selectNode(plan routePlan, nodes []*providerNode, scores map[string]float64
 }
 
 func (g *gatewayService) selectProvider(model string) (*providerNode, string, error) {
-	plan, err := g.routePlan(&domain.ChatRequest{Model: model})
+	plan, err := g.resolveRoute(context.Background(), &domain.ChatRequest{Model: model})
 	if err != nil {
 		return nil, "", err
 	}

@@ -64,6 +64,10 @@ export interface QuotaWindow {
 }
 
 export interface AccountQuota {
+    lastKnown?: { fiveHour?: QuotaWindow; sevenDay?: QuotaWindow }
+    retryAt?: string
+    needsQuery?: boolean
+    unified?: QuotaWindow
     channels: number[]
     queryChannel?: number
     state: 'normal' | 'warning' | 'exhausted' | 'unknown'
@@ -72,7 +76,15 @@ export interface AccountQuota {
     sevenDay?: QuotaWindow
 }
 
+export interface QuotaRefreshResult {
+    updated: number
+    limited: number
+    skipped: number
+    failed: number
+}
+
 export interface QuotaReport {
+    historyUnavailable?: boolean
     accounts: AccountQuota[]
     monitorOnly: boolean
     autoRefresh: boolean
@@ -142,6 +154,7 @@ export interface HeaderPolicy {
 }
 
 export interface Provider {
+    costMultiplier?: number | null
     providerGroupIds?: number[]
     id: number
     name: string
@@ -165,6 +178,7 @@ export interface Provider {
 }
 
 export interface CreateProviderRequest {
+    costMultiplier?: number | null
     providerGroupIds?: number[]
     name: string
     type: string
@@ -239,6 +253,7 @@ interface UsageTotals extends CacheStats {
 }
 
 export interface ChannelLoad {
+    sharedRecent?: ChannelLoad['recent']
     quotaState?: AccountQuota['state']
     recent?: { hour: UsageTotals; fiveHours: UsageTotals; day: UsageTotals }
     weightedHour: number
@@ -431,10 +446,16 @@ export interface DailyUsage extends CacheStats {
 export interface RateTier {
     aboveTokens: number
     promptPrice: number
+    cacheReadPrice?: number | null
+    cacheWrite5mPrice?: number | null
+    cacheWrite1hPrice?: number | null
     completionPrice: number
 }
 
 export interface CatalogPrice {
+    cacheReadPrice?: number | null
+    cacheWrite5mPrice?: number | null
+    cacheWrite1hPrice?: number | null
     tiers?: RateTier[] | null
     providerId: string
     provider: string
@@ -451,6 +472,9 @@ export interface ModelRate {
     id: number
     modelPattern: string
     promptPrice: number
+    cacheReadPrice?: number | null
+    cacheWrite5mPrice?: number | null
+    cacheWrite1hPrice?: number | null
     completionPrice: number
     enabled: boolean
     createdAt: string
@@ -461,6 +485,9 @@ export interface CreateModelRateRequest {
     tiers?: RateTier[] | null
     modelPattern: string
     promptPrice: number
+    cacheReadPrice?: number | null
+    cacheWrite5mPrice?: number | null
+    cacheWrite1hPrice?: number | null
     completionPrice: number
     enabled: boolean
 }
@@ -469,6 +496,9 @@ export interface ModelWithPricing {
     tiers?: RateTier[] | null
     modelName: string
     promptPrice: number
+    cacheReadPrice?: number | null
+    cacheWrite5mPrice?: number | null
+    cacheWrite1hPrice?: number | null
     completionPrice: number
 }
 
@@ -537,12 +567,24 @@ export interface BillingTask {
 }
 
 export interface UsageLog {
+    localReject?: boolean
     executionId?: string
     upstreamRequestId?: string
     priceMultiplier?: number
     baseCost?: number
     inputCost?: number
     outputCost?: number
+    claudePrefixStatus?: 'first' | 'same' | 'changed' | 'unknown'
+    cacheWrite5mTokens?: number
+    cacheWrite1hTokens?: number
+    billedWrite5m?: number
+    billedWrite1h?: number
+    cacheWrite5mUnitPrice?: number
+    cacheWrite1hUnitPrice?: number
+    cacheWrite5mCost?: number
+    cacheWrite1hCost?: number
+    cacheReadUnitPrice?: number
+    cacheReadCost?: number
     inputUnitPrice?: number
     outputUnitPrice?: number
     toolCost?: number

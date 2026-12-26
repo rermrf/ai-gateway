@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/singleflight"
 
 	"ai-gateway/config"
 	"ai-gateway/internal/converter"
@@ -51,6 +52,8 @@ type GatewayService interface {
 
 // providerNode 包装了一个 Provider 以实现 loadbalancer.Node 接口。
 type providerNode struct {
+	costMultiplier *float64
+	modelLimits    sync.Map // 实际模型名 -> 本实例该渠道专属窗口的恢复时间
 	quotaKey       string
 	organizationID string
 	catalog        modelCatalog
@@ -95,6 +98,11 @@ type gatewayService struct {
 	store            *scheduling.Store
 	scheduler        config.SchedulerConfig
 	preferences      *domain.SchedulingSettings
+	quotaWrites      quotaBuffer
+	quotaQueries     singleflight.Group
+	catalogSyncAt    atomic.Int64
+	catalogSlots     chan struct{}
+	quotaSlots       chan struct{}
 	scheduleRepo     repository.SchedulingRepository
 	reloadMu         sync.Mutex
 	version          string
@@ -236,6 +244,8 @@ func NewMonitoredGateway(
 		store:            scheduling.New(rdb, scheduler),
 		scheduler:        scheduler,
 		scheduleRepo:     scheduleRepo,
+		catalogSlots:     make(chan struct{}, 3),
+		quotaSlots:       make(chan struct{}, 3),
 		httpConfig:       cfg.HTTP,
 		providerRepo:     providerRepo,
 		routingRuleRepo:  routingRuleRepo,
@@ -416,6 +426,7 @@ func shouldRetrySameNode(err error) bool {
 // recordOutcome 将单次上游调用结果反馈给通道健康追踪器与负载均衡器，并返回是否应尝试故障转移到同组其他健康节点。
 func (g *gatewayService) recordOutcome(
 	node *providerNode,
+	model string,
 	lb loadbalancer.LoadBalancer[*providerNode],
 	err error,
 	nativeAmbiguous bool,
@@ -433,9 +444,27 @@ func (g *gatewayService) recordOutcome(
 
 	var upstream *errs.UpstreamError
 	if errors.As(err, &upstream) {
+		if upstream.ModelRejected && node.catalog.subscription != nil {
+			return true
+		}
 		switch upstream.Status {
 		case http.StatusTooManyRequests:
-			d := g.health.markRateLimitCooldown(node.channelID, upstream.RetryAfter, "上游限流 (HTTP 429)")
+			if upstream.ModelOnly {
+				// 不对整个渠道报告失败。较晚到达的短冷却不能提前清除已知限制。
+				until := time.Now().Add(upstream.RetryAfter)
+				for {
+					existing, loaded := node.modelLimits.LoadOrStore(model, until)
+					if !loaded || !existing.(time.Time).Before(until) || node.modelLimits.CompareAndSwap(model, existing, until) {
+						break
+					}
+				}
+				return true
+			}
+			reason := "上游限流 (HTTP 429)"
+			if errors.Is(err, errs.ErrSubscriptionQuotaExhausted) {
+				reason = "上游订阅额度已耗尽 (HTTP 429)"
+			}
+			d := g.health.markRateLimitCooldown(node.channelID, upstream.RetryAfter, reason)
 			if lb != nil {
 				lb.ReportFailure(node)
 			}

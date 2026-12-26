@@ -17,6 +17,7 @@ import (
 	"ai-gateway/internal/errs"
 	"ai-gateway/internal/pkg/logger"
 	"ai-gateway/internal/pkg/metrics"
+	"ai-gateway/internal/providers/headers"
 	"ai-gateway/internal/providers/native"
 )
 
@@ -47,6 +48,7 @@ type TokenSource interface {
 
 // SubscriptionOptions 控制 Claude 订阅渠道的请求头与 system 兼容行为。
 type SubscriptionOptions struct {
+	ConvertedCacheTTL       string
 	ObserveQuota            func(context.Context, domain.SubscriptionQuota)
 	OAuthBeta               string
 	UserAgent               string
@@ -112,6 +114,7 @@ func NewSubscriptionProvider(
 		userAgent:              strings.TrimSpace(opts.UserAgent),
 		stainlessDefaults:      buildStainlessDefaults(opts),
 		injectClaudeCodeSystem: opts.InjectClaudeCodeSystem,
+		convertedCacheTTL:      defaultString(opts.ConvertedCacheTTL, "5m"),
 	}
 }
 
@@ -130,21 +133,27 @@ func (p *Provider) sendSubscriptionMessages(ctx context.Context, req *domain.Cha
 	} else {
 		converted := p.toClaudeRequest(req)
 		converted.Stream = req.Stream
-		body, err = json.Marshal(converted)
+		body, err = encodeConvertedMessages(converted, p.convertedCacheTTL)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if p.injectClaudeCodeSystem {
+	// 原生 Claude Code 及已显式布局缓存的 Messages 保留其系统前缀。
+	preserve := req.IsNative() && (headers.IsOfficialClaudeCode(req) || bytes.Contains(body, []byte(`"cache_control"`)))
+	if p.injectClaudeCodeSystem && !preserve {
 		body, err = ensureClaudeCodeSystem(body)
 		if err != nil {
 			return nil, err
 		}
 	}
+	req.ClaudePrefix, err = inspectCache(body)
+	if err != nil {
+		return nil, err
+	}
 	return p.doSubscriptionRequest(ctx, http.MethodPost, p.baseURL+"/v1/messages", body, req, req.Stream)
 }
 
-// ensureClaudeCodeSystem 确保请求体中的 system 为 block 数组，且首块包含 Claude Code 标识。
+// ensureClaudeCodeSystem 确保请求体中的 system 为 block 数组，已有 Claude Code 标识时原样保留。
 func ensureClaudeCodeSystem(raw []byte) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
@@ -199,13 +208,12 @@ func ensureClaudeCodeSystem(raw []byte) ([]byte, error) {
 		if err := json.Unmarshal(trimmed, &blocks); err != nil {
 			return nil, errs.ErrInvalidRequest
 		}
-		if len(blocks) > 0 {
-			var first struct {
-				Type string `json:"type"`
+		for _, block := range blocks {
+			var existing struct {
 				Text string `json:"text"`
 			}
-			if json.Unmarshal(blocks[0], &first) == nil &&
-				strings.HasPrefix(strings.TrimSpace(first.Text), "You are Claude Code") {
+			if json.Unmarshal(block, &existing) == nil &&
+				strings.HasPrefix(strings.TrimSpace(existing.Text), "You are Claude Code") {
 				return raw, nil
 			}
 		}
@@ -283,7 +291,14 @@ func (p *Provider) doSubscriptionRequest(
 			p.logger.Warn("anthropic subscription upstream request failed", logger.Error(err))
 			return nil, errs.ErrProviderError
 		}
-		if p.observeQuota != nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusTooManyRequests) {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			q := claudeRejectionQuota(resp.Header, quotaStarted)
+			if p.observeQuota != nil && !q.Empty() {
+				p.observeQuota(ctx, q)
+			}
+			return nil, claudeRateLimit(resp, q)
+		}
+		if resp.StatusCode == http.StatusOK && p.observeQuota != nil {
 			if q := claudeQuotaHeaders(resp.Header, quotaStarted); !q.Empty() {
 				p.observeQuota(ctx, q)
 			}
@@ -351,7 +366,7 @@ func (p *Provider) setSubscriptionHeaders(
 	r.Header.Set("Authorization", "Bearer "+cred.AccessToken)
 }
 
-func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error) {
+func (p *Provider) SubscriptionModels(ctx context.Context) ([]domain.SubscriptionModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -366,7 +381,7 @@ func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error)
 	c := *p.client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-	models := make([]string, 0)
+	models := make([]domain.SubscriptionModel, 0)
 	seen := make(map[string]bool)
 	cursor := ""
 	refreshedOnce := false
@@ -393,8 +408,8 @@ func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error)
 		if resp.StatusCode == http.StatusUnauthorized && !refreshedOnce {
 			_ = resp.Body.Close()
 			refreshed, refreshErr := p.tokenSource.Refresh(ctx, cred.AccessToken)
-			if refreshErr != nil {
-				return nil, errs.New(errs.CodeProviderError, "Claude 订阅令牌无效或已过期，请重新授权")
+			if refreshErr != nil || refreshed == nil || refreshed.AccessToken == "" {
+				return nil, &errs.UpstreamError{Status: http.StatusUnauthorized, Reason: "Claude 订阅令牌无效或已过期", Cause: errs.New(errs.CodeProviderError, "Claude 订阅令牌无效或已过期，请重新授权")}
 			}
 			cred = refreshed
 			refreshedOnce = true
@@ -405,12 +420,14 @@ func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error)
 			status := resp.StatusCode
 			_ = resp.Body.Close()
 			switch status {
+			case http.StatusNotFound:
+				return nil, &errs.UpstreamError{Status: status, Reason: "无模型目录", Cause: errs.New(errs.CodeProviderError, "当前 Claude 上游未提供模型目录")}
 			case http.StatusForbidden:
-				return nil, errs.New(errs.CodeProviderError, "当前 Claude 订阅令牌无权拉取模型列表，请手动添加模型或勾选动态获取")
+				return nil, &errs.UpstreamError{Status: status, Reason: "无权拉取模型列表", Cause: errs.New(errs.CodeProviderError, "当前 Claude 订阅无权拉取模型列表，请在模型管理中选择候选或手动填写模型 ID")}
 			case http.StatusUnauthorized:
-				return nil, errs.New(errs.CodeProviderError, "Claude 订阅令牌被拒绝，请重新授权")
+				return nil, &errs.UpstreamError{Status: status, Reason: "Claude 订阅令牌被拒绝", Cause: errs.New(errs.CodeProviderError, "Claude 订阅令牌被拒绝，请重新授权")}
 			case http.StatusTooManyRequests:
-				return nil, errs.New(errs.CodeRateLimited, "Anthropic 请求过于频繁，请稍后重试")
+				return nil, &errs.UpstreamError{Status: status, Reason: "模型目录查询限流", Cause: errs.New(errs.CodeRateLimited, "Anthropic 请求过于频繁，请稍后重试"), RetryAfter: native.ParseRetryAfterHeaders(resp.Header, time.Now())}
 			default:
 				return nil, errs.New(errs.CodeProviderError, "获取模型失败，供应商返回 "+http.StatusText(status))
 			}
@@ -422,7 +439,13 @@ func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error)
 
 		var page struct {
 			Data []struct {
-				ID string `json:"id"`
+				ID           string `json:"id"`
+				Name         string `json:"display_name"`
+				Input        int    `json:"max_input_tokens"`
+				Output       int    `json:"max_tokens"`
+				Capabilities struct {
+					Effort map[string]json.RawMessage `json:"effort"`
+				} `json:"capabilities"`
 			} `json:"data"`
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
@@ -434,13 +457,25 @@ func (p *Provider) listSubscriptionModels(ctx context.Context) ([]string, error)
 		before := len(models)
 		for _, m := range page.Data {
 			id := strings.TrimSpace(m.ID)
-			if id != "" && !seen[id] {
+			if domain.ValidSubscriptionModelID(id) && !seen[id] {
 				seen[id] = true
-				models = append(models, id)
+				item := domain.SubscriptionModel{ID: id, DisplayName: m.Name, ContextWindow: m.Input, MaxOutputTokens: m.Output}
+				for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
+					var support struct {
+						Supported bool `json:"supported"`
+					}
+					if raw := m.Capabilities.Effort[level]; len(raw) > 0 && json.Unmarshal(raw, &support) == nil && support.Supported {
+						item.ReasoningLevels = append(item.ReasoningLevels, level)
+					}
+				}
+				models = append(models, item.Normalized())
+				if len(models) > 2048 {
+					return nil, errs.ErrProviderError
+				}
 			}
 		}
 		if !page.HasMore {
-			sort.Strings(models)
+			sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
 			return models, nil
 		}
 		if page.LastID == "" || page.LastID == cursor || before == len(models) {

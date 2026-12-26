@@ -29,6 +29,7 @@ const (
 
 // Provider 提供商领域实体。
 type Provider struct {
+	CostMultiplier     *float64             `json:"costMultiplier,omitempty"`
 	ProviderGroupIDs   []int64              `json:"providerGroupIds,omitempty"`
 	MaxConcurrency     int                  `json:"maxConcurrency"`
 	ConcurrencyGroupID int64                `json:"concurrencyGroupId"`

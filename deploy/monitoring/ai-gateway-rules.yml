@@ -1,0 +1,142 @@
+groups:
+  - name: ai-gateway
+    rules:
+      - alert: AIGatewayMetricsScrapeDown
+        expr: up{job="ai-gateway"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 网关指标抓取失败，请检查实例和独立监听端口
+
+      - alert: AIGatewayBillingEnqueueFailed
+        expr: increase(aigw_billing_persist_total{job="ai-gateway",result="failed"}[2m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: 计费任务入库和本地落盘均失败，请按执行 ID 核对账务
+
+      # 一个抓取任务对应一套共享数据库。每个实例独立采样，避免告警按副本重复。
+      - alert: AIGatewayBillingManualRequired
+        expr: max by (job) (aigw_billing_tasks{job="ai-gateway",state="manual"}) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: 计费重试已用尽，请检查后台失败补偿列表
+
+      - alert: AIGatewayBillingBacklogOld
+        expr: max by (job) (aigw_billing_oldest_age_seconds{job="ai-gateway",state="due"}) > 300
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: 计费任务逾期超过 5 分钟，请检查恢复任务和数据库锁
+
+      - alert: AIGatewayResponsePollingOverdue
+        expr: max by (job) (aigw_responses_oldest_age_seconds{job="ai-gateway",state="overdue"}) > 300
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: 后台 Responses 轮询逾期超过 5 分钟
+
+      # spool 为实例本地文件，保留 instance。短暂落盘由恢复任务处理。
+      - alert: AIGatewayBillingSpoolOld
+        expr: aigw_billing_oldest_age_seconds{job="ai-gateway",state="spool"} > 120
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 本机计费文件持续积压，请检查数据库和磁盘恢复任务
+
+      - alert: AIGatewaySnapshotUnavailable
+        expr: aigw_snapshot_available{job="ai-gateway"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 积压快照连续采样失败，当前队列数据不可用
+
+      # 无首次成功记录时从任务启用时间开始计时，避免重启和长周期任务误报。
+      - alert: AIGatewayJobStalled
+        expr: |
+          time() - (
+            (aigw_job_last_success_timestamp_seconds{job="ai-gateway"} > 0)
+            or aigw_job_enabled_timestamp_seconds{job="ai-gateway"}
+          ) > clamp_min(3 * aigw_job_interval_seconds{job="ai-gateway"}, 120)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 周期任务长期未成功运行，请检查任务超时和调度日志
+
+      - alert: AIGatewayGenerationFailureRateHigh
+        expr: |
+          (
+            sum by (job) (increase(aigw_generations_total{job="ai-gateway",mode="online",result="failed"}[5m]))
+            /
+            sum by (job) (increase(aigw_generations_total{job="ai-gateway",mode="online",result=~"completed|failed"}[5m]))
+          ) > 0.02
+          and
+          sum by (job) (increase(aigw_generations_total{job="ai-gateway",mode="online",result=~"completed|failed"}[5m])) >= 100
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 近 5 分钟有效在线生成至少 100 次且失败率超过 2%
+
+      - alert: AIGatewayUpstream429RateHigh
+        expr: |
+          (
+            sum by (job, provider, channel) (increase(aigw_upstream_attempts_total{job="ai-gateway",status="429"}[10m]))
+            /
+            sum by (job, provider, channel) (increase(aigw_upstream_attempts_total{job="ai-gateway"}[10m]))
+          ) > 0.10
+          and
+          sum by (job, provider, channel) (increase(aigw_upstream_attempts_total{job="ai-gateway"}[10m])) >= 20
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 近 10 分钟上游尝试至少 20 次且 429 比例超过 10%
+
+      - alert: AIGatewayDependencyFailureRateHigh
+        expr: |
+          (
+            sum by (job, instance, system) (increase(aigw_dependency_operations_total{job="ai-gateway",result=~"error|timeout"}[5m]))
+            /
+            sum by (job, instance, system) (increase(aigw_dependency_operations_total{job="ai-gateway",result!="cancelled"}[5m]))
+          ) > 0.05
+          and
+          sum by (job, instance, system) (increase(aigw_dependency_operations_total{job="ai-gateway",result!="cancelled"}[5m])) >= 100
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: 近 5 分钟依赖调用至少 100 次且错误与超时比例超过 5%
+
+      - alert: AIGatewayMySQLPoolPressure
+        expr: |
+          go_sql_in_use_connections{job="ai-gateway",db_name="mysql"}
+          / (go_sql_max_open_connections{job="ai-gateway",db_name="mysql"} > 0) > 0.9
+          and increase(go_sql_wait_count_total{job="ai-gateway",db_name="mysql"}[5m]) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: MySQL 连接池占用持续超过 90% 且出现连接等待
+
+      - alert: AIGatewayTraceExportFailed
+        expr: increase(aigw_trace_export_spans_total{job="ai-gateway",result="failed"}[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: OTLP 追踪导出失败，请检查接收端和网络
+
+      - alert: AIGatewayLogExportFailed
+        expr: increase(aigw_log_export_records_total{job="ai-gateway",result="failed"}[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: OTLP 日志导出失败，请检查接收端和网络
+
+      # 即使最终交付成功，首选渠道的持续切换仍需排查。按请求结束时刻统计，跨实例合并。
+      - alert: AIGatewayChannelSwitchRateHigh
+        expr: |
+          (
+            sum by (job, channel) (increase(aigw_channel_events_total{job="ai-gateway",event="switched"}[10m]))
+            /
+            sum by (job, channel) (increase(aigw_channel_events_total{job="ai-gateway",event="finished"}[10m]))
+          ) > 0.20
+          and
+          sum by (job, channel) (increase(aigw_channel_events_total{job="ai-gateway",event="finished"}[10m])) >= 50
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 近 10 分钟以该渠道首试的请求已结束至少 50 次，切换率持续超过 20%

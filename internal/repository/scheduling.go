@@ -12,6 +12,10 @@ import (
 const schedulingSettingKey = "gateway_scheduling"
 
 type SchedulingRepository interface {
+	ModelSnapshots(context.Context, []string) (map[string]domain.SubscriptionDirectory, error)
+	MergeModelSnapshot(context.Context, string, domain.SubscriptionDirectory) (domain.SubscriptionDirectory, error)
+	SaveQuotaSnapshots(context.Context, map[string]domain.SubscriptionQuota) error
+	QuotaSnapshots(context.Context, []string) (map[string]domain.SubscriptionQuota, error)
 	ConcurrencyLimits(ctx context.Context, ownerID int64, keys bool) (map[int64]int, map[int64]int, error)
 	Settings(context.Context) (*domain.SchedulingSettings, error)
 	SaveSettings(context.Context, domain.SchedulingSettings) error

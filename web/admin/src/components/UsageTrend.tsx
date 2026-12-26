@@ -8,10 +8,12 @@ import { Card, CardHeader } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { cacheRate } from '@/lib/cacheUsage'
+import { billedUSD } from '@/lib/pricing'
 import { count, percent } from '@/lib/monitoring'
 import type { CacheStats, DashboardTrend, UsageStats } from '@/types'
 
 interface TrendPoint extends CacheStats {
+    cost?: number
     outputTokens?: number
     label: string
     requests?: number
@@ -94,20 +96,21 @@ export function UsageTrend({ platform, period, onPeriodChange, rows, range, usag
 }
 
 type SeriesProps = Pick<UsageTrendProps, 'period' | 'rows' | 'failed'> & {
-    metric: Metric
-    source: 'platform' | 'personal' | 'monitoring'
+    metric: Metric | 'cost'
+    source: 'platform' | 'personal' | 'monitoring' | 'channel'
     totals?: Omit<TrendPoint, 'label'>
 }
 
 export function UsageSeries({ rows, totals, source, period, metric, failed }: SeriesProps) {
     const isCache = metric === 'cache'
-    const name = isCache ? '缓存命中率' : metric === 'tokens' ? 'Token 用量' : '请求量'
+    const isCost = metric === 'cost'
+    const name = isCost ? '用户费用' : isCache ? '缓存命中率' : metric === 'tokens' ? 'Token 用量' : '请求量'
     const points = rows.map(row => {
         const tokens = row.contextTokens != null && row.outputTokens != null ? row.contextTokens + row.outputTokens : undefined
-        return { label: row.label, value: isCache ? cacheRate(row) : metric === 'tokens' ? tokens : row.requests }
+        return { label: row.label, value: isCost ? row.cost : isCache ? cacheRate(row) : metric === 'tokens' ? tokens : row.requests }
     })
     const samples = points.filter(point => point.value != null).length
-    const empty = source === 'platform' && !rows.some(row => row.requests)
+    const empty = (source === 'platform' || source === 'channel') && !rows.some(row => row.requests)
     if (!samples || empty) return (
         <EmptyState className="flex-1 py-6" icon={<ChartSpline className="size-5" />}
             title={failed ? '趋势加载失败，请刷新重试' : empty ? '此时段暂无调用记录' : '此时段暂无' + name + '样本'}
@@ -122,9 +125,9 @@ export function UsageSeries({ rows, totals, source, period, metric, failed }: Se
     const output = sum('outputTokens')
     const read = sum('cacheReadTokens')
     const eligible = sum('cacheInputTokens')
-    const total = isCache ? percent(cacheRate({ cacheReadTokens: read, cacheInputTokens: eligible }))
+    const total = isCost ? billedUSD.format(sum('cost') ?? 0) : isCache ? percent(cacheRate({ cacheReadTokens: read, cacheInputTokens: eligible }))
         : count(metric === 'requests' ? sum('requests') : (input ?? 0) + (output ?? 0))
-    const note = isCache ? '读取 ' + count(read) + ' / 有效输入 ' + count(eligible) + ' · 写入 ' + count(sum('cacheWriteTokens'))
+    const note = isCost ? '已记录的用户费用' : isCache ? '读取 ' + count(read) + ' / 有效输入 ' + count(eligible) + ' · 写入 ' + count(sum('cacheWriteTokens'))
         : metric === 'tokens' ? '总输入 ' + count(input) + ' · 输出 ' + count(output)
         : source === 'personal' ? '次请求 · 按有调用的日期统计' : '次请求'
     return (
@@ -147,13 +150,13 @@ export function UsageSeries({ rows, totals, source, period, metric, failed }: Se
                         <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="4 4" />
                         <XAxis dataKey="label" fontSize={11} tickMargin={9} minTickGap={22}
                             tickLine={false} axisLine={false} stroke="rgb(var(--tx3))"
-                            tickFormatter={label => source !== 'personal' && period !== '7d' ? label.slice(-5) : label} />
-                        <YAxis fontSize={11} width={46} tickLine={false} axisLine={false} allowDecimals={false}
+                            tickFormatter={label => source !== 'personal' && source !== 'channel' && period !== '7d' ? label.slice(-5) : label} />
+                        <YAxis fontSize={11} width={46} tickLine={false} axisLine={false} allowDecimals={isCost}
                             domain={isCache ? [0, 100] : [0, 'auto']} stroke="rgb(var(--tx3))"
                             tickFormatter={n => isCache ? n + '%' : n.toLocaleString('zh-CN', { notation: 'compact' })} />
                         <Tooltip cursor={{ stroke: 'rgb(var(--acc))', strokeDasharray: '4 4' }}
                             contentStyle={{ background: 'rgb(var(--card))', borderRadius: 12, border: '1px solid var(--line)', fontSize: 12 }}
-                            formatter={v => isCache ? percent(Number(v)) : count(Number(v)) + (metric === 'tokens' ? ' Token' : ' 次')} />
+                            formatter={v => isCost ? billedUSD.format(Number(v)) : isCache ? percent(Number(v)) : count(Number(v)) + (metric === 'tokens' ? ' Token' : ' 次')} />
                         <Area type="monotone" name={name} dataKey="value" stroke="rgb(var(--acc))"
                             fill="url(#usage-fill)" strokeWidth={2.5} isAnimationActive={false}
                             dot={samples < 12 || isCache ? { r: 2.5, fill: 'rgb(var(--card))' } : false} />
